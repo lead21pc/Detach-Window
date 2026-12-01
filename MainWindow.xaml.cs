@@ -1,68 +1,106 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace ExplorerWorkspace;
 
 public partial class MainWindow : Window
 {
-    private const int DefaultWindowWidth = 520;
-    private const int DefaultWindowHeight = 340;
-    private const int LayoutSpacing = 12;
-
-    private readonly ObservableCollection<ExplorerWindow> _windows = new();
+    private readonly ObservableCollection<ExplorerWindowRow> _windows = new();
     private readonly DispatcherTimer _syncTimer = new();
     private readonly string _layoutFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "ExplorerWorkspace",
         "layout.json");
 
-    private GroupState? _group;
+    private readonly Dictionary<IntPtr, Win32.RECT> _expectedRects = new();
+    private readonly Dictionary<IntPtr, DateTime> _suppressMoveUntilUtc = new();
+    private readonly List<IntPtr> _eventHooks = new();
+
+    private GroupSession? _session;
     private WinEventDelegate? _eventDelegate;
-    private IntPtr _eventHook;
-    private bool _isSyncing;
-    private DateTime _ignoreGroupEventsUntilUtc;
+    private DateTime _suppressStateEventsUntilUtc;
+    private bool _isApplyingProgrammaticChange;
+    private bool _isUpdatingLayoutBox;
+    private bool _isClosing;
 
     public MainWindow()
     {
         InitializeComponent();
         ExplorerList.ItemsSource = _windows;
 
-        _syncTimer.Interval = TimeSpan.FromMilliseconds(80);
-        _syncTimer.Tick += (_, _) => SyncGroup();
+        _syncTimer.Interval = TimeSpan.FromMilliseconds(60);
+        _syncTimer.Tick += (_, _) => PollGroupState();
 
-        _eventDelegate = (_, eventType, hwnd, idObject, _, _, _) =>
-        {
-            if (_group is null || idObject != Win32.OBJID_WINDOW || !_group.Contains(hwnd))
-                return;
-
-            Dispatcher.Invoke(() => HandleGroupEvent(eventType, hwnd));
-        };
-        _eventHook = Win32.SetWinEventHook(
-            Win32.EVENT_SYSTEM_FOREGROUND,
-            Win32.EVENT_OBJECT_LOCATIONCHANGE,
-            IntPtr.Zero,
-            _eventDelegate,
-            0,
-            0,
-            Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
-
+        InstallWinEventHooks();
         RefreshExplorerWindows();
+    }
+
+    private void InstallWinEventHooks()
+    {
+        _eventDelegate = OnWinEvent;
+        var flags = Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS;
+        var ranges = new (uint Min, uint Max)[]
+        {
+            (Win32.EVENT_SYSTEM_FOREGROUND, Win32.EVENT_SYSTEM_FOREGROUND),
+            (Win32.EVENT_SYSTEM_MINIMIZESTART, Win32.EVENT_SYSTEM_MINIMIZEEND),
+            (Win32.EVENT_OBJECT_LOCATIONCHANGE, Win32.EVENT_OBJECT_LOCATIONCHANGE)
+        };
+
+        var failedCount = 0;
+        foreach (var (min, max) in ranges)
+        {
+            var hook = Win32.SetWinEventHook(min, max, IntPtr.Zero, _eventDelegate, 0, 0, flags);
+            if (hook != IntPtr.Zero)
+                _eventHooks.Add(hook);
+            else
+                failedCount++;
+        }
+
+        if (failedCount > 0)
+            Status($"Warning: {failedCount} Windows event hook(s) failed to register. Timer fallback remains active.");
+    }
+
+    private void OnWinEvent(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_isClosing || idObject != Win32.OBJID_WINDOW)
+            return;
+
+        var session = _session;
+        if (session is null || !session.Contains(hwnd))
+            return;
+
+        Dispatcher.BeginInvoke(() => HandleGroupEvent(eventType, hwnd));
     }
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => RefreshExplorerWindows();
 
     private void Attach_Click(object sender, RoutedEventArgs e)
     {
-        var selected = ExplorerList.SelectedItems.Cast<ExplorerWindow>()
+        var selected = ExplorerList.SelectedItems
+            .Cast<ExplorerWindowRow>()
+            .Select(r => r.Window)
             .Where(w => Win32.IsWindow(w.Hwnd))
             .DistinctBy(w => w.Hwnd)
             .ToList();
+
+        if (_session is not null)
+        {
+            AttachAdditionalMembers(selected);
+            return;
+        }
 
         if (selected.Count < 2)
         {
@@ -70,53 +108,181 @@ public partial class MainWindow : Window
             return;
         }
 
-        var main = selected[0];
-        if (!Win32.GetWindowRect(main.Hwnd, out var mainRect))
+        var snapshots = CaptureSnapshots(selected, out var failedWindow);
+        if (snapshots is null)
         {
-            Status("Could not read the main Explorer window position.");
+            Status($"Could not capture original position for '{failedWindow}'. Attach cancelled.");
             return;
         }
 
-        _group = new GroupState(
-            main,
-            selected,
-            mainRect,
-            selected.ToDictionary(w => w.Hwnd, w =>
-            {
-                Win32.GetWindowRect(w.Hwnd, out var rect);
-                return rect;
-            }),
-            SelectedLayout());
+        var workArea = Win32.GetWorkAreaForWindow(selected[0].Hwnd);
+        _session = GroupSession.Create(selected, snapshots, SelectedLayout(), workArea);
 
-        ApplyLayout(_group, mainRect);
-        RestoreGroup(_group, main.Hwnd, activate: true);
+        PrepareWindowsForGrouping(_session.Members);
+        var targets = _session.ComputeTargetRects();
+        var applyErrors = ApplyTargetRects(_session, targets, includeAnchor: true);
+
+        RaiseGroupZOrder(_session, _session.Anchor.Hwnd, activateTarget: true);
         _syncTimer.Start();
-        Status($"Attached {selected.Count} Explorer windows as one workspace. Move the first selected window to move the group.");
+        UpdateRowSlotLabels();
+
+        var size = _session.CurrentWindowSize;
+        var baseMsg = $"Attached {_session.Members.Count} windows ({size.Width}x{size.Height} per slot). Move or resize #1 to control the group.";
+        Status(applyErrors.Count == 0 ? baseMsg : $"{baseMsg} Warning: {string.Join("; ", applyErrors)}");
     }
 
-    private void Detach_Click(object sender, RoutedEventArgs e)
+    private void AttachAdditionalMembers(List<ExplorerWindow> selected)
     {
-        DetachGroup("Detached. Explorer windows are independent again.");
+        if (_session is null)
+            return;
+
+        var toAdd = selected.Where(w => !_session.Contains(w.Hwnd)).ToList();
+        if (toAdd.Count == 0)
+        {
+            Status("Selected windows are already in the active group. Select an ungrouped window to add it, or click Detach All first.");
+            return;
+        }
+
+        var snapshots = CaptureSnapshots(toAdd, out var failedWindow);
+        if (snapshots is null)
+        {
+            Status($"Could not capture original position for '{failedWindow}'. Add cancelled.");
+            return;
+        }
+
+        PrepareWindowsForGrouping(toAdd);
+        var workArea = Win32.GetWorkAreaForWindow(_session.Anchor.Hwnd);
+        var targets = _session.AddMembers(toAdd, snapshots, workArea);
+        var applyErrors = ApplyTargetRects(_session, targets, includeAnchor: true);
+
+        RaiseGroupZOrder(_session, _session.Anchor.Hwnd, activateTarget: false);
+        UpdateRowSlotLabels();
+
+        var msg = $"Added {toAdd.Count} window(s) to group (total: {_session.Members.Count}).";
+        Status(applyErrors.Count == 0 ? msg : $"{msg} Warning: {string.Join("; ", applyErrors)}");
+    }
+
+    private void DetachSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is null)
+        {
+            Status("No active group to detach from.");
+            return;
+        }
+
+        var selectedInGroup = ExplorerList.SelectedItems
+            .Cast<ExplorerWindowRow>()
+            .Select(r => r.Window.Hwnd)
+            .Where(hwnd => _session.Contains(hwnd))
+            .Distinct()
+            .ToList();
+
+        if (selectedInGroup.Count == 0)
+        {
+            Status("Select at least 1 window currently in the group (with a Slot label) to detach it.");
+            return;
+        }
+
+        var result = _session.DetachMembers(selectedInGroup);
+
+        if (result.GroupDissolved)
+        {
+            _syncTimer.Stop();
+            _session = null;
+            ClearTrackingMaps();
+
+            var restoreErrors = RestoreWindows(result.ToRestore);
+            UpdateRowSlotLabels();
+
+            var dissolvedMsg = "Fewer than 2 windows remained. Detached group and restored all surviving windows to original positions.";
+            Status(restoreErrors.Count == 0 ? dissolvedMsg : $"{dissolvedMsg} Warning: {string.Join("; ", restoreErrors)}");
+            return;
+        }
+
+        var errors = RestoreWindows(result.ToRestore);
+        foreach (var item in result.ToRestore)
+        {
+            _expectedRects.Remove(item.Hwnd);
+            _suppressMoveUntilUtc.Remove(item.Hwnd);
+        }
+
+        // Reflow remaining members while preserving their current cell size (no jump/resize).
+        errors.AddRange(ApplyTargetRects(_session, result.TargetRects, includeAnchor: true));
+        UpdateRowSlotLabels();
+
+        var promotedNote = result.PromotedAnchor is not null
+            ? $" '{result.PromotedAnchor.Title}' is now #1 (Main)."
+            : string.Empty;
+        var msg = $"Detached {selectedInGroup.Count} window(s) back to original position.{promotedNote} {_session.Members.Count} window(s) remain grouped.";
+        Status(errors.Count == 0 ? msg : $"{msg} Warning: {string.Join("; ", errors)}");
+    }
+
+    private void DetachAll_Click(object sender, RoutedEventArgs e)
+    {
+        DetachAllInternal("Detached group and restored surviving windows to their original positions.");
+    }
+
+    private void LayoutBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingLayoutBox || _session is null || _session.IsMinimized)
+            return;
+
+        if (!Win32.IsWindow(_session.Anchor.Hwnd))
+            return;
+
+        var workArea = Win32.GetWorkAreaForWindow(_session.Anchor.Hwnd);
+        var targets = _session.ChangeLayout(SelectedLayout(), workArea);
+        var errors = ApplyTargetRects(_session, targets, includeAnchor: true);
+
+        var msg = $"Switched layout to {_session.Layout} ({_session.CurrentWindowSize.Width}x{_session.CurrentWindowSize.Height} per slot).";
+        Status(errors.Count == 0 ? msg : $"{msg} Warning: {string.Join("; ", errors)}");
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_group is null)
+        if (_session is null)
         {
             Status("Attach a group before saving.");
             return;
         }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_layoutFile)!);
-        var saved = new SavedLayout(
-            _group.Layout,
-            _group.Members.Select(w =>
+        try
+        {
+            var dir = Path.GetDirectoryName(_layoutFile);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            var windowsToSave = new List<SavedWindow>();
+            foreach (var member in _session.Members)
             {
-                Win32.GetWindowRect(w.Hwnd, out var rect);
-                return new SavedWindow(w.Title, w.Folder, rect);
-            }).ToList());
-        File.WriteAllText(_layoutFile, JsonSerializer.Serialize(saved, new JsonSerializerOptions { WriteIndented = true }));
-        Status($"Saved layout to {_layoutFile}");
+                if (!Win32.IsWindow(member.Hwnd))
+                    continue;
+
+                Win32.RECT rect;
+                if (Win32.IsIconic(member.Hwnd) && _session.TryGetLastKnownRect(member.Hwnd, out var cached))
+                    rect = cached;
+                else if (Win32.TryGetWindowSnapshot(member.Hwnd, out var snap))
+                    rect = snap.NormalRect;
+                else
+                    continue;
+
+                windowsToSave.Add(new SavedWindow(member.Title, member.Folder, rect));
+            }
+
+            if (windowsToSave.Count == 0)
+            {
+                Status("No valid windows available to save.");
+                return;
+            }
+
+            var saved = new SavedLayout(_session.Layout, windowsToSave);
+            File.WriteAllText(_layoutFile, JsonSerializer.Serialize(saved, new JsonSerializerOptions { WriteIndented = true }));
+            Status($"Saved {windowsToSave.Count} window(s) to {_layoutFile}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status($"Failed to save layout: {ex.Message}");
+        }
     }
 
     private void Restore_Click(object sender, RoutedEventArgs e)
@@ -127,404 +293,541 @@ public partial class MainWindow : Window
             return;
         }
 
-        RefreshExplorerWindows();
-        var saved = JsonSerializer.Deserialize<SavedLayout>(File.ReadAllText(_layoutFile));
+        SavedLayout? saved;
+        try
+        {
+            saved = JsonSerializer.Deserialize<SavedLayout>(File.ReadAllText(_layoutFile));
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            Status($"Could not read saved layout file: {ex.Message}");
+            return;
+        }
+
         if (saved is null || saved.Windows.Count == 0)
         {
             Status("Saved layout file is empty or invalid.");
             return;
         }
 
-        var matched = new List<ExplorerWindow>();
-        var restoredRects = new Dictionary<IntPtr, Win32.RECT>();
-        foreach (var savedWindow in saved.Windows)
+        if (_session is not null)
+            DetachAllInternal("Detached previous group before restoring saved layout.");
+
+        RefreshExplorerWindows();
+
+        var openWindows = _windows.Select(r => r.Window).ToList();
+        var matches = GroupSession.MatchSavedWindows(saved.Windows, openWindows);
+        if (matches.Count == 0)
         {
-            var match = _windows.FirstOrDefault(w =>
-                !matched.Any(existing => existing.Hwnd == w.Hwnd) &&
-                string.Equals(w.Folder, savedWindow.Folder, StringComparison.OrdinalIgnoreCase));
-            if (match is null)
+            Status("No currently open Explorer windows matched the saved layout.");
+            return;
+        }
+
+        var matchedWindows = matches.Select(m => m.Window).ToList();
+        var preRestoreSnapshots = CaptureSnapshots(matchedWindows, out var failedWindow);
+        if (preRestoreSnapshots is null)
+        {
+            Status($"Could not capture pre-restore position for '{failedWindow}'. Restore cancelled.");
+            return;
+        }
+
+        PrepareWindowsForGrouping(matchedWindows);
+
+        var restoredRects = new Dictionary<IntPtr, Win32.RECT>();
+        var errors = new List<string>();
+        foreach (var (window, savedWindow) in matches)
+        {
+            if (!savedWindow.Rect.IsValidSize)
                 continue;
 
-            matched.Add(match);
-            restoredRects[match.Hwnd] = savedWindow.Rect;
-            Win32.SetWindowPos(
-                match.Hwnd,
-                IntPtr.Zero,
-                savedWindow.Rect.Left,
-                savedWindow.Rect.Top,
-                savedWindow.Rect.Width,
-                savedWindow.Rect.Height,
-                Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+            restoredRects[window.Hwnd] = savedWindow.Rect;
+            if (!TryMoveWindow(window.Hwnd, savedWindow.Rect, out var errorCode))
+                errors.Add($"{window.Title} (Win32 error {errorCode})");
         }
 
-        if (matched.Count >= 2)
+        if (matchedWindows.Count >= 2 && restoredRects.ContainsKey(matchedWindows[0].Hwnd))
         {
-            var mainRect = restoredRects[matched[0].Hwnd];
-            _group = new GroupState(
-                matched[0],
-                matched,
-                mainRect,
-                new Dictionary<IntPtr, Win32.RECT>(restoredRects),
+            _session = GroupSession.CreateFromRestoredRects(
+                matchedWindows,
+                preRestoreSnapshots,
+                restoredRects,
                 saved.Layout);
-            RestoreGroup(_group, matched[0].Hwnd, activate: true);
+
+            SetLayoutBoxSelection(saved.Layout);
+            RaiseGroupZOrder(_session, _session.Anchor.Hwnd, activateTarget: true);
             _syncTimer.Start();
+            UpdateRowSlotLabels();
         }
 
-        Status($"Restored {matched.Count} matching Explorer windows.");
+        var msg = $"Restored {matches.Count} matching Explorer window(s).";
+        Status(errors.Count == 0 ? msg : $"{msg} Warning: {string.Join("; ", errors)}");
     }
 
     private void RefreshExplorerWindows()
     {
-        var previous = ExplorerList.SelectedItems.Cast<ExplorerWindow>().Select(w => w.Hwnd).ToHashSet();
+        var previousSelection = ExplorerList.SelectedItems
+            .Cast<ExplorerWindowRow>()
+            .Select(r => r.Window.Hwnd)
+            .ToHashSet();
+
         _windows.Clear();
         foreach (var window in ExplorerScanner.FindExplorerWindows())
-            _windows.Add(window);
+            _windows.Add(new ExplorerWindowRow(window, FormatSlotLabel(window.Hwnd)));
 
-        foreach (var window in _windows.Where(w => previous.Contains(w.Hwnd)))
-            ExplorerList.SelectedItems.Add(window);
+        foreach (var row in _windows.Where(r => previousSelection.Contains(r.Window.Hwnd)))
+            ExplorerList.SelectedItems.Add(row);
 
-        Status($"Detected {_windows.Count} Explorer windows.");
+        Status($"Detected {_windows.Count} Explorer window(s).");
     }
 
-    private void SyncGroup()
+    private void PollGroupState()
     {
-        if (_group is null)
+        if (_session is null || _isApplyingProgrammaticChange || _isClosing)
             return;
 
-        if (DateTime.UtcNow < _ignoreGroupEventsUntilUtc)
+        if (!PruneDeadMembersIfNeeded())
             return;
 
-        var dead = _group.Members.Where(w => !Win32.IsWindow(w.Hwnd)).ToList();
-        foreach (var d in dead)
-        {
-            _group.Members.Remove(d);
-            _group.LastRects.Remove(d.Hwnd);
-            _group.OriginalRects.Remove(d.Hwnd);
-        }
+        var session = _session!;
 
-        if (_group.Members.Count < 1)
+        // 1. Check minimize/restore state FIRST so minimized coordinates (-32000, -32000)
+        //    never contaminate CurrentWindowSize or reflow the group.
+        if (DateTime.UtcNow >= _suppressStateEventsUntilUtc)
         {
-            DetachGroup("All Explorer windows closed.");
-            return;
-        }
-
-        if (!Win32.IsWindow(_group.Main.Hwnd))
-        {
-            if (_group.Members.Count < 2)
+            if (session.IsMinimized)
             {
-                DetachGroup("Too few windows remaining.");
+                var restoredMember = session.Members.FirstOrDefault(w => !Win32.IsIconic(w.Hwnd));
+                if (restoredMember is not null)
+                    RestoreGroup(session, restoredMember.Hwnd);
                 return;
             }
 
-            _group = _group.PromoteNewMain();
-            Status($"Main window closed. Promoted '{_group.Main.Title}' as new anchor.");
-        }
-
-        if (!Win32.GetWindowRect(_group.Main.Hwnd, out var currentMain))
-            return;
-
-        if (_group.MainLockedSize.Width != currentMain.Width || _group.MainLockedSize.Height != currentMain.Height)
-        {
-            LockMainSize(_group, currentMain);
-            return;
-        }
-
-        var allMinimized = _group.Members.All(w => Win32.IsIconic(w.Hwnd));
-        if (allMinimized)
-        {
-            if (_group.LastMinimized)
+            if (session.Members.Any(w => Win32.IsIconic(w.Hwnd)))
+            {
+                MinimizeGroup(session);
                 return;
-
-            var activeHwnd = Win32.GetForegroundWindow();
-            if (_group.Contains(activeHwnd))
-                RestoreGroup(_group, activeHwnd, activate: true);
+            }
+        }
+        else if (session.IsMinimized)
+        {
             return;
         }
 
+        // 2. Keep group Z-order consistent when user clicks any member window.
         var foreground = Win32.GetForegroundWindow();
-        if (_group.Contains(foreground) && foreground != _group.LastForegroundHwnd && !Win32.IsIconic(foreground))
-            ActivateGroup(_group, foreground);
+        if (session.Contains(foreground) &&
+            foreground != session.LastForegroundHwnd &&
+            !Win32.IsIconic(foreground))
+        {
+            RaiseGroupZOrder(session, foreground, activateTarget: false);
+        }
 
-        if (currentMain.Equals(_group.LastMainRect) || Win32.IsIconic(_group.Main.Hwnd))
-            return;
-
-        ReflowGroup(_group, currentMain);
+        // 3. Synchronize satellites if the anchor moved or resized.
+        SyncSatellitesFromAnchor(session);
     }
 
     private void HandleGroupEvent(uint eventType, IntPtr hwnd)
     {
-        if (_group is null || _isSyncing)
-            return;
-
-        if (DateTime.UtcNow < _ignoreGroupEventsUntilUtc)
+        if (_session is null || _isApplyingProgrammaticChange || _isClosing)
             return;
 
         if (!Win32.IsWindow(hwnd))
+        {
+            PruneDeadMembersIfNeeded();
+            return;
+        }
+
+        var session = _session;
+        if (!session.Contains(hwnd))
             return;
 
         switch (eventType)
         {
             case Win32.EVENT_SYSTEM_MINIMIZESTART:
-                MinimizeGroup(_group);
+                if (DateTime.UtcNow >= _suppressStateEventsUntilUtc && !session.IsMinimized)
+                    MinimizeGroup(session);
                 break;
+
+            case Win32.EVENT_SYSTEM_MINIMIZEEND:
+                if (DateTime.UtcNow >= _suppressStateEventsUntilUtc && session.IsMinimized)
+                    RestoreGroup(session, hwnd);
+                break;
+
             case Win32.EVENT_SYSTEM_FOREGROUND:
-                if (!_group.Contains(hwnd))
+                if (DateTime.UtcNow < _suppressStateEventsUntilUtc)
                     break;
 
-                if (_group.Members.All(w => Win32.IsIconic(w.Hwnd)))
-                    RestoreGroup(_group, hwnd, activate: true);
-                else
-                    ActivateGroup(_group, hwnd);
+                if (session.IsMinimized || session.Members.Any(w => Win32.IsIconic(w.Hwnd)))
+                    RestoreGroup(session, hwnd);
+                else if (hwnd != session.LastForegroundHwnd)
+                    RaiseGroupZOrder(session, hwnd, activateTarget: false);
                 break;
-            case Win32.EVENT_OBJECT_LOCATIONCHANGE when hwnd == _group.Main.Hwnd:
-                SyncGroup();
-                break;
+
             case Win32.EVENT_OBJECT_LOCATIONCHANGE:
-                UpdateKnownRect(_group, hwnd);
+                if (session.IsMinimized)
+                    break;
+
+                if (hwnd == session.Anchor.Hwnd)
+                    SyncSatellitesFromAnchor(session);
                 break;
         }
     }
 
-    private void ApplyLayout(GroupState group, Win32.RECT mainRect)
+    private bool PruneDeadMembersIfNeeded()
     {
-        var wasSynchronizing = _isSyncing;
-        _isSyncing = true;
+        if (_session is null)
+            return false;
+
+        var result = _session.PruneClosedWindows(Win32.IsWindow);
+        if (result.GroupDissolved)
+        {
+            _syncTimer.Stop();
+            _session = null;
+            ClearTrackingMaps();
+
+            var errors = RestoreWindows(result.ToRestore);
+            UpdateRowSlotLabels();
+
+            var msg = "Fewer than 2 Explorer windows remained. Detached group and restored the last surviving window.";
+            Status(errors.Count == 0 ? msg : $"{msg} Warning: {string.Join("; ", errors)}");
+            return false;
+        }
+
+        if (result.PromotedAnchor is not null)
+        {
+            UpdateRowSlotLabels();
+            if (!_session.IsMinimized)
+                ApplyTargetRects(_session, result.TargetRects, includeAnchor: false);
+            Status($"Main window closed. Promoted '{result.PromotedAnchor.Title}' as #1 (Main). Original restore state preserved.");
+        }
+        else if (result.MembersChanged)
+        {
+            UpdateRowSlotLabels();
+            if (!_session.IsMinimized)
+                ApplyTargetRects(_session, result.TargetRects, includeAnchor: false);
+        }
+
+        return true;
+    }
+
+    private void SyncSatellitesFromAnchor(GroupSession session)
+    {
+        var anchorHwnd = session.Anchor.Hwnd;
+        if (Win32.IsIconic(anchorHwnd) || Win32.IsZoomed(anchorHwnd))
+            return;
+
+        if (!Win32.GetWindowRect(anchorHwnd, out var currentAnchorRect) || !currentAnchorRect.IsValidSize)
+            return;
+
+        if (IsSuppressedProgrammaticRect(anchorHwnd, currentAnchorRect))
+            return;
+
+        if (session.TryGetLastKnownRect(anchorHwnd, out var lastRect) && currentAnchorRect.Equals(lastRect))
+            return;
+
+        var targets = session.SyncFromAnchorRect(currentAnchorRect);
+        // Never move/resize the anchor itself in response to user dragging/resizing it.
+        ApplyTargetRects(session, targets, includeAnchor: false);
+    }
+
+    private void MinimizeGroup(GroupSession session)
+    {
+        _isApplyingProgrammaticChange = true;
+        _suppressStateEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(300);
         try
         {
-            ReflowGroup(group, mainRect);
+            foreach (var member in session.Members)
+            {
+                if (Win32.IsWindow(member.Hwnd) && !Win32.IsIconic(member.Hwnd))
+                    Win32.ShowWindow(member.Hwnd, Win32.SW_SHOWMINNOACTIVE);
+            }
+
+            session.IsMinimized = true;
         }
         finally
         {
-            _isSyncing = wasSynchronizing;
+            _isApplyingProgrammaticChange = false;
         }
     }
 
-    private void ReflowGroup(GroupState group, Win32.RECT mainRect)
+    private void RestoreGroup(GroupSession session, IntPtr triggerHwnd)
     {
-        var rects = BuildLayout(group, mainRect);
+        _isApplyingProgrammaticChange = true;
+        _suppressStateEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(300);
         try
         {
-            for (var i = 0; i < group.Members.Count; i++)
+            foreach (var member in session.Members)
             {
-                var window = group.Members[i];
-                if (!Win32.IsWindow(window.Hwnd))
+                if (Win32.IsWindow(member.Hwnd) && Win32.IsIconic(member.Hwnd))
+                    Win32.ShowWindow(member.Hwnd, Win32.SW_SHOWNOACTIVATE);
+            }
+
+            session.IsMinimized = false;
+
+            // Ensure trigger window is shown/foregrounded and satellites follow cleanly.
+            var target = session.Contains(triggerHwnd) ? triggerHwnd : session.Anchor.Hwnd;
+            if (Win32.IsWindow(target))
+            {
+                if (Win32.IsIconic(target))
+                    Win32.ShowWindow(target, Win32.SW_RESTORE);
+                Win32.SetForegroundWindow(target);
+            }
+
+            var targets = session.ComputeTargetRects();
+            ApplyTargetRects(session, targets, includeAnchor: false);
+            RaiseGroupZOrder(session, target, activateTarget: false);
+        }
+        finally
+        {
+            _isApplyingProgrammaticChange = false;
+        }
+    }
+
+    private void RaiseGroupZOrder(GroupSession session, IntPtr activeHwnd, bool activateTarget)
+    {
+        var target = session.Contains(activeHwnd) && Win32.IsWindow(activeHwnd)
+            ? activeHwnd
+            : session.Anchor.Hwnd;
+
+        if (!Win32.IsWindow(target))
+            return;
+
+        _isApplyingProgrammaticChange = true;
+        try
+        {
+            if (activateTarget)
+            {
+                Win32.ShowWindow(target, Win32.SW_SHOW);
+                Win32.SetForegroundWindow(target);
+            }
+
+            // Stack all other members directly behind the active window without stealing focus.
+            var insertAfter = target;
+            foreach (var member in session.Members)
+            {
+                if (member.Hwnd == target || !Win32.IsWindow(member.Hwnd) || Win32.IsIconic(member.Hwnd))
                     continue;
 
-                var rect = rects[i];
-                Win32.SetWindowPos(
-                    window.Hwnd,
-                    IntPtr.Zero,
-                    rect.Left,
-                    rect.Top,
-                    rect.Width,
-                    rect.Height,
-                    Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
-                group.LastRects[window.Hwnd] = rect;
-            }
-
-            group.LastMainRect = group.LastRects.GetValueOrDefault(group.Main.Hwnd, mainRect);
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-    }
-
-    private void LockMainSize(GroupState group, Win32.RECT currentMain)
-    {
-        if (_isSyncing)
-            return;
-
-        var prev = _isSyncing;
-        _isSyncing = true;
-        try
-        {
-            group.UpdateLockedSize(currentMain);
-            ReflowGroup(group, currentMain);
-        }
-        finally
-        {
-            _isSyncing = prev;
-        }
-    }
-
-    private static void UpdateKnownRect(GroupState group, IntPtr hwnd)
-    {
-        if (!Win32.GetWindowRect(hwnd, out var rect))
-            return;
-
-        group.LastRects[hwnd] = rect;
-        if (hwnd == group.Main.Hwnd)
-            group.LastMainRect = rect;
-    }
-
-    private void MinimizeGroup(GroupState group)
-    {
-        if (_isSyncing)
-            return;
-
-        _isSyncing = true;
-        _ignoreGroupEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(300);
-        try
-        {
-            foreach (var window in group.Members.Where(w => Win32.IsWindow(w.Hwnd)))
-                Win32.ShowWindow(window.Hwnd, Win32.SW_MINIMIZE);
-            group.LastMinimized = true;
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-    }
-
-    private void RestoreGroup(GroupState group, IntPtr activatingHwnd, bool activate)
-    {
-        if (_isSyncing)
-            return;
-
-        _isSyncing = true;
-        _ignoreGroupEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(300);
-        try
-        {
-            foreach (var window in group.Members.Where(w => Win32.IsWindow(w.Hwnd)))
-                Win32.ShowWindow(window.Hwnd, Win32.SW_RESTORE);
-
-            if (activate)
-                BringGroupToFront(group, activatingHwnd);
-
-            RefreshKnownRects(group);
-            group.LastMinimized = false;
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-    }
-
-    private void ActivateGroup(GroupState group, IntPtr activatingHwnd)
-    {
-        if (_isSyncing)
-            return;
-
-        _isSyncing = true;
-        _ignoreGroupEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(200);
-        try
-        {
-            BringGroupToFront(group, activatingHwnd);
-            RefreshKnownRects(group);
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-    }
-
-    private static void BringGroupToFront(GroupState group, IntPtr activatingHwnd)
-    {
-        var target = group.Contains(activatingHwnd) ? activatingHwnd : group.Main.Hwnd;
-        Win32.ShowWindow(target, Win32.SW_SHOW);
-        Win32.SetForegroundWindow(target);
-        group.LastForegroundHwnd = target;
-        group.LastMinimized = false;
-    }
-
-    private static void RefreshKnownRects(GroupState group)
-    {
-        foreach (var window in group.Members.Where(w => Win32.IsWindow(w.Hwnd)))
-            UpdateKnownRect(group, window.Hwnd);
-    }
-
-    private static List<Win32.RECT> BuildLayout(GroupState group, Win32.RECT main)
-    {
-        if (group.Layout == LayoutKind.Horizontal)
-        {
-            return BuildLinearLayout(group.Members.Count, main, horizontal: true);
-        }
-
-        if (group.Layout == LayoutKind.Vertical)
-        {
-            return BuildLinearLayout(group.Members.Count, main, horizontal: false);
-        }
-
-        return BuildFlowLayout(group, main);
-    }
-
-    private static List<Win32.RECT> BuildLinearLayout(int count, Win32.RECT main, bool horizontal)
-    {
-        var width = DefaultWindowWidth;
-        var height = DefaultWindowHeight;
-        var left = main.Left;
-        var top = main.Top;
-        var rects = new List<Win32.RECT>();
-
-        for (var i = 0; i < count; i++)
-        {
-            if (horizontal)
-                rects.Add(Win32.RECT.From(left + (width + LayoutSpacing) * i, top, width, height));
-            else
-                rects.Add(Win32.RECT.From(left, top + (height + LayoutSpacing) * i, width, height));
-        }
-
-        return rects;
-    }
-
-    private static List<Win32.RECT> BuildFlowLayout(GroupState group, Win32.RECT main)
-    {
-        var rects = new List<Win32.RECT>();
-        var left = main.Left;
-        var top = main.Top;
-        var workArea = Win32.GetWorkArea(main);
-        var targetCols = Math.Max(2, (int)Math.Ceiling(Math.Sqrt(group.Members.Count)));
-        var rightBoundary = Math.Max(left + DefaultWindowWidth, workArea.Right);
-        var maxWidth = Math.Max(240, rightBoundary - left);
-        var cursorX = left;
-        var cursorY = top;
-        var rowHeight = 0;
-
-        for (var i = 0; i < group.Members.Count; i++)
-        {
-            var window = group.Members[i];
-            if (!group.LastRects.TryGetValue(window.Hwnd, out var sizeRect))
-                Win32.GetWindowRect(window.Hwnd, out sizeRect);
-
-            var width = Math.Clamp(sizeRect.Width, 240, maxWidth);
-            var height = Math.Clamp(sizeRect.Height, 180, DefaultWindowHeight + 220);
-
-            var itemsInRow = i % targetCols;
-            if (i > 0 && (itemsInRow == 0 || (cursorX > left && cursorX + width > rightBoundary)))
-            {
-                cursorX = left;
-                cursorY += rowHeight + LayoutSpacing;
-                rowHeight = 0;
-            }
-
-            rects.Add(Win32.RECT.From(cursorX, cursorY, width, height));
-            cursorX += width + LayoutSpacing;
-            rowHeight = Math.Max(rowHeight, height);
-        }
-
-        if (rects.Count > 0)
-        {
-            var minTop = rects.Min(r => r.Top);
-            var maxBottom = rects.Max(r => r.Bottom);
-            if (maxBottom > workArea.Bottom)
-            {
-                var shiftUp = maxBottom - workArea.Bottom;
-                if (minTop - shiftUp < workArea.Top)
-                    shiftUp = minTop - workArea.Top;
-
-                if (shiftUp > 0)
+                if (Win32.SetWindowPos(
+                        member.Hwnd,
+                        insertAfter,
+                        0,
+                        0,
+                        0,
+                        0,
+                        Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE))
                 {
-                    for (var i = 0; i < rects.Count; i++)
+                    insertAfter = member.Hwnd;
+                }
+            }
+
+            session.LastForegroundHwnd = target;
+        }
+        finally
+        {
+            _isApplyingProgrammaticChange = false;
+        }
+    }
+
+    private List<string> ApplyTargetRects(
+        GroupSession session,
+        IReadOnlyDictionary<IntPtr, Win32.RECT> targets,
+        bool includeAnchor)
+    {
+        var errors = new List<string>();
+        _isApplyingProgrammaticChange = true;
+        try
+        {
+            foreach (var member in session.Members)
+            {
+                if (!includeAnchor && member.Hwnd == session.Anchor.Hwnd)
+                    continue;
+
+                if (!Win32.IsWindow(member.Hwnd) || Win32.IsIconic(member.Hwnd))
+                    continue;
+
+                if (!targets.TryGetValue(member.Hwnd, out var targetRect))
+                    continue;
+
+                if (Win32.GetWindowRect(member.Hwnd, out var existingRect) && existingRect.Equals(targetRect))
+                {
+                    session.RecordActualRect(member.Hwnd, existingRect);
+                    continue;
+                }
+
+                if (TryMoveWindow(member.Hwnd, targetRect, out var errorCode))
+                {
+                    if (Win32.GetWindowRect(member.Hwnd, out var actualRect) && actualRect.IsValidSize)
                     {
-                        var rect = rects[i];
-                        rects[i] = Win32.RECT.From(rect.Left, rect.Top - shiftUp, rect.Width, rect.Height);
+                        _expectedRects[member.Hwnd] = actualRect;
+                        session.RecordActualRect(member.Hwnd, actualRect);
                     }
+                    else
+                    {
+                        session.RecordActualRect(member.Hwnd, targetRect);
+                    }
+                }
+                else
+                {
+                    errors.Add($"'{member.Title}' (Win32 error {errorCode})");
                 }
             }
         }
+        finally
+        {
+            _isApplyingProgrammaticChange = false;
+        }
 
-        return rects;
+        return errors;
+    }
+
+    private bool TryMoveWindow(IntPtr hwnd, Win32.RECT targetRect, out int errorCode)
+    {
+        errorCode = 0;
+        _expectedRects[hwnd] = targetRect;
+        _suppressMoveUntilUtc[hwnd] = DateTime.UtcNow.AddMilliseconds(250);
+
+        if (Win32.IsZoomed(hwnd))
+            Win32.ShowWindow(hwnd, Win32.SW_RESTORE);
+
+        if (Win32.SetWindowPos(
+                hwnd,
+                IntPtr.Zero,
+                targetRect.Left,
+                targetRect.Top,
+                targetRect.Width,
+                targetRect.Height,
+                Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE))
+        {
+            return true;
+        }
+
+        errorCode = Marshal.GetLastWin32Error();
+        _expectedRects.Remove(hwnd);
+        _suppressMoveUntilUtc.Remove(hwnd);
+        return false;
+    }
+
+    private bool IsSuppressedProgrammaticRect(IntPtr hwnd, Win32.RECT observedRect)
+    {
+        if (!_suppressMoveUntilUtc.TryGetValue(hwnd, out var untilUtc))
+            return false;
+
+        if (DateTime.UtcNow > untilUtc)
+        {
+            _suppressMoveUntilUtc.Remove(hwnd);
+            _expectedRects.Remove(hwnd);
+            return false;
+        }
+
+        return _expectedRects.TryGetValue(hwnd, out var expected) && expected.Equals(observedRect);
+    }
+
+    private void PrepareWindowsForGrouping(IEnumerable<ExplorerWindow> windows)
+    {
+        _isApplyingProgrammaticChange = true;
+        _suppressStateEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(250);
+        try
+        {
+            foreach (var window in windows)
+            {
+                if (!Win32.IsWindow(window.Hwnd))
+                    continue;
+
+                if (Win32.IsIconic(window.Hwnd) || Win32.IsZoomed(window.Hwnd))
+                    Win32.ShowWindow(window.Hwnd, Win32.SW_RESTORE);
+            }
+        }
+        finally
+        {
+            _isApplyingProgrammaticChange = false;
+        }
+    }
+
+    private static Dictionary<IntPtr, WindowSnapshot>? CaptureSnapshots(
+        IEnumerable<ExplorerWindow> windows,
+        out string failedWindow)
+    {
+        failedWindow = string.Empty;
+        var snapshots = new Dictionary<IntPtr, WindowSnapshot>();
+        foreach (var window in windows)
+        {
+            if (!Win32.TryGetWindowSnapshot(window.Hwnd, out var snapshot))
+            {
+                failedWindow = window.Title;
+                return null;
+            }
+            snapshots[window.Hwnd] = snapshot;
+        }
+        return snapshots;
+    }
+
+    private List<string> RestoreWindows(IReadOnlyList<RestoreInstruction> instructions)
+    {
+        var errors = new List<string>();
+        _isApplyingProgrammaticChange = true;
+        _suppressStateEventsUntilUtc = DateTime.UtcNow.AddMilliseconds(300);
+        try
+        {
+            foreach (var item in instructions)
+            {
+                if (!Win32.IsWindow(item.Hwnd))
+                    continue;
+
+                if (!Win32.TryRestoreSnapshot(item.Hwnd, item.Snapshot, out var errorCode))
+                    errors.Add($"0x{item.Hwnd.ToInt64():X} (Win32 error {errorCode})");
+            }
+        }
+        finally
+        {
+            _isApplyingProgrammaticChange = false;
+        }
+        return errors;
+    }
+
+    private void DetachAllInternal(string message)
+    {
+        // Stop synchronization first, restore surviving original HWNDs, then clear group state.
+        _syncTimer.Stop();
+        var session = _session;
+        if (session is null)
+        {
+            Status("No active group.");
+            return;
+        }
+
+        var restoreList = session.BuildDetachAllRestoreList(Win32.IsWindow);
+        var errors = RestoreWindows(restoreList);
+
+        _session = null;
+        ClearTrackingMaps();
+        UpdateRowSlotLabels();
+
+        Status(errors.Count == 0 ? message : $"{message} Warning: {string.Join("; ", errors)}");
+    }
+
+    private void ClearTrackingMaps()
+    {
+        _expectedRects.Clear();
+        _suppressMoveUntilUtc.Clear();
+    }
+
+    private void UpdateRowSlotLabels()
+    {
+        foreach (var row in _windows)
+            row.SlotLabel = FormatSlotLabel(row.Window.Hwnd);
+    }
+
+    private string FormatSlotLabel(IntPtr hwnd)
+    {
+        if (_session is null)
+            return "—";
+
+        var index = _session.IndexOf(hwnd);
+        if (index < 0)
+            return "—";
+
+        return index == 0 ? "#1 (Main)" : $"#{index + 1}";
     }
 
     private LayoutKind SelectedLayout()
@@ -537,314 +840,68 @@ public partial class MainWindow : Window
         };
     }
 
-    private void DetachGroup(string message)
+    private void SetLayoutBoxSelection(LayoutKind layout)
     {
-        _syncTimer.Stop();
-        _group = null;
-        Status(message);
+        _isUpdatingLayoutBox = true;
+        try
+        {
+            LayoutBox.SelectedIndex = layout switch
+            {
+                LayoutKind.Horizontal => 1,
+                LayoutKind.Vertical => 2,
+                _ => 0
+            };
+        }
+        finally
+        {
+            _isUpdatingLayoutBox = false;
+        }
     }
 
     private void Status(string message) => StatusText.Text = message;
 
     protected override void OnClosed(EventArgs e)
     {
-        if (_eventHook != IntPtr.Zero)
-            Win32.UnhookWinEvent(_eventHook);
+        _isClosing = true;
+        _syncTimer.Stop();
+
+        if (_session is not null)
+            DetachAllInternal("Restored windows on exit.");
+
+        foreach (var hook in _eventHooks)
+            Win32.UnhookWinEvent(hook);
+        _eventHooks.Clear();
+
         base.OnClosed(e);
     }
 }
 
-public enum LayoutKind
+public sealed class ExplorerWindowRow : INotifyPropertyChanged
 {
-    AutoGrid,
-    Horizontal,
-    Vertical
-}
+    private string _slotLabel;
 
-public sealed record ExplorerWindow(IntPtr Hwnd, string Title, string Folder)
-{
-    public string HwndHex => $"0x{Hwnd.ToInt64():X}";
-}
-
-public sealed class GroupState
-{
-    public GroupState(
-        ExplorerWindow main,
-        List<ExplorerWindow> members,
-        Win32.RECT lastMainRect,
-        Dictionary<IntPtr, Win32.RECT> originalRects,
-        LayoutKind layout)
+    public ExplorerWindowRow(ExplorerWindow window, string slotLabel)
     {
-        Main = main;
-        Members = members;
-        LastMainRect = lastMainRect;
-        OriginalRects = originalRects;
-        Layout = layout;
-        LastRects = new Dictionary<IntPtr, Win32.RECT>(originalRects);
-        MainLockedSize = new Win32.RECT(0, 0, lastMainRect.Width, lastMainRect.Height);
+        Window = window;
+        _slotLabel = slotLabel;
     }
 
-    public ExplorerWindow Main { get; }
-    public List<ExplorerWindow> Members { get; }
-    public Win32.RECT LastMainRect { get; set; }
-    public Dictionary<IntPtr, Win32.RECT> OriginalRects { get; }
-    public Dictionary<IntPtr, Win32.RECT> LastRects { get; }
-    public LayoutKind Layout { get; }
-    public Win32.RECT MainLockedSize { get; set; }
-    public bool LastMinimized { get; set; }
-    public IntPtr LastForegroundHwnd { get; set; }
+    public ExplorerWindow Window { get; }
+    public string Title => Window.Title;
+    public string Folder => Window.Folder;
+    public string HwndHex => Window.HwndHex;
 
-    public bool Contains(IntPtr hwnd) => Members.Any(w => w.Hwnd == hwnd);
-
-    public void UpdateLockedSize(Win32.RECT newMain)
+    public string SlotLabel
     {
-        MainLockedSize = new Win32.RECT(0, 0, newMain.Width, newMain.Height);
-        LastMainRect = newMain;
-        LastRects[Main.Hwnd] = newMain;
-    }
-
-    public GroupState PromoteNewMain()
-    {
-        var nextMain = Members.First();
-        Win32.GetWindowRect(nextMain.Hwnd, out var newMainRect);
-        var promoted = new GroupState(
-            nextMain,
-            Members.ToList(),
-            newMainRect,
-            new Dictionary<IntPtr, Win32.RECT>(LastRects),
-            Layout);
-
-        promoted.MainLockedSize = MainLockedSize;
-        promoted.LastMinimized = LastMinimized;
-        promoted.LastForegroundHwnd = LastForegroundHwnd;
-        return promoted;
-    }
-}
-
-public sealed record SavedLayout(LayoutKind Layout, List<SavedWindow> Windows);
-
-public sealed record SavedWindow(string Title, string Folder, Win32.RECT Rect);
-
-public static class ExplorerScanner
-{
-    public static List<ExplorerWindow> FindExplorerWindows()
-    {
-        var folderByHwnd = GetShellFolders();
-        var result = new List<ExplorerWindow>();
-
-        Win32.EnumWindows((hwnd, _) =>
+        get => _slotLabel;
+        set
         {
-            if (!Win32.IsWindowVisible(hwnd))
-                return true;
-
-            var className = Win32.GetClassNameText(hwnd);
-            if (className is not "CabinetWClass" and not "ExploreWClass")
-                return true;
-
-            var title = Win32.GetWindowTextText(hwnd);
-            if (string.IsNullOrWhiteSpace(title))
-                title = "Explorer";
-
-            if (!folderByHwnd.TryGetValue(hwnd, out var folder) || string.IsNullOrWhiteSpace(folder))
-                return true;
-
-            if (!IsFilesystemFolder(folder))
-                return true;
-
-            result.Add(new ExplorerWindow(hwnd, title, folder));
-            return true;
-        }, IntPtr.Zero);
-
-        return result.OrderBy(w => w.Title).ToList();
-    }
-
-    private static Dictionary<IntPtr, string> GetShellFolders()
-    {
-        var result = new Dictionary<IntPtr, string>();
-        try
-        {
-            var shellType = Type.GetTypeFromProgID("Shell.Application");
-            if (shellType is null)
-                return result;
-
-            dynamic shell = Activator.CreateInstance(shellType)!;
-            foreach (var window in shell.Windows())
-            {
-                try
-                {
-                    var hwnd = new IntPtr((long)window.HWND);
-                    string path = window.Document.Folder.Self.Path;
-                    if (IsFilesystemFolder(path))
-                        result[hwnd] = path;
-                }
-                catch
-                {
-                    // Some Shell windows do not expose a filesystem folder.
-                }
-            }
-        }
-        catch
-        {
-            return result;
-        }
-
-        return result;
-    }
-
-    private static bool IsFilesystemFolder(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return false;
-
-        if (path.StartsWith("::", StringComparison.Ordinal) || path.StartsWith("{", StringComparison.Ordinal))
-            return false;
-
-        return Path.IsPathRooted(path);
-    }
-}
-
-public delegate void WinEventDelegate(
-    IntPtr hWinEventHook,
-    uint eventType,
-    IntPtr hwnd,
-    int idObject,
-    int idChild,
-    uint dwEventThread,
-    uint dwmsEventTime);
-
-public static partial class Win32
-{
-    public const int OBJID_WINDOW = 0;
-    public const int SW_HIDE = 0;
-    public const int SW_SHOW = 5;
-    public const int SW_MINIMIZE = 6;
-    public const int SW_RESTORE = 9;
-    public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
-    public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
-    public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
-    public const uint EVENT_OBJECT_SHOW = 0x8002;
-    public const uint EVENT_OBJECT_HIDE = 0x8003;
-    public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
-    public const uint WINEVENT_OUTOFCONTEXT = 0;
-    public const uint WINEVENT_SKIPOWNPROCESS = 2;
-    public const uint SWP_NOZORDER = 0x0004;
-    public const uint SWP_NOACTIVATE = 0x0010;
-    public const uint SWP_NOMOVE = 0x0002;
-    public const uint SWP_NOSIZE = 0x0001;
-    public static readonly IntPtr HWND_TOP = IntPtr.Zero;
-
-    public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    public static extern bool IsWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    public static extern bool IsWindowVisible(IntPtr hWnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern bool SetWindowPos(
-        IntPtr hWnd,
-        IntPtr hWndInsertAfter,
-        int X,
-        int Y,
-        int cx,
-        int cy,
-        uint uFlags);
-
-    [DllImport("user32.dll")]
-    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll")]
-    public static extern bool IsIconic(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
-
-    [DllImport("user32.dll")]
-    public static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    public static extern bool BringWindowToTop(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    public static extern IntPtr GetForegroundWindow();
-
-    public static RECT GetWorkArea(RECT rect)
-    {
-        var monitor = MonitorFromRect(ref rect, MONITOR_DEFAULTTONEAREST);
-        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
-            return info.rcWork;
-
-        return new RECT(
-            (int)SystemParameters.WorkArea.Left,
-            (int)SystemParameters.WorkArea.Top,
-            (int)SystemParameters.WorkArea.Right,
-            (int)SystemParameters.WorkArea.Bottom);
-    }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-    [DllImport("user32.dll")]
-    public static extern IntPtr SetWinEventHook(
-        uint eventMin,
-        uint eventMax,
-        IntPtr hmodWinEventProc,
-        WinEventDelegate lpfnWinEventProc,
-        uint idProcess,
-        uint idThread,
-        uint dwFlags);
-
-    [DllImport("user32.dll")]
-    public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
-
-    private const uint MONITOR_DEFAULTTONEAREST = 2;
-
-    [StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct MONITORINFO
-    {
-        public int cbSize;
-        public RECT rcMonitor;
-        public RECT rcWork;
-        public uint dwFlags;
-    }
-
-    public static string GetClassNameText(IntPtr hwnd)
-    {
-        var builder = new StringBuilder(256);
-        GetClassName(hwnd, builder, builder.Capacity);
-        return builder.ToString();
-    }
-
-    public static string GetWindowTextText(IntPtr hwnd)
-    {
-        var builder = new StringBuilder(512);
-        GetWindowText(hwnd, builder, builder.Capacity);
-        return builder.ToString();
-    }
-
-    [StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    public readonly record struct RECT(int Left, int Top, int Right, int Bottom)
-    {
-        public int Width => Right - Left;
-        public int Height => Bottom - Top;
-
-        public static RECT From(int left, int top, int width, int height)
-        {
-            return new RECT(left, top, left + width, top + height);
+            if (_slotLabel == value)
+                return;
+            _slotLabel = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SlotLabel)));
         }
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

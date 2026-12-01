@@ -1,0 +1,15 @@
+# Visual Studio & IDE caches
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# .NET build & publish outputs
+bin/
+obj/
+publish/
+
+# Legacy Python cache
+__pycache__/
+*.pyc
