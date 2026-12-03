@@ -70,6 +70,41 @@ public sealed class GroupSession
     public int LockedGridColumns { get; private set; }
     public bool IsMinimized { get; set; }
     public IntPtr LastForegroundHwnd { get; set; }
+    public bool ZOrderSyncAttemptedForCurrentForeground { get; set; }
+
+    public bool ObserveForegroundChange(IntPtr foregroundHwnd, bool isGroupZOrderContiguous)
+    {
+        if (foregroundHwnd == IntPtr.Zero)
+            return false;
+
+        if (!Contains(foregroundHwnd))
+        {
+            LastForegroundHwnd = foregroundHwnd;
+            ZOrderSyncAttemptedForCurrentForeground = false;
+            return false;
+        }
+
+        if (foregroundHwnd != LastForegroundHwnd)
+        {
+            LastForegroundHwnd = foregroundHwnd;
+            ZOrderSyncAttemptedForCurrentForeground = true;
+            return true;
+        }
+
+        if (isGroupZOrderContiguous)
+        {
+            ZOrderSyncAttemptedForCurrentForeground = false;
+            return false;
+        }
+
+        if (!ZOrderSyncAttemptedForCurrentForeground)
+        {
+            ZOrderSyncAttemptedForCurrentForeground = true;
+            return true;
+        }
+
+        return false;
+    }
 
     public bool Contains(IntPtr hwnd) => _members.Any(w => w.Hwnd == hwnd);
 
