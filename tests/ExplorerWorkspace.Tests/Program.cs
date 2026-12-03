@@ -16,7 +16,9 @@ var tests = new (string Name, Action Run)[]
     ("Detaching anchor individually restores it and promotes #2 safely", TestDetachSelectedAnchor),
     ("Changing layout recomputes zones while keeping OriginalSnapshots immutable", TestChangeLayoutPreservesOriginals),
     ("MatchSavedWindows matches folder first, falls back to title, aligns rects", TestMatchSavedWindows),
-    ("CreateFromRestoredRects preserves pre-restore snapshots for DetachAll", TestRestoredSessionPreservesOriginals)
+    ("CreateFromRestoredRects preserves pre-restore snapshots for DetachAll", TestRestoredSessionPreservesOriginals),
+    ("Foreground leaving to detached window and returning to same member raises group", TestForegroundLeavingAndReturningToSameMemberRaisesGroup),
+    ("Interleaved Z-order triggers single recovery and resets when contiguous", TestInterleavedZOrderTriggersSingleRecoveryAndResetsWhenContiguous)
 };
 
 var passed = 0;
@@ -439,4 +441,57 @@ static void TestRestoredSessionPreservesOriginals()
     var restore = session.BuildDetachAllRestoreList(_ => true);
     AssertEqual(pre1, restore.Single(r => r.Hwnd == w1.Hwnd).Snapshot, "Pre-restore snapshot for w1 preserved");
     AssertEqual(pre2, restore.Single(r => r.Hwnd == w2.Hwnd).Snapshot, "Pre-restore snapshot for w2 preserved");
+}
+
+static void TestForegroundLeavingAndReturningToSameMemberRaisesGroup()
+{
+    var workArea = new Win32.RECT(0, 0, 2560, 1400);
+    var w1 = Win(1, "Documents", @"C:\Documents");
+    var w2 = Win(2, "Downloads", @"C:\Downloads");
+    var w3 = Win(3, "Pictures", @"C:\Pictures");
+    var externalDetached = new IntPtr(999);
+
+    var session = GroupSession.Create(
+        new[] { w1, w2, w3 },
+        new Dictionary<IntPtr, WindowSnapshot>
+        {
+            [w1.Hwnd] = Snap(0, 0, 800, 600),
+            [w2.Hwnd] = Snap(100, 0, 800, 600),
+            [w3.Hwnd] = Snap(200, 0, 800, 600)
+        },
+        LayoutKind.AutoGrid,
+        workArea);
+
+    AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: true), "Initial focus on #1 raises group");
+    AssertTrue(!session.ObserveForegroundChange(externalDetached, isGroupZOrderContiguous: true), "External window does not raise group");
+    AssertEqual(externalDetached, session.LastForegroundHwnd, "External window is tracked as last foreground");
+
+    AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: false), "Returning to #1 raises group above detached window");
+
+    AssertTrue(!session.ObserveForegroundChange(externalDetached, isGroupZOrderContiguous: true), "Second visit to external window tracked");
+    AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: true), "Returning to #1 always triggers raise even if Z-order looks contiguous");
+}
+
+static void TestInterleavedZOrderTriggersSingleRecoveryAndResetsWhenContiguous()
+{
+    var workArea = new Win32.RECT(0, 0, 2560, 1400);
+    var w1 = Win(1, "Documents", @"C:\Documents");
+    var w2 = Win(2, "Downloads", @"C:\Downloads");
+
+    var session = GroupSession.Create(
+        new[] { w1, w2 },
+        new Dictionary<IntPtr, WindowSnapshot>
+        {
+            [w1.Hwnd] = Snap(0, 0, 800, 600),
+            [w2.Hwnd] = Snap(100, 0, 800, 600)
+        },
+        LayoutKind.AutoGrid,
+        workArea);
+
+    AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: true), "Initial focus on #1 raises group");
+    AssertTrue(!session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: true), "Contiguous poll resets attempted flag");
+    AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: false), "Interleaved Z-order triggers recovery once");
+    AssertTrue(!session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: false), "Repeated poll while still interleaved does not spam");
+    AssertTrue(!session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: true), "Contiguous again resets attempted flag");
+    AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: false), "Subsequent interleave triggers recovery again");
 }

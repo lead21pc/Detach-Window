@@ -21,10 +21,12 @@ public partial class MainWindow : Window
     private readonly Dictionary<IntPtr, Win32.RECT> _expectedRects = new();
     private readonly Dictionary<IntPtr, DateTime> _suppressMoveUntilUtc = new();
     private readonly List<IntPtr> _eventHooks = new();
+    private readonly uint _ownProcessId = (uint)Environment.ProcessId;
 
     private GroupSession? _session;
     private WinEventDelegate? _eventDelegate;
     private DateTime _suppressStateEventsUntilUtc;
+    private DateTime _suppressZOrderCheckUntilUtc;
     private bool _isApplyingProgrammaticChange;
     private bool _isUpdatingLayoutBox;
     private bool _isClosing;
@@ -79,7 +81,10 @@ public partial class MainWindow : Window
             return;
 
         var session = _session;
-        if (session is null || !session.Contains(hwnd))
+        if (session is null)
+            return;
+
+        if (eventType != Win32.EVENT_SYSTEM_FOREGROUND && !session.Contains(hwnd))
             return;
 
         Dispatcher.BeginInvoke(() => HandleGroupEvent(eventType, hwnd));
@@ -413,13 +418,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 2. Keep group Z-order consistent when user clicks any member window.
+        // 2. Keep group Z-order consistent when focus switches or external windows interleave.
         var foreground = Win32.GetForegroundWindow();
-        if (session.Contains(foreground) &&
-            foreground != session.LastForegroundHwnd &&
+        if (foreground != IntPtr.Zero &&
+            DateTime.UtcNow >= _suppressZOrderCheckUntilUtc &&
             !Win32.IsIconic(foreground))
         {
-            RaiseGroupZOrder(session, foreground, activateTarget: false);
+            var contiguous = !session.Contains(foreground) || IsGroupZOrderContiguous(session, foreground);
+            if (session.ObserveForegroundChange(foreground, contiguous))
+                RaiseGroupZOrder(session, foreground, activateTarget: false);
         }
 
         // 3. Synchronize satellites if the anchor moved or resized.
@@ -438,6 +445,29 @@ public partial class MainWindow : Window
         }
 
         var session = _session;
+        if (eventType == Win32.EVENT_SYSTEM_FOREGROUND)
+        {
+            if (DateTime.UtcNow < _suppressStateEventsUntilUtc)
+                return;
+
+            if (!session.Contains(hwnd))
+            {
+                session.ObserveForegroundChange(hwnd, isGroupZOrderContiguous: true);
+                return;
+            }
+
+            if (session.IsMinimized || session.Members.Any(w => Win32.IsIconic(w.Hwnd)))
+            {
+                RestoreGroup(session, hwnd);
+                return;
+            }
+
+            var contiguous = IsGroupZOrderContiguous(session, hwnd);
+            if (session.ObserveForegroundChange(hwnd, contiguous))
+                RaiseGroupZOrder(session, hwnd, activateTarget: false);
+            return;
+        }
+
         if (!session.Contains(hwnd))
             return;
 
@@ -451,16 +481,6 @@ public partial class MainWindow : Window
             case Win32.EVENT_SYSTEM_MINIMIZEEND:
                 if (DateTime.UtcNow >= _suppressStateEventsUntilUtc && session.IsMinimized)
                     RestoreGroup(session, hwnd);
-                break;
-
-            case Win32.EVENT_SYSTEM_FOREGROUND:
-                if (DateTime.UtcNow < _suppressStateEventsUntilUtc)
-                    break;
-
-                if (session.IsMinimized || session.Members.Any(w => Win32.IsIconic(w.Hwnd)))
-                    RestoreGroup(session, hwnd);
-                else if (hwnd != session.LastForegroundHwnd)
-                    RaiseGroupZOrder(session, hwnd, activateTarget: false);
                 break;
 
             case Win32.EVENT_OBJECT_LOCATIONCHANGE:
@@ -593,11 +613,20 @@ public partial class MainWindow : Window
             return;
 
         _isApplyingProgrammaticChange = true;
+        _suppressZOrderCheckUntilUtc = DateTime.UtcNow.AddMilliseconds(180);
         try
         {
             if (activateTarget)
             {
                 Win32.ShowWindow(target, Win32.SW_SHOW);
+                Win32.SetWindowPos(
+                    target,
+                    Win32.HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOOWNERZORDER);
                 Win32.SetForegroundWindow(target);
             }
 
@@ -615,18 +644,34 @@ public partial class MainWindow : Window
                         0,
                         0,
                         0,
-                        Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE))
+                        Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER))
                 {
                     insertAfter = member.Hwnd;
                 }
             }
 
             session.LastForegroundHwnd = target;
+            session.ZOrderSyncAttemptedForCurrentForeground = true;
         }
         finally
         {
             _isApplyingProgrammaticChange = false;
         }
+    }
+
+    private bool IsGroupZOrderContiguous(GroupSession session, IntPtr activeHwnd)
+    {
+        var visibleRects = new Dictionary<IntPtr, Win32.RECT>();
+        foreach (var member in session.Members)
+        {
+            if (!Win32.IsWindow(member.Hwnd) || !Win32.IsWindowVisible(member.Hwnd) || Win32.IsIconic(member.Hwnd))
+                continue;
+
+            if (Win32.GetWindowRect(member.Hwnd, out var rect) && rect.IsValidSize)
+                visibleRects[member.Hwnd] = rect;
+        }
+
+        return Win32.IsGroupZOrderContiguous(activeHwnd, visibleRects, _ownProcessId);
     }
 
     private List<string> ApplyTargetRects(

@@ -39,6 +39,9 @@ public static class Win32
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOOWNERZORDER = 0x0200;
+
+    public const uint GW_HWNDNEXT = 2;
 
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
 
@@ -46,6 +49,10 @@ public static class Win32
     private const uint MONITOR_DEFAULTTOPRIMARY = 1;
     private const int SM_CXSCREEN = 0;
     private const int SM_CYSCREEN = 1;
+    private const int GWL_EXSTYLE = -20;
+    private const long WS_EX_TOPMOST = 0x00000008L;
+    private const long WS_EX_TOOLWINDOW = 0x00000080L;
+    private const int DWMWA_CLOAKED = 14;
 
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
@@ -91,6 +98,75 @@ public static class Win32
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    public static bool IsGroupZOrderContiguous(
+        IntPtr activeHwnd,
+        IReadOnlyDictionary<IntPtr, RECT> visibleGroupRects,
+        uint ownProcessId)
+    {
+        if (visibleGroupRects.Count <= 1 || !visibleGroupRects.ContainsKey(activeHwnd))
+            return true;
+
+        var remaining = new Dictionary<IntPtr, RECT>(visibleGroupRects);
+        remaining.Remove(activeHwnd);
+
+        var current = GetWindow(activeHwnd, GW_HWNDNEXT);
+        var safetySteps = 0;
+
+        while (current != IntPtr.Zero && remaining.Count > 0 && safetySteps++ < 512)
+        {
+            if (remaining.Remove(current))
+            {
+                current = GetWindow(current, GW_HWNDNEXT);
+                continue;
+            }
+
+            if (TryGetInterveningNormalWindowRect(current, ownProcessId, out var extRect))
+            {
+                foreach (var memberRect in remaining.Values)
+                {
+                    if (extRect.IntersectsWith(memberRect))
+                        return false;
+                }
+            }
+
+            current = GetWindow(current, GW_HWNDNEXT);
+        }
+
+        return remaining.Count == 0;
+    }
+
+    private static bool TryGetInterveningNormalWindowRect(IntPtr hwnd, uint ownProcessId, out RECT rect)
+    {
+        rect = default;
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+            return false;
+
+        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == ownProcessId)
+            return false;
+
+        var exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        if ((exStyle & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) != 0)
+            return false;
+
+        if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0)
+            return false;
+
+        return GetWindowRect(hwnd, out rect) && rect.IsValidSize;
+    }
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
@@ -327,6 +403,8 @@ public static class Win32
         public int Width => Right - Left;
         public int Height => Bottom - Top;
         public bool IsValidSize => Width > 0 && Height > 0;
+        public bool IntersectsWith(RECT other) =>
+            Left < other.Right && Right > other.Left && Top < other.Bottom && Bottom > other.Top;
 
         public static RECT From(int left, int top, int width, int height)
         {
