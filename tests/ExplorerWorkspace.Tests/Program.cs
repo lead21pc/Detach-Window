@@ -18,7 +18,8 @@ var tests = new (string Name, Action Run)[]
     ("MatchSavedWindows matches folder first, falls back to title, aligns rects", TestMatchSavedWindows),
     ("CreateFromRestoredRects preserves pre-restore snapshots for DetachAll", TestRestoredSessionPreservesOriginals),
     ("Foreground leaving to detached window and returning to same member raises group", TestForegroundLeavingAndReturningToSameMemberRaisesGroup),
-    ("Interleaved Z-order triggers single recovery and resets when contiguous", TestInterleavedZOrderTriggersSingleRecoveryAndResetsWhenContiguous)
+    ("Interleaved Z-order triggers single recovery and resets when contiguous", TestInterleavedZOrderTriggersSingleRecoveryAndResetsWhenContiguous),
+    ("Win32 Z-order sentinels and rectangle intersection behave accurately", TestWin32SentinelsAndIntersection)
 };
 
 var passed = 0;
@@ -494,4 +495,17 @@ static void TestInterleavedZOrderTriggersSingleRecoveryAndResetsWhenContiguous()
     AssertTrue(!session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: false), "Repeated poll while still interleaved does not spam");
     AssertTrue(!session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: true), "Contiguous again resets attempted flag");
     AssertTrue(session.ObserveForegroundChange(w1.Hwnd, isGroupZOrderContiguous: false), "Subsequent interleave triggers recovery again");
+}
+
+static void TestWin32SentinelsAndIntersection()
+{
+    AssertEqual(new IntPtr(-1), Win32.HWND_TOPMOST, "HWND_TOPMOST sentinel");
+    AssertEqual(new IntPtr(-2), Win32.HWND_NOTOPMOST, "HWND_NOTOPMOST sentinel");
+
+    var cell = Win32.RECT.From(1280, 0, 1280, 700);
+    var overlapping = Win32.RECT.From(1000, 300, 900, 500);
+    var adjacent = Win32.RECT.From(0, 0, 1280, 700);
+
+    AssertTrue(cell.IntersectsWith(overlapping), "Overlapping detached window intersects cell");
+    AssertTrue(!cell.IntersectsWith(adjacent), "Adjacent group cell does not falsely intersect");
 }
