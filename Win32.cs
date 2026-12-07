@@ -40,12 +40,11 @@ public static class Win32
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
     public const uint SWP_NOOWNERZORDER = 0x0200;
+    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
 
     public const uint GW_HWNDNEXT = 2;
 
     public static readonly IntPtr HWND_TOP = IntPtr.Zero;
-    public static readonly IntPtr HWND_TOPMOST = new(-1);
-    public static readonly IntPtr HWND_NOTOPMOST = new(-2);
 
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const uint MONITOR_DEFAULTTOPRIMARY = 1;
@@ -107,40 +106,11 @@ public static class Win32
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
-    [DllImport("kernel32.dll")]
-    public static extern uint GetCurrentThreadId();
-
-    [DllImport("user32.dll")]
-    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
-
-    public static bool TryElevateNonTopmost(IntPtr hwnd, out int errorCode)
-    {
-        errorCode = 0;
-        const uint flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-
-        var promoted = false;
-        var demoted = false;
-        try
-        {
-            promoted = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
-            if (!promoted)
-                errorCode = Marshal.GetLastWin32Error();
-        }
-        finally
-        {
-            demoted = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-            if (!demoted && errorCode == 0)
-                errorCode = Marshal.GetLastWin32Error();
-        }
-
-        return promoted && demoted;
-    }
 
     public static bool IsGroupZOrderContiguous(
         IntPtr activeHwnd,

@@ -620,6 +620,12 @@ public partial class MainWindow : Window
             .Where(m => m.Hwnd != target && Win32.IsWindow(m.Hwnd) && !Win32.IsIconic(m.Hwnd))
             .ToList();
 
+        const uint zFlags = Win32.SWP_NOMOVE |
+                            Win32.SWP_NOSIZE |
+                            Win32.SWP_NOACTIVATE |
+                            Win32.SWP_NOOWNERZORDER |
+                            Win32.SWP_ASYNCWINDOWPOS;
+
         _isApplyingProgrammaticChange = true;
         _suppressZOrderCheckUntilUtc = DateTime.UtcNow.AddMilliseconds(200);
         try
@@ -629,16 +635,7 @@ public partial class MainWindow : Window
                 // Raise satellites to top BEFORE calling SetForegroundWindow(target) so our app
                 // still holds foreground rights when Windows processes satellite Z-order changes.
                 for (var i = satellites.Count - 1; i >= 0; i--)
-                {
-                    Win32.SetWindowPos(
-                        satellites[i].Hwnd,
-                        Win32.HWND_TOP,
-                        0,
-                        0,
-                        0,
-                        0,
-                        Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER);
-                }
+                    Win32.SetWindowPos(satellites[i].Hwnd, Win32.HWND_TOP, 0, 0, 0, 0, zFlags);
 
                 Win32.ShowWindow(target, Win32.SW_SHOW);
                 Win32.SetWindowPos(
@@ -650,79 +647,23 @@ public partial class MainWindow : Window
                     0,
                     Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOOWNERZORDER);
                 Win32.SetForegroundWindow(target);
-
-                if (!IsGroupZOrderContiguous(session, target))
-                    ElevateGroupWithTopmostPulse(target, satellites);
             }
             else
             {
-                var currentThreadId = Win32.GetCurrentThreadId();
-                var targetThreadId = Win32.GetWindowThreadProcessId(target, out _);
-                var attached = currentThreadId != targetThreadId && targetThreadId != 0 &&
-                               Win32.AttachThreadInput(currentThreadId, targetThreadId, true);
-
-                try
+                var insertAfter = target;
+                foreach (var member in satellites)
                 {
-                    var insertAfter = target;
-                    foreach (var member in satellites)
-                    {
-                        if (Win32.SetWindowPos(
-                                member.Hwnd,
-                                insertAfter,
-                                0,
-                                0,
-                                0,
-                                0,
-                                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER))
-                        {
-                            insertAfter = member.Hwnd;
-                        }
-                    }
-
-                    if (!IsGroupZOrderContiguous(session, target))
-                        ElevateGroupWithTopmostPulse(target, satellites);
-                }
-                finally
-                {
-                    if (attached)
-                        Win32.AttachThreadInput(currentThreadId, targetThreadId, false);
+                    if (Win32.SetWindowPos(member.Hwnd, insertAfter, 0, 0, 0, 0, zFlags))
+                        insertAfter = member.Hwnd;
                 }
             }
 
-            var contiguousAfter = IsGroupZOrderContiguous(session, target);
             session.LastForegroundHwnd = target;
-            session.ZOrderSyncAttemptedForCurrentForeground = !contiguousAfter;
-
-            if (!contiguousAfter)
-                Status("Warning: Windows blocked bringing some group windows above an overlapping window.");
+            session.ZOrderSyncAttemptedForCurrentForeground = true;
         }
         finally
         {
             _isApplyingProgrammaticChange = false;
-        }
-    }
-
-    private static void ElevateGroupWithTopmostPulse(IntPtr target, List<ExplorerWindow> satellites)
-    {
-        for (var i = satellites.Count - 1; i >= 0; i--)
-            Win32.TryElevateNonTopmost(satellites[i].Hwnd, out _);
-
-        Win32.TryElevateNonTopmost(target, out _);
-
-        var insertAfter = target;
-        foreach (var member in satellites)
-        {
-            if (Win32.SetWindowPos(
-                    member.Hwnd,
-                    insertAfter,
-                    0,
-                    0,
-                    0,
-                    0,
-                    Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER))
-            {
-                insertAfter = member.Hwnd;
-            }
         }
     }
 

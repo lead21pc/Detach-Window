@@ -499,8 +499,7 @@ static void TestInterleavedZOrderTriggersSingleRecoveryAndResetsWhenContiguous()
 
 static void TestWin32SentinelsAndIntersection()
 {
-    AssertEqual(new IntPtr(-1), Win32.HWND_TOPMOST, "HWND_TOPMOST sentinel");
-    AssertEqual(new IntPtr(-2), Win32.HWND_NOTOPMOST, "HWND_NOTOPMOST sentinel");
+    AssertEqual(0x4000u, Win32.SWP_ASYNCWINDOWPOS, "SWP_ASYNCWINDOWPOS flag");
 
     var cell = Win32.RECT.From(1280, 0, 1280, 700);
     var overlapping = Win32.RECT.From(1000, 300, 900, 500);
