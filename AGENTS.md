@@ -1,116 +1,75 @@
-# Detach-Window
+# FolderWorkspace (Detach-Window)
 
 ## Purpose
 
-Detach-Window is a single-user, local Windows utility.
-
-It groups existing normal File Explorer windows temporarily and synchronizes their position, size, minimize/restore, and layout behavior.
+FolderWorkspace is a single-user, local Windows utility for managing independent app-owned folder windows that can be temporarily attached into a unified workspace group and detached back to their original desktop geometry.
 
 It is not:
 - a SaaS product
 - a multi-user product
-- a shell replacement
-- a custom file manager
-- a framework
-- a reusable platform
-- a plugin ecosystem
+- a Windows shell replacement
+- a shell extension framework or plugin ecosystem
+- a cloud sync tool
 
 Do not design for those use cases unless explicitly requested.
 
 ## Technology constraints
 
-- Windows only.
-- Current application stack: C#, WPF, .NET 8, x64.
-- Win32 interop is intentional where required to control existing Explorer windows.
+- Windows only (`Windows 10 19041+` / `Windows 11`).
+- Current application stack: C#, WinUI 3, Windows App SDK (`Microsoft.WindowsAppSDK`), `.NET 10 LTS`, `x64`.
+- Packaging: Unpackaged self-contained (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`).
 - Do not migrate UI framework or runtime without explicit approval.
-- Avoid adding dependencies when the platform APIs already provide the required functionality.
+- Avoid adding external dependencies when platform APIs already provide the required functionality.
+- Do not control foreign `explorer.exe` `CabinetWClass` HWNDs to emulate grouping (`legacy/` is kept as behavioral reference only).
 
 ## Behavioral invariants
 
-### Original state
+### Independent Windows & Detached Bounds
 
-When windows are attached, capture each existing Explorer window's complete original RECT.
+- Each `FolderWindowState` owns an `Id`, `Directory`, and `DetachedBounds`.
+- `DetachedBounds` is updated only while the window is independent (`GroupId == null`).
+- Attaching, resizing, splitting, or changing layout inside a `FolderGroupWindow` must never overwrite any member's `DetachedBounds`.
 
-OriginalRects is an immutable snapshot for that attach session.
+### Attach & Detach
 
-Runtime movement, resize, anchor promotion, minimize/restore, layout changes, or synchronization must never overwrite the original snapshot.
+- Two or more `FolderWindowState` items can be attached into a single `FolderGroupWindow` (1 WinUI 3 `HWND`, guaranteeing contiguous Z-order natively).
+- `Detach` (individual pane or `Detach All`) returns each detached window to its exact pre-attach `DetachedBounds`.
+- Detaching or closing a member that leaves fewer than 2 remaining members in a group dissolves the group and restores the last remaining window to its `DetachedBounds`.
 
-### Attach & Modular Add/Remove
+### Layout & Splitters
 
-- Two or more existing Explorer windows form a temporary group.
-- Initial grouped window sizes divide the active monitor's work area evenly according to the selected layout (`Auto Grid`, `Horizontal`, `Vertical`), similar to FancyZones.
-- The initial zone size is an initialization size, not a permanent size lock.
-- While a group is active, additional open Explorer windows can be added to the group (capturing each new window's own original snapshot without altering existing members' original snapshots).
-- Individual member windows can be detached selectively (`Detach Selected`): each detached window returns to its exact pre-attach placement while remaining members keep their current slot size (or dissolve and restore the last window if fewer than 2 remain).
+- Supported layouts: `AutoGrid`, `Horizontal`, `Vertical`.
+- `PaneSplitter` ratios are clamped (`>= 0.15`) and persisted per group/preset; `Reset Ratios` restores equal division.
 
-### Anchor
+### Hotkeys & Reuse Semantics
 
-- One member is the anchor.
-- Moving the anchor moves the group according to the selected layout.
-- Resizing the anchor changes the current group window size.
-- Satellites must resize with the anchor.
+- Milestone 1 supports user-configured global hotkeys via Win32 `RegisterHotKey` on a message-only window.
+- Milestone 2 adds opt-in `Win+E` interception via user-mode `WH_KEYBOARD_LL` (default OFF, toggled in the Hotkeys dialog, unhooked immediately on disable or app exit, with zero Registry or Windows Shell edits).
+- Milestone 3 adds System Tray resident lifecycle, single-instance named-pipe activation (`--tray` and optional target directory), and opt-in Startup-folder `.lnk` creation (zero Registry edits).
+- Summoning a directory or group uses `Reuse & Gather`: existing open `FolderWindowState` items matching the target directory are reused (preserving `DetachedBounds`, detaching cleanly from another group if needed) rather than duplicating.
 
-### Detach
+### Threading & Responsiveness
 
-When detaching:
-- stop synchronization first;
-- restore each surviving original HWND to its exact pre-attach RECT;
-- ignore windows that no longer exist;
-- do not apply an old RECT to a newly opened HWND;
-- only clear group state after restoration has been attempted.
-
-### Anchor loss
-
-If the current anchor closes:
-- promote a surviving member when possible;
-- preserve the original attach-session snapshot;
-- promoted state must not redefine OriginalRects.
-
-### Event synchronization
-
-WinEvent callbacks must not create recursive synchronization loops.
-
-Internal programmatic moves/resizes must be distinguishable from user-driven changes.
-
-### Failures
-
-Critical Win32 operations must not silently fail when failure would invalidate group state.
-
-Do not add enterprise logging infrastructure. Provide minimal actionable diagnostics suitable for a local utility.
-
-## Change policy
-
-- Fix demonstrated behavior before refactoring architecture.
-- Do not add unrequested features.
-- Do not introduce placeholders or speculative TODO infrastructure.
-- Do not refactor solely because a class or file is large.
-- Architectural extraction is allowed only when required to establish an invariant, isolate a bug, or make verification practical.
-- Preserve unrelated working behavior.
+- Directory enumeration, file copy/move, Recycle Bin delete, thumbnail extraction, and debounced `FileSystemWatcher` notifications must not block the WinUI 3 UI thread.
 
 ## Generated files
 
 Generated IDE/build/cache output must not be treated as source.
 
 Expected ignored paths include:
-- .vs/
-- bin/
-- obj/
-- __pycache__/
-
-Treat publish/ as generated output unless the repository explicitly documents otherwise.
+- `.vs/`
+- `bin/`
+- `obj/`
+- `publish/`
+- `legacy/**/bin/`
+- `legacy/**/obj/`
+- `__pycache__/`
 
 ## Verification priority
 
-For group behavior, verify at least:
-
-1. Attach divides the active monitor's work area evenly according to the selected layout.
-2. Moving anchor moves satellites.
-3. Resizing anchor resizes satellites.
-4. Width-only resize works.
-5. Height-only resize works.
-6. Combined resize works.
-7. Detach (individual or full) restores each surviving window's original RECT/placement.
-8. Detaching one module and attaching another preserves remaining slot geometry and all original snapshots.
-9. Closing a satellite does not crash; fewer than 2 surviving windows dissolves and restores the last window.
-10. Closing the anchor and promoting another member does not destroy original restoration state.
-11. Minimize and restore remain group-consistent.
+1. Independent `FolderWindow` creation and `DetachedBounds` tracking.
+2. `Attach` preserves every member's `DetachedBounds` and hosts all panes in one `FolderGroupWindow`.
+3. `DetachMember` and `DetachGroup` restore exact pre-attach `DetachedBounds` (and dissolve when `< 2` remain).
+4. `SummonDirectory` and `SummonGroup` enforce `Reuse & Gather` without losing `DetachedBounds`.
+5. Layout dimensions, splitter ratio clamping/reset, and atomic JSON state persistence/recovery.
+6. Async directory enumeration, filtering/sorting, copy/move/rename/new-folder/cycle-guard, and debounced watching.

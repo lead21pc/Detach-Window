@@ -1,5 +1,6 @@
 # Visual Studio & IDE caches
 .vs/
+.agents/
 *.suo
 *.user
 *.userosscache
@@ -9,6 +10,10 @@
 bin/
 obj/
 publish/
+legacy/**/bin/
+legacy/**/obj/
+tests/**/bin/
+tests/**/obj/
 
 # Legacy Python cache
 __pycache__/

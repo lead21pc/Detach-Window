@@ -1,0 +1,132 @@
+<Window
+    x:Class="FolderWorkspace.UI.FolderWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid x:Name="RootGrid" Padding="8" RowSpacing="6" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Compact Window Action Bar -->
+        <Grid Grid.Row="0" ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0" Click="NewWindow_Click" ToolTipService.ToolTip="Open a new independent folder window">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE710;" FontSize="13"/>
+                    <TextBlock Text="New Window"/>
+                </StackPanel>
+            </Button>
+
+            <Button x:Name="AttachGroupsButton" Grid.Column="1" Style="{StaticResource AccentButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE8A9;" FontSize="13"/>
+                    <TextBlock Text="Attach / Groups"/>
+                </StackPanel>
+                <Button.Flyout>
+                    <Flyout x:Name="AttachFlyout" Opening="AttachFlyout_Opening" Placement="BottomEdgeAlignedLeft">
+                        <StackPanel Width="340" Spacing="10">
+                            <TextBlock Text="Attach Open Folder Windows" FontWeight="SemiBold"/>
+                            <ListView x:Name="AttachCandidatesList"
+                                      SelectionMode="Multiple"
+                                      MaxHeight="170">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Padding="2,4">
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Directory}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="AttachLayoutBox" Grid.Column="0" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="Auto Grid" Tag="AutoGrid"/>
+                                    <ComboBoxItem Content="Horizontal" Tag="Horizontal"/>
+                                    <ComboBoxItem Content="Vertical" Tag="Vertical"/>
+                                </ComboBox>
+                                <Button Grid.Column="1" Content="Attach Selected" Style="{StaticResource AccentButtonStyle}" Click="AttachSelected_Click"/>
+                            </Grid>
+
+                            <TextBlock x:Name="AttachFeedbackText"
+                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Visibility="Collapsed"/>
+
+                            <MenuFlyoutSeparator/>
+
+                            <TextBlock Text="Saved Group Presets" FontWeight="SemiBold"/>
+                            <ListView x:Name="PresetsList" MaxHeight="120" SelectionMode="None">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnSpacing="6" Padding="0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Summary}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="Open" Tag="{Binding Id}" Click="OpenPreset_Click" Padding="8,4"/>
+                                            <Button Grid.Column="2" Tag="{Binding Id}" Click="DeletePreset_Click" Padding="6,4" ToolTipService.ToolTip="Delete preset">
+                                                <FontIcon Glyph="&#xE74D;" FontSize="12"/>
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBlock x:Name="NoPresetsText"
+                                       Text="No saved presets yet. Attach windows into a group and click Save Preset."
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       Visibility="Collapsed"/>
+
+                            <Button Content="Manage Hotkeys..." HorizontalAlignment="Stretch" Click="ManageHotkeys_Click"/>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+
+            <TextBlock x:Name="WindowSubtitleText"
+                       Grid.Column="2"
+                       VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       FontSize="12"/>
+
+            <Button x:Name="ThemeButton"
+                    Grid.Column="3"
+                    Click="CycleTheme_Click"
+                    ToolTipService.ToolTip="Cycle theme (System / Light / Dark)">
+                <FontIcon Glyph="&#xE793;" FontSize="13"/>
+            </Button>
+        </Grid>
+
+        <!-- Embedded Folder Pane -->
+        <ContentPresenter x:Name="PaneHost" Grid.Row="1"/>
+
+        <!-- Status Bar -->
+        <TextBlock x:Name="StatusText"
+                   Grid.Row="2"
+                   FontSize="12"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                   TextTrimming="CharacterEllipsis"/>
+    </Grid>
+</Window>

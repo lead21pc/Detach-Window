@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Core\Models.cs" Link="Core\Models.cs" />
+    <Compile Include="..\..\Core\BoundsClamper.cs" Link="Core\BoundsClamper.cs" />
+    <Compile Include="..\..\Core\StartupArgs.cs" Link="Core\StartupArgs.cs" />
+    <Compile Include="..\..\Core\WorkspaceCoordinator.cs" Link="Core\WorkspaceCoordinator.cs" />
+    <Compile Include="..\..\Core\WorkspaceStorage.cs" Link="Core\WorkspaceStorage.cs" />
+    <Compile Include="..\..\Core\FileOperationService.cs" Link="Core\FileOperationService.cs" />
+    <Compile Include="..\..\Core\FolderWatcher.cs" Link="Core\FolderWatcher.cs" />
+    <Compile Include="..\..\Interop\SingleInstanceGuard.cs" Link="Interop\SingleInstanceGuard.cs" />
+    <Compile Include="..\..\Interop\StartupShortcutService.cs" Link="Interop\StartupShortcutService.cs" />
+    <Compile Include="..\..\Interop\TrayIconHost.cs" Link="Interop\TrayIconHost.cs" />
+  </ItemGroup>
+</Project>
