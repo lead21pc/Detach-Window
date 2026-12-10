@@ -1,44 +1,60 @@
-# Explorer Workspace
+# FolderWorkspace
 
-Local-only Windows 10 utility for temporarily grouping existing File Explorer windows.
+A local, single-user Windows 10/11 folder workspace manager built with **C# + WinUI 3 + Windows App SDK + .NET 10 LTS (x64, unpackaged self-contained)**.
 
-This app does not replace Explorer, embed Explorer, create tabs, install shell extensions, or implement a custom file manager. It only enumerates normal Explorer windows and moves/resizes them with Win32 APIs.
+Each folder window is owned directly by the app with its own independent position and size on the desktop. Select two or more open windows to **Attach** them into a single unified group window (`Auto Grid`, `Horizontal`, or `Vertical` with draggable splitters), and **Detach** individual panes or the whole group at any time to restore every window to its exact pre-attach position and size.
 
-this was making by vibe coding, do not expect me to understand basic coding and request any changes, thanks.
+> The earlier WPF prototype that coordinated external `explorer.exe` windows is archived in `legacy/` for behavioral reference only.
 
-## Build
+## Features
+
+- **Independent Windows ↔ Unified Group (`Attach` / `Detach`)**: Attaching places all selected panes inside one WinUI 3 `HWND` for contiguous Z-order; detaching restores exact pre-attach `DetachedBounds`.
+- **Modular Layout & Splitters**: `Auto Grid`, `Horizontal`, and `Vertical` layouts with draggable column/row splitters, `Reset Ratios`, and **Saved Group Presets**.
+- **Built-in File Management**: Async directory enumeration, `Details` and `Icons` (thumbnail) views, column sorting, quick filter, `Back`/`Forward`/`Up`, Copy/Cut/Paste (Windows Explorer clipboard compatible), Rename, New Folder, Delete to Recycle Bin, and Drag & Drop (`StorageItems`).
+- **Global Hotkeys & `Reuse & Gather`**: Bind global shortcuts (`RegisterHotKey`) to summon a single folder or gather & attach a group of folders, reusing already-open windows.
+- **System Tray & Single-Instance**: Closing the last window keeps the app resident in the System Tray; launch with `--tray` or pass a folder path to open/focus via single-instance IPC.
+- **Opt-in Integrations (Zero Registry / Shell Edits)**:
+  - Optional `Win+E` interception via user-mode `WH_KEYBOARD_LL` (default **OFF**).
+  - Optional `Start in System Tray` shortcut (`.lnk` in the user's Windows `Startup` folder).
+
+## System Requirements
+
+- Windows 10 (`19041` / 20H1 or newer) or Windows 11, x64.
+- `.NET 10 SDK` + Windows 10/11 SDK when building from source.
+
+## Build, Test & Publish
 
 ```powershell
-dotnet build
+# Build (Debug x64)
+dotnet build FolderWorkspace.csproj -p:Platform=x64
+
+# Run Core & Interop unit tests
+dotnet run --project tests\FolderWorkspace.Tests\FolderWorkspace.Tests.csproj -p:Platform=x64
+
+# Publish unpackaged self-contained x64 binary
+dotnet publish FolderWorkspace.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
-## Run
+Run `publish\FolderWorkspace.exe` directly without MSIX installation (or pass `--tray` to start minimized in the System Tray, or pass a folder path such as `FolderWorkspace.exe C:\Projects`).
 
-```powershell
-dotnet run
-```
+## Keyboard Shortcuts (Inside a Pane)
 
-## Use
+| Shortcut | Action |
+|---|---|
+| `Enter` / Double-click | Open selected folder or launch file |
+| `Backspace` | Go to parent folder |
+| `F5` | Refresh folder |
+| `F2` | Rename selected item |
+| `Delete` | Delete to Recycle Bin (or prompt on removable/network drives) |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste (`StorageItems`) |
+| `Ctrl+Shift+N` | Create new folder |
 
-1. Open two to four normal File Explorer folder windows.
-2. Start this app.
-3. Select the Explorer windows in the list.
-4. Choose `Auto Grid`, `Horizontal`, or `Vertical`.
-5. Click `Attach`.
-6. Move or resize the first selected Explorer window. The others follow.
-7. Click `Detach` to stop synchronization.
+## Known Limitations & Security Notes
 
-`Save` writes a small JSON layout to:
+- **No Telemetry / No Registry Edits**: Everything stays local. User preferences, presets, and hotkeys are stored atomically in `%LOCALAPPDATA%\FolderWorkspace\state.json`.
+- **`Win+E` Privilege Boundary (UIPI)**: Because the optional `Win+E` hook runs strictly in user-mode without elevated privileges or shell edits, Windows blocks key interception whenever an Administrator-elevated window has focus.
+- **Unsigned Release Binaries**: Unpackaged self-contained builds are unsigned unless you sign them yourself, so Windows SmartScreen may show an initial prompt on first download.
 
-```text
-%LOCALAPPDATA%\ExplorerWorkspace\layout.json
-```
+## License
 
-`Restore` matches currently open Explorer windows by folder path first, then title, and reapplies the saved positions.
-
-## Implementation Notes
-
-- Explorer detection: `EnumWindows`, `GetClassName`, `GetWindowText`, Shell.Application folder lookup.
-- Movement/layout: `GetWindowRect`, `SetWindowPos`.
-- Change detection: `SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE)` plus a short WPF timer.
-- Scope: single-user, local machine, Windows-only MVP.
+Licensed under the [MIT License](LICENSE).
