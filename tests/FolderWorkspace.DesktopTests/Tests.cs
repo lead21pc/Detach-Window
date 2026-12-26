@@ -29,6 +29,7 @@ internal static class Tests
         ("Keys still work after the selected file changed on disk", KeysAfterRefresh),
         ("Windows return to a second monitor", SecondMonitor),
         ("A folder with 10,000 files stays quick", LargeFolder),
+        ("A size given by another program is kept", ForeignResize),
         ("An error can be read by a screen reader", ErrorIsAccessible),
         ("Double click, Enter and Backspace walk through folders", WalkFolders),
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
@@ -317,6 +318,33 @@ internal static class Tests
         };
         timer.Stop();
         Console.WriteLine($"       {string.Join(", ", results)}");
+    }
+
+    private static async Task ForeignResize(Session app)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var window = await app.OpenAsync(app.Folder("resized", "a"), 60, 60);
+        var hwnd = window.TryGetPlatformHandle()!.Handle;
+        // Keeps a layout due at any time, as a busy list does.
+        var busy = new DispatcherTimer(TimeSpan.FromMilliseconds(1), DispatcherPriority.Render, (_, _) => window.InvalidateMeasure());
+        busy.Start();
+        using var stop = new Defer(busy.Stop);
+        for (var i = 0; i < 25; i++)
+        {
+            var (width, height) = (500 + i % 2 * 200, 400 + i % 2 * 100);
+            await Task.Run(() => Input.SetWindowPos(hwnd, IntPtr.Zero, 60 + i, 60, width, height, 0x14));
+            await Task.Delay(120);
+            Input.GetWindowRect(hwnd, out var now);
+            Check(now.Right - now.Left == width && now.Bottom - now.Top == height,
+                $"Resize {i + 1} to {width} x {height} was undone: {now.Right - now.Left} x {now.Bottom - now.Top}.");
+        }
+    }
+
+    private sealed class Defer(Action action) : IDisposable
+    {
+        public void Dispose() => action();
     }
 
     private static async Task ErrorIsAccessible(Session app)

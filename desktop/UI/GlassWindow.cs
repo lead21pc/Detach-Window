@@ -80,6 +80,8 @@ public abstract class GlassWindow : Window
         Host.BindingChanged += UpdateBinding;
         Host.ButtonsChanged += UpdateButtons;
         PositionChanged += (_, _) => QueueRecordBounds();
+        if (OperatingSystem.IsWindows())
+            ResizeGuard.Attach(this);
         Resized += (_, _) => QueueRecordBounds();
     }
 
