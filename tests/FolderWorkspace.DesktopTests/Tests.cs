@@ -39,6 +39,7 @@ internal static class Tests
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a button that calls it and sends it back", RecordMacro),
+        ("A button copes with deleted folders and with folders bound elsewhere", MacroAfterChanges),
         ("Layout, presets and background can be set from the title bar", Settings),
         ("A global hotkey calls its group from another window", GlobalHotkey),
         ("Starting at sign-in can be switched on and off", StartAtSignIn)
@@ -549,6 +550,42 @@ internal static class Tests
         await SettleAsync();
         Check(app.Folders.Single().Id == start.Id && app.Folders.Single().ReadBounds() == home, $"It was at {home} and is now at {app.Folders.Single().ReadBounds()}.");
         app.Host.DeleteButton(app.Host.Buttons[0].Id);
+    }
+
+    private static async Task MacroAfterChanges(Session app)
+    {
+        var (a, b, gone) = (app.Folder("odd/a"), app.Folder("odd/b"), app.Folder("odd/gone"));
+        var stranger = await app.OpenAsync(app.Folder("odd/stranger"), 540, 60, 460);
+        app.Host.ToggleRecording(stranger);
+        var first = await app.OpenAsync(a, 40, 40, 460);
+        var second = await app.OpenAsync(b, 300, 200, 460);
+        await BindAsync(app, second, first);
+        app.Host.CancelBind();
+        await app.OpenAsync(gone, 500, 420, 420, 300);
+        app.Host.ToggleRecording(stranger);
+        var macro = app.Host.Buttons.Single().Id;
+
+        // Take one folder into another group, and delete one.
+        app.Host.DetachGroup(app.Group!.Id);
+        await WaitAsync(() => app.Folders.Count() == 4, "four windows");
+        app.Folders.Single(f => DirectoryOf(f.Pane) == gone).Close();
+        await SettleAsync();
+        Directory.Delete(gone);
+        await BindAsync(app, app.Folders.Single(f => f.Id == first.Id), app.Folders.Single(f => f.Id == stranger.Id));
+        app.Host.CancelBind();
+
+        app.Host.Play(macro);
+        await WaitAsync(() => app.Group is { } g && Shows(g, a, b), "the group of the button");
+        await SettleAsync();
+        Check(app.Folders.Any(f => f.Id == stranger.Id), "The folder that lost its partner is gone.");
+        app.Host.Play(macro, app.Group!.Id);
+        await WaitAsync(() => app.Group is null, "the group to be sent back");
+        await SettleAsync();
+        var left = string.Join(", ", app.Folders.Select(f => PathResolver.NameOf(DirectoryOf(f.Pane))).Order());
+        Check(left == "a, b, stranger", $"Left open: {left}.");
+
+        static bool Shows(GroupWindow group, params string[] directories) =>
+            group.GetVisualDescendants().OfType<FolderPane>().Select(DirectoryOf).ToHashSet().SetEquals(directories);
     }
 
     private static Task ActivateAsync(this Window window)
