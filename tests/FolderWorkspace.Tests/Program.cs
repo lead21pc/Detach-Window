@@ -23,7 +23,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("FileOperationService skips directory junctions during recursive copy instead of looping", TestJunctionSkipDuringCopyAsync),
     ("WorkspaceStorage drops invalid 1-folder or duplicate-folder SavedPresets", Sync(TestPresetSanitization)),
     ("FolderWatcher concurrent Watch/Stop/file-write stress does not throw", TestFolderWatcherConcurrentStressAsync),
-    ("TrayIconHost escapes '&' and SingleInstanceGuard scopes pipe name by SessionId", Sync(TestTrayMenuEscapeAndSessionPipe)),
+    ("SingleInstanceGuard scopes its pipe name by SessionId", Sync(TestSessionPipe)),
     ("WorkspaceStorage sets an unreadable state file aside instead of overwriting it", Sync(TestUnreadableStateIsBackedUp)),
     ("WorkspaceStorage waits for a briefly locked state file", TestBrieflyLockedStateIsLoadedAsync),
     ("Folder copy continues past a locked file and reports it", TestFolderCopyContinuesPastLockedFileAsync),
@@ -628,9 +628,8 @@ static async Task TestFolderWatcherConcurrentStressAsync()
     }
 }
 
-static void TestTrayMenuEscapeAndSessionPipe()
+static void TestSessionPipe()
 {
-    AssertEqual("R&&D && Ops", TrayIconHost.EscapeMenuText("R&D & Ops"), "Ampersand escaped for Win32 menu");
     if (OperatingSystem.IsWindows())
     {
         var expectedSuffix = $"_S{System.Diagnostics.Process.GetCurrentProcess().SessionId}";

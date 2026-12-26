@@ -80,9 +80,7 @@ public sealed class AppSession : IDisposable
 
     public List<IntPtr> Windows() => Native.TopLevelWindows(IsAppWindow, _process!.Id);
 
-    // The first name belongs to the WinUI version, the second to the Avalonia version.
-    private static bool IsAppWindow(string className) =>
-        className == "WinUIDesktopWin32WindowClass" || className.StartsWith("Avalonia-", StringComparison.Ordinal);
+    private static bool IsAppWindow(string className) => className.StartsWith("Avalonia-", StringComparison.Ordinal);
 
     public AppWindow WaitForWindow(string titleStart)
     {
@@ -228,11 +226,10 @@ public sealed class AppWindow(IntPtr hwnd, int processId)
         Native.Press(chord);
     }
 
-    /// <summary>Clicks the first of these that exists; the two versions of the app name some buttons differently.</summary>
-    public void Click(params string[] ids)
+    public void Click(string id)
     {
-        var element = Find(ids);
-        Wait.Until(() => element.Current.IsEnabled, $"'{ids[0]}' to be enabled");
+        var element = Find(id);
+        Wait.Until(() => element.Current.IsEnabled, $"'{id}' to be enabled");
         ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     }
 
@@ -264,21 +261,17 @@ public sealed class AppWindow(IntPtr hwnd, int processId)
     }
 
     /// <summary>Looks in this window first, then in the app's flyouts, which are windows of their own.</summary>
-    private AutomationElement Find(params string[] ids) => Wait.For(
-        () => Element.FindFirst(TreeScope.Descendants, ById(ids)) ??
+    private AutomationElement Find(string id) => Wait.For(
+        () => Element.FindFirst(TreeScope.Descendants, ById(id)) ??
               AutomationElement.RootElement
                   .FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, processId))
                   .Cast<AutomationElement>()
-                  .Select(w => w.FindFirst(TreeScope.Descendants, ById(ids)))
+                  .Select(w => w.FindFirst(TreeScope.Descendants, ById(id)))
                   .FirstOrDefault(e => e is not null),
         e => e is not null,
-        $"control '{string.Join("' or '", ids)}'")!;
+        $"control '{id}'")!;
 
-    private static Condition ById(params string[] ids)
-    {
-        var conditions = ids.Select(id => new PropertyCondition(AutomationElement.AutomationIdProperty, id)).ToArray<Condition>();
-        return conditions.Length == 1 ? conditions[0] : new OrCondition(conditions);
-    }
+    private static PropertyCondition ById(string id) => new(AutomationElement.AutomationIdProperty, id);
 
     private static List<string> TextsIn(AutomationElement element) => element
         .FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))

@@ -32,7 +32,7 @@ Native.EnableDpiAwareness();
 var exe = Option("--exe") ?? FindBuiltApp();
 if (exe is null || !File.Exists(exe))
 {
-    Console.WriteLine("FolderWorkspace.exe not found. Build it first: dotnet build FolderWorkspace.csproj -c Release -p:Platform=x64");
+    Console.WriteLine("FolderWorkspace.exe not found. Build it first: dotnet build desktop");
     return 2;
 }
 
@@ -98,15 +98,11 @@ static string? FindBuiltApp()
 {
     for (var dir = new DirectoryInfo(Environment.CurrentDirectory); dir is not null; dir = dir.Parent)
     {
-        if (!File.Exists(Path.Combine(dir.FullName, "FolderWorkspace.csproj")))
-            continue;
-
-        return new[] { "bin", "publish" }
-            .Select(d => Path.Combine(dir.FullName, d))
-            .Where(Directory.Exists)
-            .SelectMany(d => Directory.EnumerateFiles(d, "FolderWorkspace.exe", SearchOption.AllDirectories))
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .FirstOrDefault();
+        var output = Path.Combine(dir.FullName, "desktop", "bin");
+        if (Directory.Exists(output))
+            return Directory.EnumerateFiles(output, "FolderWorkspace.exe", SearchOption.AllDirectories)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
     }
 
     return null;
@@ -296,7 +292,7 @@ static void TakenHotkeyDoesNotBlock(AppSession app)
     var window = app.OpenFolder(target);
     Wait.Until(() => window.ErrorBarText.Contains("already registered", StringComparison.Ordinal), "the inactive hotkey to be reported");
 
-    window.Click("AttachGroupsButton", "SettingsButton");
+    window.Click("SettingsButton");
     window.Click("ManageHotkeysButton");
     window.Toggle("ShiftCheck"); // Ctrl+Alt+Shift+A
     window.SetText("SingleDirBox", target);
