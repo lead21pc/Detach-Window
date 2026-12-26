@@ -37,7 +37,7 @@ public sealed class WindowHostManager : IDisposable
 
         _trayIcon = new TrayIconHost(() => _coordinator.SavedPresets);
         _trayIcon.LeftClicked += (_, _) => _uiDispatcher?.TryEnqueue(FocusOrOpenNewWindow);
-        _trayIcon.NewWindowRequested += (_, _) => _uiDispatcher?.TryEnqueue(() => OpenNewIndependentWindow());
+        _trayIcon.NewWindowRequested += (_, _) => _uiDispatcher?.TryEnqueue(OpenNewIndependentWindow);
         _trayIcon.PresetRequested += (_, presetId) => _uiDispatcher?.TryEnqueue(() =>
         {
             var preset = _coordinator.SavedPresets.FirstOrDefault(p => p.Id == presetId);
@@ -81,15 +81,23 @@ public sealed class WindowHostManager : IDisposable
         if (_isShuttingDown || cmd.StartInTray)
             return;
 
-        _uiDispatcher?.TryEnqueue(() =>
+        // Checked off the UI thread (and off the pipe listener): an unreachable network path can take many seconds.
+        _ = Task.Run(() =>
         {
-            if (_isShuttingDown)
-                return;
+            var target = !string.IsNullOrWhiteSpace(cmd.TargetDirectory) && Directory.Exists(cmd.TargetDirectory)
+                ? cmd.TargetDirectory
+                : null;
 
-            if (!string.IsNullOrWhiteSpace(cmd.TargetDirectory) && Directory.Exists(cmd.TargetDirectory))
-                SummonDirectory(cmd.TargetDirectory);
-            else
-                FocusOrOpenNewWindow();
+            _uiDispatcher?.TryEnqueue(() =>
+            {
+                if (_isShuttingDown)
+                    return;
+
+                if (target is not null)
+                    SummonDirectory(target);
+                else
+                    FocusOrOpenNewWindow();
+            });
         });
     }
 
@@ -120,10 +128,17 @@ public sealed class WindowHostManager : IDisposable
         }
     }
 
-    public void OpenNewIndependentWindow(string? initialDir = null)
-    {
-        var dir = ResolveInitialDirectory(initialDir);
+    public void OpenNewIndependentWindow() => OpenIndependentWindowAt(ResolveInitialDirectory(null));
 
+    public async Task OpenNewIndependentWindowAsync(string? initialDir)
+    {
+        var dir = await Task.Run(() => ResolveInitialDirectory(initialDir));
+        if (!_isShuttingDown)
+            OpenIndependentWindowAt(dir);
+    }
+
+    private void OpenIndependentWindowAt(string dir)
+    {
         var state = _coordinator.CreateWindow(dir);
         SaveState();
         OpenOrActivateIndependentWindow(state.Id);

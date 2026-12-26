@@ -16,6 +16,7 @@
     <Compile Include="..\..\Core\FileOperationService.cs" Link="Core\FileOperationService.cs" />
     <Compile Include="..\..\Core\FolderWatcher.cs" Link="Core\FolderWatcher.cs" />
     <Compile Include="..\..\Core\ListReconciler.cs" Link="Core\ListReconciler.cs" />
+    <Compile Include="..\..\Core\PathResolver.cs" Link="Core\PathResolver.cs" />
     <Compile Include="..\..\Interop\SingleInstanceGuard.cs" Link="Interop\SingleInstanceGuard.cs" />
     <Compile Include="..\..\Interop\StartupShortcutService.cs" Link="Interop\StartupShortcutService.cs" />
     <Compile Include="..\..\Interop\TrayIconHost.cs" Link="Interop\TrayIconHost.cs" />

@@ -491,7 +491,7 @@ public sealed class WorkspaceCoordinator
 
     public static string NormalizeDirectory(string directory)
     {
-        var trimmed = directory.Trim();
+        var trimmed = PathResolver.CompleteBareDrive(directory.Trim());
         if (string.IsNullOrEmpty(trimmed))
             return trimmed;
 

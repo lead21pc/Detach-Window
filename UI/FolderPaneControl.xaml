@@ -152,6 +152,7 @@
                       DoubleTapped="ItemsView_DoubleTapped"
                       SelectionChanged="ItemsView_SelectionChanged"
                       DragItemsStarting="ItemsView_DragItemsStarting"
+                      DragItemsCompleted="ItemsView_DragItemsCompleted"
                       ContextRequested="ItemsView_ContextRequested">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
@@ -190,6 +191,7 @@
                       DoubleTapped="ItemsView_DoubleTapped"
                       SelectionChanged="ItemsView_SelectionChanged"
                       DragItemsStarting="ItemsView_DragItemsStarting"
+                      DragItemsCompleted="ItemsView_DragItemsCompleted"
                       ContextRequested="ItemsView_ContextRequested">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="ui:FileEntryViewModel">

@@ -18,6 +18,9 @@ public sealed class SingleInstanceGuard : IDisposable
     private CancellationTokenSource? _listenCts;
     private Task? _listenTask;
     private bool _disposed;
+    private int _failedListenAttempts;
+
+    internal int FailedListenAttempts => Volatile.Read(ref _failedListenAttempts);
 
     public SingleInstanceGuard(
         string? mutexName = null,
@@ -32,7 +35,18 @@ public sealed class SingleInstanceGuard : IDisposable
         if (_disposed || _mutex is not null)
             return _mutex is not null;
 
-        var mutex = new Mutex(initiallyOwned: true, name: _mutexName, out var createdNew);
+        Mutex mutex;
+        bool createdNew;
+        try
+        {
+            mutex = new Mutex(initiallyOwned: true, name: _mutexName, out createdNew);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The mutex exists but belongs to an instance running as administrator.
+            return false;
+        }
+
         if (!createdNew)
         {
             mutex.Dispose();
@@ -53,6 +67,7 @@ public sealed class SingleInstanceGuard : IDisposable
 
         _listenTask = Task.Run(async () =>
         {
+            var retryDelayMs = 0;
             while (!ct.IsCancellationRequested)
             {
                 try
@@ -64,6 +79,7 @@ public sealed class SingleInstanceGuard : IDisposable
                         PipeTransmissionMode.Byte,
                         PipeOptions.Asynchronous);
 
+                    retryDelayMs = 0;
                     await server.WaitForConnectionAsync(ct);
 
                     using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
@@ -81,7 +97,18 @@ public sealed class SingleInstanceGuard : IDisposable
                 }
                 catch
                 {
-                    // Ignore transient pipe errors and keep listening for future activations.
+                    // Keep listening for future activations, but back off: when the pipe cannot be created at all
+                    // (for example its name is taken), retrying at once would keep a CPU core busy.
+                    Interlocked.Increment(ref _failedListenAttempts);
+                    retryDelayMs = Math.Clamp(retryDelayMs * 2, 100, 5000);
+                    try
+                    {
+                        await Task.Delay(retryDelayMs, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                 }
             }
         }, ct);

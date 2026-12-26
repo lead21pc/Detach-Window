@@ -16,6 +16,7 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
     private readonly WindowHostManager _hostManager;
     private readonly IntPtr _ownerHwnd;
     private bool _isInitializing;
+    private bool _isAdding;
 
     public HotkeyManagerDialog(WorkspaceCoordinator coordinator, WindowHostManager hostManager, IntPtr ownerHwnd)
     {
@@ -111,14 +112,14 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
 
     private async void BrowseSingleDir_Click(object sender, RoutedEventArgs e)
     {
-        var path = await PickFolderAsync();
+        var path = await TryPickFolderAsync();
         if (!string.IsNullOrWhiteSpace(path))
             SingleDirBox.Text = path;
     }
 
     private async void BrowseAppendGroupDir_Click(object sender, RoutedEventArgs e)
     {
-        var path = await PickFolderAsync();
+        var path = await TryPickFolderAsync();
         if (string.IsNullOrWhiteSpace(path))
             return;
 
@@ -127,16 +128,47 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
             : $"{GroupDirsBox.Text.TrimEnd()}{Environment.NewLine}{path}";
     }
 
-    private async Task<string?> PickFolderAsync()
+    private async Task<string?> TryPickFolderAsync()
     {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, _ownerHwnd);
-        var folder = await picker.PickSingleFolderAsync();
-        return folder?.Path;
+        ErrorText.Visibility = Visibility.Collapsed;
+        try
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, _ownerHwnd);
+            var folder = await picker.PickSingleFolderAsync();
+            return folder?.Path;
+        }
+        catch (Exception ex)
+        {
+            // The picker fails when the app runs as administrator, for example.
+            ShowError($"Folder picker failed: {ex.Message} You can type the path instead.");
+            return null;
+        }
     }
 
-    private void AddHotkey_Click(object sender, RoutedEventArgs e)
+    private async void AddHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        // Checking the folders can take a while on a network path; do not start a second add meanwhile.
+        if (_isAdding)
+            return;
+
+        _isAdding = true;
+        try
+        {
+            await AddHotkeyAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            _isAdding = false;
+        }
+    }
+
+    private async Task AddHotkeyAsync()
     {
         ErrorText.Visibility = Visibility.Collapsed;
 
@@ -163,7 +195,7 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
         if (!isGroup)
         {
             var dir = WorkspaceCoordinator.NormalizeDirectory(SingleDirBox.Text);
-            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            if (string.IsNullOrWhiteSpace(dir) || !await Task.Run(() => Directory.Exists(dir)))
             {
                 ShowError("Enter an existing folder path.");
                 return;
@@ -181,12 +213,13 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
         }
         else
         {
-            var dirs = GroupDirsBox.Text
+            var groupText = GroupDirsBox.Text;
+            var dirs = await Task.Run(() => groupText
                 .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(WorkspaceCoordinator.NormalizeDirectory)
                 .Where(Directory.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+                .ToList());
 
             if (dirs.Count < 2)
             {
