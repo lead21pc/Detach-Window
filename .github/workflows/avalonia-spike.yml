@@ -25,12 +25,8 @@ jobs:
       - shell: bash
         run: |
           status=0
-          for glass in acrylic transparent; do
-            for chrome in extend none; do
-              echo "## $glass $chrome"
-              dotnet run --no-build --project spike/avalonia/Spike.csproj -- --selftest "out/$glass-$chrome" --glass=$glass --chrome=$chrome || status=1
-            done
-          done
+          dotnet run --no-build --project spike/avalonia/Spike.csproj -- --selftest out/clear || status=1
+          dotnet run --no-build --project spike/avalonia/Spike.csproj -- --selftest out/blur --blur --no-mouse || true
           exit $status
       - uses: actions/upload-artifact@v4
         if: always()

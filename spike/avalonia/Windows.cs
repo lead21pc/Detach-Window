@@ -13,9 +13,6 @@ namespace FolderWorkspace.Spike;
 /// <summary>A translucent window whose title bar is drawn by the app and carries the app's own buttons.</summary>
 internal abstract class GlassWindow : Window
 {
-    private static bool _acrylic = true;
-    private static bool _extend = true;
-
     private readonly Border _surface = new() { BorderThickness = new Thickness(1), ClipToBounds = true };
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -29,17 +26,9 @@ internal abstract class GlassWindow : Window
         MinWidth = 260;
         MinHeight = 160;
 
-        if (_extend)
-        {
-            ExtendClientAreaToDecorationsHint = true;
-            WindowDrawnDecorations.SetTitleBarDecorations(this, TitleBarDecorations.None);
-        }
-        else
-        {
-            WindowDecorations = WindowDecorations.None;
-        }
-
-        TransparencyLevelHint = _acrylic
+        ExtendClientAreaToDecorationsHint = true;
+        WindowDrawnDecorations.SetTitleBarDecorations(this, TitleBarDecorations.None);
+        TransparencyLevelHint = Blur
             ? [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent]
             : [WindowTransparencyLevel.Transparent];
         Background = Brushes.Transparent;
@@ -63,21 +52,20 @@ internal abstract class GlassWindow : Window
         {
             if (e.Property == ActualTransparencyLevelProperty)
                 UpdateSurface(false);
-            else if (e.Property == WindowDecorationMarginProperty && OperatingSystem.IsLinux())
-            {
-                // On Linux the window includes the shadow that Avalonia draws around it.
-                _surface.Margin = new Thickness(WindowDecorationMargin.Left);
-                _surface.CornerRadius = new CornerRadius(WindowDecorationMargin.Left > 0 ? 8 : 0);
-            }
+            else if (e.Property == WindowDecorationMarginProperty)
+                UpdateMargin();
+        };
+        Opened += (_, _) =>
+        {
+            UpdateMargin();
+            if (OperatingSystem.IsMacOS() && !Blur)
+                MacGlass.ClearTitleBar(this);
         };
         UpdateSurface(false);
     }
 
-    public static void ReadOptions(string[] args)
-    {
-        _acrylic = !args.Contains("--glass=transparent");
-        _extend = !args.Contains("--chrome=none");
-    }
+    /// <summary>Blur what is behind the window instead of showing it sharply.</summary>
+    public static bool Blur { get; set; }
 
     public Guid Id { get; }
     protected Workspace Workspace { get; }
@@ -120,6 +108,15 @@ internal abstract class GlassWindow : Window
         _surface.Background = new SolidColorBrush(Colors.White, alpha);
         _surface.BorderBrush = highlight ? Brushes.Orange : new SolidColorBrush(Colors.White, 0.7);
         _surface.BorderThickness = new Thickness(highlight ? 3 : 1);
+    }
+
+    private void UpdateMargin()
+    {
+        // On Linux the window includes the shadow that Avalonia draws around it.
+        if (!OperatingSystem.IsLinux())
+            return;
+        _surface.Margin = new Thickness(WindowDecorationMargin.Left);
+        _surface.CornerRadius = new CornerRadius(WindowDecorationMargin.Left > 0 ? 8 : 0);
     }
 
     private static Button MakeButton(string icon, string tip, bool on)
@@ -203,6 +200,8 @@ internal sealed class FolderWindow : GlassWindow
     private void UpdateBinding()
     {
         UpdateSurface(CanBePicked);
+        // The new group window may cover folders the user still wants to pick.
+        Topmost = CanBePicked;
         Cursor = CanBePicked ? new Cursor(StandardCursorType.Cross) : null;
         SetTools((Icons.Bind, "Bind", Workspace.BindSource == Id, () => Workspace.ToggleBind(Id)));
     }
