@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>FolderWorkspace</RootNamespace>
+    <AssemblyName>FolderWorkspace</AssemblyName>
+    <Version>0.2.0</Version>
+    <Product>FolderWorkspace</Product>
+    <Description>Folder windows that gather into one with a click and return to their exact place.</Description>
+    <Authors>lead21pc</Authors>
+    <RepositoryUrl>https://github.com/lead21pc/Detach-Window</RepositoryUrl>
+    <ApplicationIcon>..\Assets\FolderWorkspace.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Avalonia marks app-drawn title bars on X11 as experimental. -->
+    <NoWarn>$(NoWarn);AVALONIA_X11_CSD;AVLN3001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FolderWorkspace.DesktopTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
+    <Compile Include="..\Interop\*.cs" Exclude="..\Interop\TrayIconHost.cs" Link="Interop\%(Filename)%(Extension)" />
+    <AvaloniaResource Include="..\Assets\FolderWorkspace.ico" Link="Assets\FolderWorkspace.ico" />
+  </ItemGroup>
+</Project>

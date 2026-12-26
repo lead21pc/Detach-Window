@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace FolderWorkspace.Interop;
 
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class ShellInterop
 {
     private const uint FO_DELETE = 0x0003;
