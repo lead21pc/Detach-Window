@@ -1,0 +1,115 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:FolderWorkspace.UI"
+             x:Class="FolderWorkspace.UI.FolderPane">
+  <UserControl.Styles>
+    <!-- Columns give way one after the other when a pane gets narrow. -->
+    <Style Selector="ui|FolderPane.narrow :is(Control).wide">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="ui|FolderPane.tiny :is(Control).medium">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+
+    <Style Selector="Button.header">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="4,2"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="Focusable" Value="False"/>
+    </Style>
+
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="IsTextSearchEnabled" Value="True"/>
+      <Setter Property="TextSearch.TextBinding" Value="{Binding Name, DataType={x:Type ui:FileEntryViewModel}}"/>
+    </Style>
+    <Style Selector="ListBoxItem" x:DataType="ui:FileEntryViewModel">
+      <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+      <Setter Property="CornerRadius" Value="5"/>
+    </Style>
+    <Style Selector="ListBox#DetailsListView ListBoxItem">
+      <Setter Property="Padding" Value="8,0"/>
+      <Setter Property="MinHeight" Value="28"/>
+    </Style>
+    <Style Selector="ListBox#IconsListView ListBoxItem">
+      <Setter Property="Padding" Value="4"/>
+      <Setter Property="Margin" Value="2"/>
+    </Style>
+  </UserControl.Styles>
+
+  <Border Background="{DynamicResource PaneBrush}" CornerRadius="8" Padding="6">
+    <DockPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+        <StackPanel Name="NavTools" DockPanel.Dock="Left" Orientation="Horizontal" Spacing="1" Margin="0,0,4,0">
+          <Border Name="SlotBadge" IsVisible="False" Background="{DynamicResource SystemAccentColor}" CornerRadius="5" Padding="7,2" Margin="2,0,4,0" VerticalAlignment="Center">
+            <TextBlock Name="SlotText" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="PaneTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" Margin="4,0,0,0"/>
+        <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="Filter"/>
+        <TextBox Name="AddressBox" Classes="field" PlaceholderText="Folder path"/>
+      </DockPanel>
+
+      <!-- Stays until dismissed, navigated away from, or replaced by the next file operation. -->
+      <ContentControl Name="ErrorBar" DockPanel.Dock="Top" IsVisible="False" Margin="0,0,0,4" HorizontalContentAlignment="Stretch">
+        <Border Background="{StaticResource ErrorBrush}" CornerRadius="6" Padding="10,6">
+          <DockPanel>
+            <Button Name="CloseErrorButton" DockPanel.Dock="Right" Content="Dismiss" Foreground="White" Background="#33FFFFFF" BorderThickness="0"
+                    Padding="8,3" FontSize="12" VerticalAlignment="Top" Margin="8,0,0,0"/>
+            <StackPanel Spacing="2">
+              <TextBlock Name="ErrorTitle" Foreground="White" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+              <TextBlock Name="ErrorMessage" Foreground="White" FontSize="12" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+      </ContentControl>
+
+      <Border Name="DetailsHeader" DockPanel.Dock="Top" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,0" Margin="0,0,0,2">
+        <DockPanel>
+          <Button Classes="header" DockPanel.Dock="Right" Width="85" Content="Size" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
+          <Button Classes="header wide" DockPanel.Dock="Right" Width="105" Content="Type" Tag="{x:Static ui:FolderPane.ByType}"/>
+          <Button Classes="header medium" DockPanel.Dock="Right" Width="130" Content="Date modified" Tag="{x:Static ui:FolderPane.ByDate}"/>
+          <Button Classes="header" Margin="22,0,0,0" Content="Name" Tag="{x:Static ui:FolderPane.ByName}"/>
+        </DockPanel>
+      </Border>
+
+      <Panel>
+        <ListBox Name="DetailsListView" SelectionMode="Multiple">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="ui:FileEntryViewModel">
+              <DockPanel Background="Transparent" Opacity="{Binding Opacity}">
+                <Image DockPanel.Dock="Left" Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,8,0"/>
+                <TextBlock Classes="subtle" DockPanel.Dock="Right" Width="85" Padding="0,0,4,0" Text="{Binding FormattedSize}" TextAlignment="Right" VerticalAlignment="Center"/>
+                <TextBlock Classes="subtle wide" DockPanel.Dock="Right" Width="105" Padding="4,0" Text="{Binding TypeLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <TextBlock Classes="subtle medium" DockPanel.Dock="Right" Width="130" Padding="4,0" Text="{Binding FormattedDate}" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13"/>
+              </DockPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <ListBox Name="IconsListView" SelectionMode="Multiple" IsVisible="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <ui:VirtualizingWrapPanel/>
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="ui:FileEntryViewModel">
+              <StackPanel Spacing="4" Background="Transparent" Opacity="{Binding Opacity}">
+                <Image Source="{Binding Icon}" Width="72" Height="72"/>
+                <TextBlock Text="{Binding Name}" FontSize="12" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <TextBlock Name="EmptyText" Classes="subtle" IsVisible="False" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="12"/>
+      </Panel>
+    </DockPanel>
+  </Border>
+</UserControl>

@@ -42,7 +42,7 @@ public sealed class FolderWatcher : IDisposable
             if (_disposed || ct.IsCancellationRequested)
                 return;
 
-            if (string.Equals(_watchedDirectory, directory, StringComparison.OrdinalIgnoreCase) &&
+            if (string.Equals(_watchedDirectory, directory, PathResolver.Comparison) &&
                 (_watcher is not null || _isArming))
             {
                 return;

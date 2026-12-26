@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 
 namespace FolderWorkspace.Interop;
 
+[SupportedOSPlatform("windows")]
 public static class StartupShortcutService
 {
     private const string ShortcutFileName = "FolderWorkspace.lnk";

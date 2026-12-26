@@ -15,7 +15,7 @@ public static class WorkspaceStorage
     private const int FileRetryDelayMs = 100;
 
     private static readonly object UnpreservedSync = new();
-    private static readonly HashSet<string> UnpreservedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> UnpreservedPaths = new(PathResolver.Comparer);
 
     /// <summary>
     /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
@@ -155,6 +155,10 @@ public static class WorkspaceStorage
             return new WorkspacePersistedState();
 
         state.Theme = state.Theme is "Light" or "Dark" ? state.Theme : "System";
+        if (!Enum.IsDefined(state.Glass))
+            state.Glass = GlassKind.Blur;
+        if (state.GlassOpacity is not (>= 0 and <= 1))
+            state.GlassOpacity = WorkspacePersistedState.DefaultGlassOpacity;
         state.Windows ??= new();
         state.ActiveGroups ??= new();
         state.SavedPresets ??= new();
@@ -214,7 +218,7 @@ public static class WorkspaceStorage
                 p.Directories = p.Directories
                     .Where(d => !string.IsNullOrWhiteSpace(d))
                     .Select(WorkspaceCoordinator.NormalizeDirectory)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Distinct(PathResolver.Comparer)
                     .ToList();
                 p.ColumnRatios ??= new();
                 p.RowRatios ??= new();

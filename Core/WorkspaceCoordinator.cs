@@ -37,6 +37,9 @@ public sealed class WorkspaceCoordinator
 
     public string Theme { get; set; } = "System";
     public bool InterceptWinE { get; set; }
+    public GlassKind Glass { get; set; } = GlassKind.Blur;
+    public double GlassOpacity { get; set; } = WorkspacePersistedState.DefaultGlassOpacity;
+    public bool ShowHiddenFiles { get; set; } = OperatingSystem.IsWindows();
     public IReadOnlyList<FolderWindowState> Windows => _windows;
     public IReadOnlyList<FolderGroupState> ActiveGroups => _groups;
     public IReadOnlyList<SavedGroupPreset> SavedPresets => _presets;
@@ -47,7 +50,10 @@ public sealed class WorkspaceCoordinator
         var coordinator = new WorkspaceCoordinator
         {
             Theme = state.Theme is "Light" or "Dark" ? state.Theme : "System",
-            InterceptWinE = state.InterceptWinE
+            InterceptWinE = state.InterceptWinE,
+            Glass = state.Glass,
+            GlassOpacity = state.GlassOpacity,
+            ShowHiddenFiles = state.ShowHiddenFiles
         };
         coordinator._windows.AddRange(state.Windows);
         coordinator._groups.AddRange(state.ActiveGroups);
@@ -60,6 +66,9 @@ public sealed class WorkspaceCoordinator
     {
         Theme = Theme,
         InterceptWinE = InterceptWinE,
+        Glass = Glass,
+        GlassOpacity = GlassOpacity,
+        ShowHiddenFiles = ShowHiddenFiles,
         Windows = _windows.ToList(),
         ActiveGroups = _groups.ToList(),
         SavedPresets = _presets.ToList(),
@@ -327,7 +336,7 @@ public sealed class WorkspaceCoordinator
         var distinctDirs = directories
             .Where(d => !string.IsNullOrWhiteSpace(d))
             .Select(NormalizeDirectory)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(PathResolver.Comparer)
             .ToList();
 
         if (distinctDirs.Count < 2)
@@ -381,7 +390,7 @@ public sealed class WorkspaceCoordinator
             g.MemberIds.Count == normalizedDirectories.Count &&
             g.MemberIds
                 .Select(id => NormalizeDirectory(FindWindow(id)?.Directory ?? string.Empty))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+                .ToHashSet(PathResolver.Comparer)
                 .SetEquals(normalizedDirectories));
     }
 
@@ -422,7 +431,7 @@ public sealed class WorkspaceCoordinator
         var cleanDirs = directories
             .Where(d => !string.IsNullOrWhiteSpace(d))
             .Select(NormalizeDirectory)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(PathResolver.Comparer)
             .ToList();
 
         if (cleanDirs.Count < 2)
@@ -499,7 +508,7 @@ public sealed class WorkspaceCoordinator
         {
             var full = Path.GetFullPath(trimmed);
             var root = Path.GetPathRoot(full);
-            if (!string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(full, root, PathResolver.Comparison))
                 full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             return full;
         }
@@ -513,7 +522,7 @@ public sealed class WorkspaceCoordinator
     {
         if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
             return false;
-        return string.Equals(NormalizeDirectory(a), NormalizeDirectory(b), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(NormalizeDirectory(a), NormalizeDirectory(b), PathResolver.Comparison);
     }
 
     private void RemoveFromExistingGroups(
@@ -594,7 +603,7 @@ public sealed class WorkspaceCoordinator
         return result;
     }
 
-    private static WindowBounds ComputeDefaultWindowBounds(int index)
+    public static WindowBounds ComputeDefaultWindowBounds(int index)
     {
         var offset = (index % 6) * 36;
         return new WindowBounds(100 + offset, 80 + offset, 900, 620);

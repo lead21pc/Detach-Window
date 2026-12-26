@@ -82,13 +82,16 @@ public static class Native
 
     public static void EnableDpiAwareness() => SetProcessDpiAwarenessContext(PerMonitorAwareV2);
 
-    public static List<IntPtr> TopLevelWindows(string className, int? processId = null)
+    public static List<IntPtr> TopLevelWindows(string className, int? processId = null) =>
+        TopLevelWindows(name => name == className, processId);
+
+    public static List<IntPtr> TopLevelWindows(Func<string, bool> isClass, int? processId = null)
     {
         var found = new List<IntPtr>();
         EnumWindows((hwnd, _) =>
         {
             GetWindowThreadProcessId(hwnd, out var pid);
-            if (IsWindowVisible(hwnd) && (processId is null || pid == processId) && ClassName(hwnd) == className)
+            if (IsWindowVisible(hwnd) && (processId is null || pid == processId) && isClass(ClassName(hwnd)))
                 found.Add(hwnd);
             return true;
         }, IntPtr.Zero);
