@@ -58,6 +58,8 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
                     ? h.TargetDirectory ?? string.Empty
                     : $"{h.TargetDirectories.Count} folders ({h.GroupLayout}): {string.Join(", ", h.TargetDirectories.Select(Path.GetFileName))}";
                 var title = string.IsNullOrWhiteSpace(h.Name) ? shortcut : h.Name;
+                if (_hostManager.HotkeyErrors.TryGetValue(h.Id, out var error))
+                    summary = $"Inactive - {error} | {summary}";
                 return new HotkeyRowItem(h.Id, shortcut, title, summary);
             })
             .ToList();
@@ -213,11 +215,12 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
         }
 
         _coordinator.AddOrUpdateHotkey(binding);
-        if (!_hostManager.TryRebindHotkeys(out var errors))
+        _hostManager.RebindHotkeys();
+        if (_hostManager.HotkeyErrors.TryGetValue(binding.Id, out var error))
         {
             _coordinator.RemoveHotkey(binding.Id);
-            _hostManager.TryRebindHotkeys(out _);
-            ShowError(string.Join(" ", errors));
+            _hostManager.RebindHotkeys();
+            ShowError(error);
             return;
         }
 
@@ -231,7 +234,7 @@ public sealed partial class HotkeyManagerDialog : ContentDialog
         if (sender is Button btn && btn.Tag is Guid id)
         {
             _coordinator.RemoveHotkey(id);
-            _hostManager.TryRebindHotkeys(out _);
+            _hostManager.RebindHotkeys();
             _hostManager.SaveState();
             RefreshList();
         }

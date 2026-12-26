@@ -152,9 +152,19 @@ public static class FileOperationService
                         }
 
                         var dest = GetUniqueDestinationPath(targetDirectory, Path.GetFileName(src.TrimEnd('\\', '/')), isDirectory: true);
-                        CopyDirectoryRecursive(src, dest, errors, ct);
-                        created.Add(dest);
-                        ok++;
+                        var outcome = new DirectoryCopyOutcome();
+                        try
+                        {
+                            CopyDirectoryRecursive(src, dest, outcome, errors, ct);
+                        }
+                        finally
+                        {
+                            if (Directory.Exists(dest))
+                                created.Add(dest);
+                        }
+
+                        if (outcome.FailedCount == 0)
+                            ok++;
                     }
                     else
                     {
@@ -222,12 +232,19 @@ public static class FileOperationService
                         }
 
                         var dest = GetUniqueDestinationPath(normTarget, Path.GetFileName(src.TrimEnd('\\', '/')), isDirectory: true);
-                        MoveDirectoryCrossVolumeSafe(src, dest, errors, ct);
-                        if (Directory.Exists(dest))
+                        var moved = false;
+                        try
                         {
-                            created.Add(dest);
-                            ok++;
+                            moved = MoveDirectoryCrossVolumeSafe(src, dest, errors, ct);
                         }
+                        finally
+                        {
+                            if (Directory.Exists(dest))
+                                created.Add(dest);
+                        }
+
+                        if (moved)
+                            ok++;
                     }
                     else
                     {
@@ -398,6 +415,14 @@ public static class FileOperationService
         }
     }
 
+    public static string SummarizeErrors(IReadOnlyList<string> errors, int maxLines = 5)
+    {
+        var lines = errors.Take(maxLines).ToList();
+        if (errors.Count > maxLines)
+            lines.Add($"...and {errors.Count - maxLines} more.");
+        return string.Join(Environment.NewLine, lines);
+    }
+
     public static string FormatSize(FileEntry entry)
     {
         if (entry.IsDirectory)
@@ -457,26 +482,76 @@ public static class FileOperationService
         }
     }
 
-    private static void CopyDirectoryRecursive(string sourceDir, string destDir, List<string> warnings, CancellationToken ct)
+    private sealed class DirectoryCopyOutcome
     {
-        Directory.CreateDirectory(destDir);
-        foreach (var file in Directory.EnumerateFiles(sourceDir))
+        /// <summary>Source files and directories that now exist at the destination; parents come before children.</summary>
+        public List<string> CopiedFiles { get; } = new();
+        public List<string> CopiedDirectories { get; } = new();
+        public int FailedCount { get; set; }
+        public int SkippedLinkCount { get; set; }
+    }
+
+    private static void CopyDirectoryRecursive(
+        string sourceDir,
+        string destDir,
+        DirectoryCopyOutcome outcome,
+        List<string> errors,
+        CancellationToken ct)
+    {
+        List<string> files;
+        List<string> directories;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: false);
+            Directory.CreateDirectory(destDir);
+            files = Directory.EnumerateFiles(sourceDir).ToList();
+            directories = Directory.EnumerateDirectories(sourceDir).ToList();
+        }
+        catch (Exception ex) when (IsItemFailure(ex))
+        {
+            outcome.FailedCount++;
+            errors.Add($"{Path.GetFileName(sourceDir)}: {ex.Message}");
+            return;
         }
 
-        foreach (var dir in Directory.EnumerateDirectories(sourceDir))
+        outcome.CopiedDirectories.Add(sourceDir);
+
+        foreach (var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: false);
+                outcome.CopiedFiles.Add(file);
+            }
+            catch (Exception ex) when (IsItemFailure(ex))
+            {
+                // One locked or unreadable file must not stop the rest of the folder.
+                outcome.FailedCount++;
+                errors.Add($"{Path.GetFileName(file)}: {ex.Message}");
+            }
+        }
+
+        foreach (var dir in directories)
         {
             ct.ThrowIfCancellationRequested();
             if (IsReparsePoint(dir))
             {
-                warnings.Add($"Skipped symlink/junction '{Path.GetFileName(dir)}'.");
+                outcome.SkippedLinkCount++;
+                errors.Add($"Skipped symlink/junction '{Path.GetFileName(dir)}'.");
                 continue;
             }
 
-            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), warnings, ct);
+            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), outcome, errors, ct);
         }
+    }
+
+    /// <summary>True for failures limited to one item. A full disk fails every later item too, so it stops the operation.</summary>
+    private static bool IsItemFailure(Exception ex)
+    {
+        const int hrHandleDiskFull = unchecked((int)0x80070027);
+        const int hrDiskFull = unchecked((int)0x80070070);
+        return ex is UnauthorizedAccessException ||
+               (ex is IOException && ex.HResult is not (hrHandleDiskFull or hrDiskFull));
     }
 
     private static void MoveFileCrossVolumeSafe(string src, string dest)
@@ -486,39 +561,107 @@ public static class FileOperationService
         if (string.Equals(srcRoot, dstRoot, StringComparison.OrdinalIgnoreCase))
         {
             File.Move(src, dest);
+            return;
         }
-        else
+
+        File.Copy(src, dest, overwrite: false);
+        try
         {
-            File.Copy(src, dest, overwrite: false);
-            File.Delete(src);
+            DeleteFileEvenIfReadOnly(src);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"Copied, but the original could not be removed: {ex.Message}", ex);
         }
     }
 
-    private static void MoveDirectoryCrossVolumeSafe(string src, string dest, List<string> warnings, CancellationToken ct)
+    private static bool MoveDirectoryCrossVolumeSafe(string src, string dest, List<string> errors, CancellationToken ct)
     {
         var srcRoot = Path.GetPathRoot(src);
         var dstRoot = Path.GetPathRoot(dest);
         if (string.Equals(srcRoot, dstRoot, StringComparison.OrdinalIgnoreCase))
         {
             Directory.Move(src, dest);
+            return true;
         }
-        else
+
+        if (IsReparsePoint(src))
         {
-            if (IsReparsePoint(src))
-            {
-                warnings.Add($"Cannot move symlink/junction '{Path.GetFileName(src.TrimEnd('\\', '/'))}' across volumes.");
-                return;
-            }
+            errors.Add($"Cannot move symlink/junction '{Path.GetFileName(src.TrimEnd('\\', '/'))}' across volumes.");
+            return false;
+        }
 
-            var beforeWarnCount = warnings.Count;
-            CopyDirectoryRecursive(src, dest, warnings, ct);
-            if (warnings.Count > beforeWarnCount)
-            {
-                warnings.Add($"Source '{Path.GetFileName(src.TrimEnd('\\', '/'))}' was not deleted because nested symlinks/junctions were skipped.");
-                return;
-            }
+        return MoveDirectoryByCopy(src, dest, errors, ct);
+    }
 
-            Directory.Delete(src, recursive: true);
+    /// <summary>
+    /// Copies the folder, then removes the source only if everything was copied. Only items that were copied are
+    /// removed, so files added to the source in the meantime are kept.
+    /// </summary>
+    internal static bool MoveDirectoryByCopy(string src, string dest, List<string> errors, CancellationToken ct)
+    {
+        var name = Path.GetFileName(src.TrimEnd('\\', '/'));
+        var outcome = new DirectoryCopyOutcome();
+        CopyDirectoryRecursive(src, dest, outcome, errors, ct);
+        if (outcome.FailedCount > 0 || outcome.SkippedLinkCount > 0)
+        {
+            errors.Add($"Source '{name}' was not deleted because some items were not copied.");
+            return false;
+        }
+
+        var allRemoved = true;
+        foreach (var file in outcome.CopiedFiles)
+            allRemoved &= TryRemoveMovedItem(file, DeleteFileEvenIfReadOnly, errors);
+
+        // A folder that still holds a file cannot be removed; the file itself has already been reported.
+        for (var i = outcome.CopiedDirectories.Count - 1; i >= 0; i--)
+        {
+            var dir = outcome.CopiedDirectories[i];
+            if (allRemoved || !Directory.EnumerateFileSystemEntries(dir).Any())
+                allRemoved &= TryRemoveMovedItem(dir, DeleteEmptyDirectoryEvenIfReadOnly, errors);
+        }
+
+        return allRemoved;
+    }
+
+    private static bool TryRemoveMovedItem(string path, Action<string> remove, List<string> errors)
+    {
+        try
+        {
+            remove(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add($"{Path.GetFileName(path)}: copied, but the original could not be removed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static void DeleteFileEvenIfReadOnly(string path) => DeleteEvenIfReadOnly(path, File.Delete);
+
+    private static void DeleteEmptyDirectoryEvenIfReadOnly(string path) =>
+        DeleteEvenIfReadOnly(path, p => Directory.Delete(p, recursive: false));
+
+    private static void DeleteEvenIfReadOnly(string path, Action<string> delete)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReadOnly) == 0)
+        {
+            delete(path);
+            return;
+        }
+
+        // Windows refuses to delete read-only items (for example the objects inside .git).
+        File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        try
+        {
+            delete(path);
+        }
+        catch
+        {
+            File.SetAttributes(path, attributes);
+            throw;
         }
     }
 }
