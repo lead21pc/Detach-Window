@@ -1,0 +1,421 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using FolderWorkspace.Core;
+using FolderWorkspace.Interop;
+using FolderWorkspace.Platform;
+using FolderWorkspace.UI;
+using static FolderWorkspace.DesktopTests.Session;
+
+namespace FolderWorkspace.DesktopTests;
+
+internal static class Tests
+{
+    public static readonly (string Name, Func<Session, Task> Run)[] All =
+    [
+        ("One click on a window binds it, and detaching returns every window exactly", BindAndReturn),
+        ("Escape stops binding", EscapeStopsBinding),
+        ("Binding two groups makes one", BindGroups),
+        ("History and selection survive binding and detaching", PaneSurvives),
+        ("A maximized window returns maximized, and to its old size after that", MaximizedReturns),
+        ("Dragging a file to another window moves it", DragMoves),
+        ("Dragging one of several selected files takes them all", DragSelection),
+        ("A plain click on one of several selected files selects only that one", ClickCollapsesSelection),
+        ("A file dropped on a folder goes into it", DropOnFolder),
+        ("Double click, Enter and Backspace walk through folders", WalkFolders),
+        ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
+        ("Copy, cut and paste with the keyboard", CopyCutPaste),
+        ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
+        ("The tile view creates only the tiles on screen", TilesAreVirtual),
+        ("The bar between panes can be dragged and is remembered", DragSplitter),
+        ("Layout, presets and background can be set from the title bar", Settings),
+        ("A global hotkey calls its group from another window", GlobalHotkey),
+        ("Starting at sign-in can be switched on and off", StartAtSignIn)
+    ];
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition)
+            throw new TestFailure(message);
+    }
+
+    private static async Task<GroupWindow> BindAsync(Session app, GlassWindow source, GlassWindow picked)
+    {
+        await ClickAsync(source, "BindButton");
+        await WaitAsync(() => app.Host.IsBinding, "binding to start");
+        await Input.ClickAsync(picked.PointToScreen(new Point(picked.ClientSize.Width - 60, picked.ClientSize.Height - 80)));
+        await WaitAsync(() => app.Group is { IsVisible: true }, "the group window");
+        await SettleAsync();
+        return app.Group!;
+    }
+
+    private static async Task BindAndReturn(Session app)
+    {
+        var windows = new[]
+        {
+            await app.OpenAsync(app.Folder("bind/one", "a.txt"), 60, 60),
+            await app.OpenAsync(app.Folder("bind/two", "b.txt"), 420, 130),
+            await app.OpenAsync(app.Folder("bind/three", "c.txt"), 640, 300)
+        };
+        var ids = windows.Select(w => w.Id).ToList();
+        var homes = windows.Select(w => w.ReadBounds()).ToList();
+        await app.ScreenshotAsync("separate");
+
+        var first = windows[2];
+        await ClickAsync(first, "BindButton");
+        await WaitAsync(() => app.Host.CanBePicked(windows[0]), "binding to start");
+        await app.ScreenshotAsync("binding");
+        await Input.ClickAsync(windows[0].PointToScreen(new Point(150, 250)));
+        await WaitAsync(() => app.Group is { IsVisible: true }, "the group window");
+        await SettleAsync();
+        Check(app.Host.IsBinding, "Binding stopped after the first window.");
+
+        // The group window may cover the third folder, which must still be reachable.
+        await Input.ClickAsync(windows[1].PointToScreen(new Point(200, 200)));
+        await WaitAsync(() => !app.Folders.Any(), "the last window to join");
+        await SettleAsync();
+        await app.ScreenshotAsync("bound");
+        await ClickAsync(app.Group!, "BindButton");
+        Check(!app.Host.IsBinding, "The bind button does not stop binding.");
+
+        await ClickAsync(app.Group!, "DetachAllButton");
+        await WaitAsync(() => app.Folders.Count() == 3 && app.Group is null, "three windows");
+        await SettleAsync();
+        for (var i = 0; i < ids.Count; i++)
+        {
+            var now = app.Folders.Single(f => f.Id == ids[i]).ReadBounds();
+            Check(now == homes[i], $"Window {i + 1} was at {homes[i]} and is now at {now}.");
+        }
+    }
+
+    private static async Task EscapeStopsBinding(Session app)
+    {
+        var one = await app.OpenAsync(app.Folder("escape/one", "a.txt"), 60, 60);
+        var two = await app.OpenAsync(app.Folder("escape/two", "b.txt"), 620, 60);
+        await ClickAsync(two, "BindButton");
+        await WaitAsync(() => app.Host.IsBinding, "binding to start");
+        await Input.PressAsync(Key.Escape);
+        await WaitAsync(() => !app.Host.IsBinding, "binding to stop");
+        await ClickRowAsync(one.Pane, "a.txt");
+        Check(app.Group is null && Selected(one.Pane) is ["a.txt"], "The click after Escape did not go to the file list.");
+    }
+
+    private static async Task BindGroups(Session app)
+    {
+        app.Host.SummonGroup([app.Folder("groups/a"), app.Folder("groups/b")], WorkspaceLayoutKind.Horizontal);
+        app.Host.SummonGroup([app.Folder("groups/c"), app.Folder("groups/d")], WorkspaceLayoutKind.Horizontal);
+        await SettleAsync();
+        var groups = app.Host.Windows.OfType<GroupWindow>().ToList();
+        Check(groups.Count == 2, $"There are {groups.Count} groups.");
+        app.Host.ToggleBind(groups[0].Id);
+        app.Host.Pick(groups[1]);
+        await SettleAsync();
+        Check(app.Group?.GetVisualDescendants().OfType<FolderPane>().Count() == 4, "The four folders are not in one window.");
+    }
+
+    private static async Task PaneSurvives(Session app)
+    {
+        var start = app.Folder("survives/start");
+        app.Folder("survives/start/inner", "x.txt", "y.txt", "z.txt");
+        var one = await app.OpenAsync(start, 60, 60);
+        var two = await app.OpenAsync(app.Folder("survives/other", "b.txt"), 620, 60);
+        var pane = one.Pane;
+        await ClickRowAsync(pane, "inner", count: 2);
+        await WaitAsync(() => Names(pane).Contains("y.txt"), "the inner folder");
+        await ClickRowAsync(pane, "y.txt");
+
+        var group = await BindAsync(app, two, one);
+        app.Host.CancelBind();
+        Check(group.GetVisualDescendants().Contains(pane), "The pane was replaced.");
+        Check(Selected(pane) is ["y.txt"], $"Selected in the group: {string.Join(", ", Selected(pane))}");
+        await ClickAsync(pane, "DetachPaneButton");
+        await WaitAsync(() => app.Folders.Count() == 2, "both windows");
+        await SettleAsync();
+        Check(Selected(pane) is ["y.txt"], $"Selected after detaching: {string.Join(", ", Selected(pane))}");
+        await ClickAsync(pane, "BackButton");
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(pane)) == "start", "the folder before");
+    }
+
+    private static async Task MaximizedReturns(Session app)
+    {
+        var one = await app.OpenAsync(app.Folder("maximized/one"), 100, 80);
+        var home = one.ReadBounds();
+        one.WindowState = WindowState.Maximized;
+        await SettleAsync();
+        await SettleAsync();
+        app.Host.SummonGroup([app.Folder("maximized/one"), app.Folder("maximized/two")], WorkspaceLayoutKind.Horizontal);
+        await SettleAsync();
+        app.Host.DetachGroup(app.Group!.Id);
+        await SettleAsync();
+        await SettleAsync();
+
+        var back = app.Folders.Single(f => f.Id == one.Id);
+        Check(back.WindowState == WindowState.Maximized, $"The window came back {back.WindowState}.");
+        back.WindowState = WindowState.Normal;
+        await SettleAsync();
+        await SettleAsync();
+        Check(back.ReadBounds() == home, $"It was at {home} before and is now at {back.ReadBounds()}.");
+    }
+
+    private static async Task DragMoves(Session app)
+    {
+        var from = app.Folder("drag/from", "moved", "stays");
+        var to = app.Folder("drag/to", "there");
+        var target = await app.OpenAsync(to, 620, 60);
+        var source = await app.OpenAsync(from, 60, 60);
+        await Input.DragAsync(await RowAsync(source.Pane, "moved"), CenterOf(List(target.Pane)));
+        await WaitAsync(() => File.Exists(Path.Combine(to, "moved")), "the file to arrive");
+        await WaitAsync(() => Names(source.Pane) is ["stays"], "the source list to follow");
+        Check(!File.Exists(Path.Combine(from, "moved")), "The file was copied instead of moved.");
+    }
+
+    private static async Task DragSelection(Session app)
+    {
+        var from = app.Folder("many/from", "a", "b", "c");
+        var to = app.Folder("many/to");
+        var target = await app.OpenAsync(to, 620, 60);
+        var source = await app.OpenAsync(from, 60, 60);
+        List(source.Pane).SelectedItems!.Add(source.Pane.VisibleItems[0]);
+        List(source.Pane).SelectedItems!.Add(source.Pane.VisibleItems[2]);
+        await Input.DragAsync(await RowAsync(source.Pane, "a"), CenterOf(List(target.Pane)));
+        await WaitAsync(() => Directory.GetFiles(to).Length == 2, "both files to arrive");
+        await WaitAsync(() => Names(source.Pane) is ["b"], "the source list to follow");
+    }
+
+    private static async Task ClickCollapsesSelection(Session app)
+    {
+        var window = await app.OpenAsync(app.Folder("collapse", "a", "b", "c"), 60, 60);
+        await ClickRowAsync(window.Pane, "a");
+        await Input.PressAsync(Key.A, Command);
+        Check(Selected(window.Pane).Count == 3, $"Select all selected {Selected(window.Pane).Count} files.");
+        await Input.PressAsync(Key.C);
+        Check(Selected(window.Pane) is ["c"], $"Typing c selected: {string.Join(", ", Selected(window.Pane))}");
+        await Input.PressAsync(Key.A, Command);
+        await ClickRowAsync(window.Pane, "b");
+        Check(Selected(window.Pane) is ["b"], $"Selected: {string.Join(", ", Selected(window.Pane))}");
+    }
+
+    private static async Task DropOnFolder(Session app)
+    {
+        var dir = app.Folder("into", "file");
+        app.Folder("into/box");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await Input.DragAsync(await RowAsync(window.Pane, "file"), await RowAsync(window.Pane, "box"));
+        await WaitAsync(() => File.Exists(Path.Combine(dir, "box", "file")), "the file to be in the folder");
+
+        // Let go where it started: nothing may happen, least of all an error.
+        await Input.DragAsync(await RowAsync(window.Pane, "box"), await RowAsync(window.Pane, "box") + new PixelPoint(40, 0));
+        Check(!window.Pane.Find<ContentControl>("ErrorBar")!.IsVisible, "Dropping a folder on itself shows an error.");
+    }
+
+    private static async Task WalkFolders(Session app)
+    {
+        var dir = app.Folder("walk");
+        app.Folder("walk/a/b", "deep.txt");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await ClickRowAsync(window.Pane, "a", count: 2);
+        await WaitAsync(() => Names(window.Pane) is ["b"], "folder a");
+        await Input.PressAsync(Key.Down);
+        await WaitAsync(() => Selected(window.Pane) is ["b"], "the arrow key to select the first row");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(window.Pane) is ["deep.txt"], "folder b");
+        await Input.PressAsync(Key.Back);
+        await WaitAsync(() => Names(window.Pane) is ["b"], "folder a again");
+    }
+
+    private static async Task RenameWithEnter(Session app)
+    {
+        var dir = app.Folder("rename");
+        app.Folder("rename/old", "inside.txt");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await ClickRowAsync(window.Pane, "old");
+        await Input.PressAsync(Key.F2);
+        await WaitAsync(() => window.OwnedWindows.Count == 1, "the rename box");
+        await SettleAsync();
+        await app.ScreenshotAsync("rename");
+        await Input.PressAsync(Key.X); // Replaces the selected name
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(window.Pane) is ["x"], "the new name");
+        await Task.Delay(500);
+        Check(PathResolver.NameOf(DirectoryOf(window.Pane)) == "rename", "Enter also opened the folder.");
+        Check(Selected(window.Pane) is ["x"], "The renamed folder is not selected.");
+    }
+
+    private static async Task CopyCutPaste(Session app)
+    {
+        var from = app.Folder("clip/from", "copied", "cut");
+        var to = app.Folder("clip/to");
+        var target = await app.OpenAsync(to, 620, 60);
+        var source = await app.OpenAsync(from, 60, 60);
+
+        await ClickRowAsync(source.Pane, "copied");
+        await Input.PressAsync(Key.C, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(target.Pane) is ["copied"], "the copied file");
+        Check(File.Exists(Path.Combine(from, "copied")), "Copying removed the original.");
+
+        await ClickRowAsync(source.Pane, "cut");
+        await Input.PressAsync(Key.X, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(target.Pane) is ["copied", "cut"], "the cut file");
+        await WaitAsync(() => Names(source.Pane) is ["copied"], "the original to be gone");
+    }
+
+    private static async Task CreateAndDelete(Session app)
+    {
+        var dir = app.Folder("create", "keep");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await ClickRowAsync(window.Pane, "keep");
+        await Input.PressAsync(Key.N, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Selected(window.Pane) is ["New folder"], "the new folder to be selected");
+        // On Windows the real bin would be used, so only do that where nobody lives.
+        if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("CI") is null)
+            return;
+        await Input.PressAsync(Key.Delete);
+        await WaitAsync(() => Names(window.Pane) is ["keep"], "the folder to be gone");
+        Check(!window.Pane.Find<ContentControl>("ErrorBar")!.IsVisible, window.Pane.Find<TextBlock>("ErrorMessage")!.Text ?? "");
+        if (OperatingSystem.IsLinux())
+        {
+            var trash = Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME")!, "Trash");
+            Check(Directory.Exists(Path.Combine(trash, "files", "New folder")), "The folder is not in the bin.");
+            var info = File.ReadAllText(Path.Combine(trash, "info", "New folder.trashinfo"));
+            Check(info.Contains($"Path={dir}/New%20folder", StringComparison.Ordinal), $"The bin does not know where it came from: {info}");
+        }
+    }
+
+    private static async Task TilesAreVirtual(Session app)
+    {
+        var dir = app.Folder("tiles");
+        for (var i = 0; i < 4000; i++)
+            File.WriteAllText(Path.Combine(dir, $"{i:D4}.txt"), "");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await WaitAsync(() => window.Pane.VisibleItems.Count == 4000, "all files");
+        await ClickAsync(window.Pane, "ViewToggleButton");
+        await SettleAsync();
+        await app.ScreenshotAsync("tiles");
+        var list = List(window.Pane);
+        var tiles = list.GetRealizedContainers().Count();
+        Check(tiles is > 5 and < 60, $"{tiles} tiles were created.");
+
+        await ClickRowAsync(window.Pane, "0000.txt");
+        await Input.PressAsync(Key.Right);
+        Check(Selected(window.Pane) is ["0001.txt"], $"Right selected {string.Join(", ", Selected(window.Pane))}.");
+        await Input.PressAsync(Key.Down);
+        var below = Selected(window.Pane).Single();
+        Check(string.CompareOrdinal(below, "0001.txt") > 0 && below != "0002.txt", $"Down selected {below}.");
+        await Input.PressAsync(Key.End);
+        await WaitAsync(() => Selected(window.Pane) is ["3999.txt"], "the last file");
+        await SettleAsync();
+        Check(list.ContainerFromItem(window.Pane.VisibleItems[^1]) is { } last && last.PointToScreen(default).Y < window.PointToScreen(new Point(0, window.ClientSize.Height)).Y, "The last file is not on screen.");
+        Check(list.GetRealizedContainers().Count() < 60, "Scrolling left tiles behind.");
+        File.Delete(Path.Combine(dir, "3999.txt"));
+        await WaitAsync(() => window.Pane.VisibleItems.Count == 3999, "the list to follow a deletion");
+        await ClickAsync(window.Pane, "ViewToggleButton");
+    }
+
+    private static async Task DragSplitter(Session app)
+    {
+        app.Host.SummonGroup([app.Folder("split/a"), app.Folder("split/b")], WorkspaceLayoutKind.Horizontal);
+        await SettleAsync();
+        var splitter = app.Group!.GetVisualDescendants().OfType<PaneSplitter>().Single();
+        var at = CenterOf(splitter);
+        var pane = app.Group!.GetVisualDescendants().OfType<FolderPane>().First();
+        var before = pane.Bounds.Width;
+        await Input.DragAsync(at, new PixelPoint(at.X - 150, at.Y));
+        var after = pane.Bounds.Width;
+        Check(after < before - 60, $"The pane was {before:F0} wide and is now {after:F0}.");
+        app.Group!.Rebuild();
+        await SettleAsync();
+        Check(Math.Abs(pane.Bounds.Width - after) < 2, $"Built again, the pane is {pane.Bounds.Width:F0} wide instead of {after:F0}.");
+    }
+
+    private static async Task Settings(Session app)
+    {
+        var dirs = new[] { app.Folder("settings/a", "1"), app.Folder("settings/b", "2") };
+        app.Host.SummonGroup(dirs, WorkspaceLayoutKind.Horizontal);
+        await SettleAsync();
+        var panel = await OpenSettingsAsync(app.Group!);
+        await app.ScreenshotAsync("settings");
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "LayoutStacked")));
+        await WaitAsync(() => app.Group!.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "PaneGrid").RowDefinitions.Count == 3, "the panes to be stacked");
+
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "BackgroundSolid")));
+        Check(!Find<Slider>(panel, "OpacitySlider").IsEnabled, "The slider still works for a solid background.");
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "ThemeDark")));
+        await app.ScreenshotAsync("dark");
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "ThemeSystem")));
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "BackgroundBlur")));
+
+        Find<TextBox>(panel, "PresetNameBox").Text = "Pair";
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "SavePresetButton")));
+        await SettleAsync();
+        Check(app.Group!.Title!.StartsWith("Pair (2 panes)", StringComparison.Ordinal), $"The title is '{app.Group.Title}'.");
+
+        app.Host.DetachGroup(app.Group.Id);
+        await SettleAsync();
+        panel = await OpenSettingsAsync(app.Folders.First());
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "OpenPresetButton")));
+        await WaitAsync(() => app.Group is { IsVisible: true } && !app.Folders.Any(), "the preset to gather its folders");
+        panel = await OpenSettingsAsync(app.Group!);
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeletePresetButton")));
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "ManageHotkeysButton")));
+        await WaitAsync(() => app.Group!.OwnedWindows.OfType<HotkeyWindow>().Any(), "the hotkey window");
+        await SettleAsync();
+        await app.ScreenshotAsync("hotkeys");
+        app.Group!.OwnedWindows.Single().Close();
+    }
+
+    private static async Task<Visual> OpenSettingsAsync(GlassWindow window)
+    {
+        await SettleAsync();
+        await ClickAsync(window, "SettingsButton");
+        var flyout = (Flyout)Find<Button>(window, "SettingsButton").Flyout!;
+        await WaitAsync(() => flyout is { IsOpen: true, Content: Visual }, "the settings to open");
+        await SettleAsync();
+        return (Visual)flyout.Content!;
+    }
+
+    private static async Task GlobalHotkey(Session app)
+    {
+        var id = Guid.NewGuid();
+        var pressed = 0;
+        using var host = HotkeyHosts.Create();
+        host.HotkeyPressed += (_, binding) => pressed += binding == id ? 1 : 0;
+        const uint modifiers = GlobalHotkeyHost.MOD_CONTROL | GlobalHotkeyHost.MOD_ALT | GlobalHotkeyHost.MOD_SHIFT;
+        Check(host.TryRegister(id, modifiers, 0x78, out var error), $"Not registered: {error}");
+
+        // A second registration of the same keys must fail, not take them over silently. macOS lets both live.
+        if (!OperatingSystem.IsMacOS())
+        {
+            using var second = HotkeyHosts.Create();
+            Check(!second.TryRegister(Guid.NewGuid(), modifiers, 0x78, out _), "The same shortcut was registered twice.");
+        }
+
+        await Input.PressAsync(Key.F9, KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => pressed == 1, "the hotkey");
+        host.UnregisterAll();
+        await Input.PressAsync(Key.F9, KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift);
+        await Task.Delay(300);
+        Check(pressed == 1, $"The hotkey fired {pressed} times.");
+    }
+
+    private static Task StartAtSignIn(Session app)
+    {
+        // Only where a test profile is used: on Windows and macOS this would touch the user's own start-up folder.
+        if (!OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("CI") is null)
+            return Task.CompletedTask;
+
+        Check(!StartupLauncher.IsEnabled(), "It is already on.");
+        Check(StartupLauncher.TrySetEnabled(true, out var error), $"{error}");
+        Check(StartupLauncher.IsEnabled(), "It did not switch on.");
+        Check(StartupLauncher.TrySetEnabled(false, out error), $"{error}");
+        Check(!StartupLauncher.IsEnabled(), "It did not switch off.");
+        return Task.CompletedTask;
+    }
+}

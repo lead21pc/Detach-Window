@@ -296,7 +296,7 @@ static void TakenHotkeyDoesNotBlock(AppSession app)
     var window = app.OpenFolder(target);
     Wait.Until(() => window.ErrorBarText.Contains("already registered", StringComparison.Ordinal), "the inactive hotkey to be reported");
 
-    window.Click("AttachGroupsButton");
+    window.Click("AttachGroupsButton", "SettingsButton");
     window.Click("ManageHotkeysButton");
     window.Toggle("ShiftCheck"); // Ctrl+Alt+Shift+A
     window.SetText("SingleDirBox", target);
@@ -382,9 +382,9 @@ static void DragFromExplorerOtherDriveCopies(AppSession app)
 
 static AppWindow DragFromExplorer(AppSession app, string from, string item, string to)
 {
-    // Even a WinUI app that is nothing but a drop target gets no drag events from Explorer when it runs elevated.
-    if (Environment.IsPrivilegedProcess)
-        throw new TestSkipped("WinUI ignores drags from Explorer in an app that runs as administrator. Run the tests as a normal user.");
+    // An app that runs elevated gets no drag events from Explorer, whichever toolkit it uses.
+    if (Environment.IsPrivilegedProcess && Environment.GetEnvironmentVariable("FW_TRY_ELEVATED_DRAG") is null)
+        throw new TestSkipped("Windows keeps drags from Explorer away from an app that runs as administrator. Run the tests as a normal user.");
 
     var target = app.OpenFolder(to);
     target.Bounds = Native.RightHalf;

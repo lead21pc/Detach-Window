@@ -22,7 +22,7 @@ public static class StartupArgs
                 continue;
             }
 
-            if (trimmed.StartsWith('-') || trimmed.StartsWith('/'))
+            if (trimmed.StartsWith('-') || (OperatingSystem.IsWindows() && trimmed.StartsWith('/')))
                 continue;
 
             // Resolved here because a second instance forwards it to the primary, which has another current directory.
