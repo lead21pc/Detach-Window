@@ -44,7 +44,11 @@ It is not a new file manager to move into. There are no tabs, no tree and no clo
 
 ## Try it
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+**[Download the latest version](https://github.com/lead21pc/Detach-Window/releases/latest)** for Windows, Linux or a Mac with Intel. Unpack it and start it, there is nothing else to install. A package for Macs with Apple silicon will follow; until then, build it yourself as shown below.
+
+The app is not signed with a paid certificate, so your system asks once whether you trust it. On Windows choose *More info*, then *Run anyway*. On a Mac go to *System Settings → Privacy & Security* and choose *Open Anyway*.
+
+Or build it yourself with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
 
 ```bash
 git clone https://github.com/lead21pc/Detach-Window.git
@@ -53,8 +57,6 @@ git clone https://github.com/lead21pc/Detach-Window.git
 ```bash
 dotnet run -c Release --project Detach-Window/desktop/FolderWorkspace.Desktop.csproj
 ```
-
-A ready-made download of this version is still to come. The [v0.1.0 release](https://github.com/lead21pc/Detach-Window/releases/tag/v0.1.0) is the original version: Windows only, without click-to-bind and recorded buttons.
 
 ### What works where
 
@@ -90,7 +92,6 @@ On a Mac, use `Cmd` instead of `Ctrl`.
 
 - Settings live in one file on your computer, `state.json`. On Windows it is in `%LOCALAPPDATA%\FolderWorkspace`.
 - Windows does not pass `Win+E` on while a window that runs as administrator has the focus.
-- Builds are not signed, so Windows SmartScreen or macOS may ask before the first start.
 
 </details>
 
