@@ -200,7 +200,8 @@ static void BareDriveOpensRoot(AppSession app)
     var window = app.OpenFolder(app.Folder("somewhere"));
     window.Navigate("C:");
     Wait.Until(() => window.Address == @"C:\", "the address to become C:\\");
-    Check(window.ItemNames.Contains("Windows"), "The root of drive C is not listed.");
+    // The list only exposes the rows on screen, so compare with the first one.
+    Wait.Until(() => window.ItemNames is [var first, ..] && Path.Exists(@"C:\" + first), "the root of drive C to be listed");
 }
 
 static void SecondInstanceResolvesDot(AppSession app)

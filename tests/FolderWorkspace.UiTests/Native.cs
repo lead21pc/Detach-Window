@@ -26,6 +26,12 @@ public static class Native
     private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint WM_CLOSE = 0x0010;
@@ -54,7 +60,7 @@ public static class Native
 
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
@@ -136,9 +142,20 @@ public static class Native
             Key(key, down: false);
     }
 
-    public static void Drag(int fromX, int fromY, int toX, int toY)
+    public static void DoubleClick(int x, int y)
     {
-        SetCursorPos(fromX, fromY);
+        MoveMouse(x, y);
+        Thread.Sleep(100);
+        for (var i = 0; i < 2; i++)
+        {
+            Mouse(MOUSEEVENTF_LEFTDOWN);
+            Mouse(MOUSEEVENTF_LEFTUP);
+        }
+    }
+
+    public static void Drag(int fromX, int fromY, int toX, int toY, Action? beforeDrop = null)
+    {
+        MoveMouse(fromX, fromY);
         Thread.Sleep(150);
         Mouse(MOUSEEVENTF_LEFTDOWN);
         Thread.Sleep(150);
@@ -146,12 +163,12 @@ public static class Native
         const int steps = 40;
         for (var i = 1; i <= steps; i++)
         {
-            SetCursorPos(fromX + (toX - fromX) * i / steps, fromY + (toY - fromY) * i / steps);
-            Mouse(MOUSEEVENTF_MOVE); // SetCursorPos alone does not reach every drag loop.
+            MoveMouse(fromX + (toX - fromX) * i / steps, fromY + (toY - fromY) * i / steps);
             Thread.Sleep(20);
         }
 
         Thread.Sleep(700);
+        beforeDrop?.Invoke();
         Mouse(MOUSEEVENTF_LEFTUP);
     }
 
@@ -169,10 +186,21 @@ public static class Native
         u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = down ? 0 : KEYEVENTF_KEYUP } }
     });
 
-    private static void Mouse(uint flags) => Send(new INPUT
+    /// <summary>Moves by real input: SetCursorPos alone does not reach every drag loop.</summary>
+    private static void MoveMouse(int x, int y)
+    {
+        int Scale(int value, int origin, int size) =>
+            (int)Math.Ceiling((value - GetSystemMetrics(origin)) * 65536.0 / GetSystemMetrics(size));
+
+        Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            Scale(x, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+            Scale(y, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+    }
+
+    private static void Mouse(uint flags, int dx = 0, int dy = 0) => Send(new INPUT
     {
         type = INPUT_MOUSE,
-        u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags } }
+        u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = flags } }
     });
 
     private static void Send(INPUT input)
