@@ -6,7 +6,7 @@ Each folder window is owned directly by the app with its own independent positio
 
 > The earlier WPF prototype that coordinated external `explorer.exe` windows is archived in `legacy/` for behavioral reference only.
 
-> This branch holds two versions: the new one in `desktop/`, described first, and the original WinUI version for Windows in the root folder. They share settings and only one can run at a time, so quit one from its tray icon before you start the other.
+> This repository holds two versions: the new one in `desktop/`, described first, and the original WinUI version for Windows in the root folder. They share settings and only one can run at a time, so quit one from its tray icon before you start the other.
 
 ## The new version
 
