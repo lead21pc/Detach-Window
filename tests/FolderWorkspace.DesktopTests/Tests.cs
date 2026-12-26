@@ -20,6 +20,7 @@ internal static class Tests
         ("One click on a window binds it, and detaching returns every window exactly", BindAndReturn),
         ("Escape stops binding", EscapeStopsBinding),
         ("Folders join on the side that lights up, and every bar moves on its own", BindOnSides),
+        ("A window dragged onto another with Ctrl joins it", DragToBind),
         ("Binding two groups makes one", BindGroups),
         ("History and selection survive binding and detaching", PaneSurvives),
         ("A maximized window returns maximized, and to its old size after that", MaximizedReturns),
@@ -701,6 +702,46 @@ internal static class Tests
         await WaitAsync(() => app.Folders.Count() == 1, "one folder to leave");
         await SettleAsync();
         Check(IsNear(PlaceOf(app.Group!, dirs[0]), 0, 0, 0.5, 1), "The others do not use the free room.");
+    }
+
+    private static async Task DragToBind(Session app)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Console.WriteLine("       Only on Windows.");
+            return;
+        }
+
+        var (left, right) = (app.Folder("drag/left", "1"), app.Folder("drag/right", "2"));
+        var target = await app.OpenAsync(left, 40, 60, 520, 460);
+        var dragged = await app.OpenAsync(right, 600, 160, 420, 380);
+        var home = dragged.ReadBounds();
+        var grip = dragged.PointToScreen(new Point(60, 18));
+
+        // Without Ctrl it is an ordinary move.
+        await Input.DragAsync(grip, At(target, 0.8, 0.6));
+        await SettleAsync();
+        Check(app.Group is null && !app.Host.DragHint.IsVisible, "It joined without Ctrl.");
+        Check(dragged.ReadBounds() != home, "The window did not move.");
+        dragged.ShowAt(home);
+        await SettleAsync();
+
+        var lit = false;
+        await Input.DragAsync(grip, At(target, 0.85, 0.55), withControl: true, beforeDrop: () => Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            lit = app.Host.DragHint.IsVisible;
+            await app.ScreenshotAsync("drag-to-bind");
+        }).Wait(3000));
+        Check(lit, "Nothing showed where the folder would go.");
+        await WaitAsync(() => app.Group is { IsVisible: true } && !app.Folders.Any(), "the folders to join");
+        await SettleAsync();
+        Check(IsNear(PlaceOf(app.Group!, right), 0.5, 0, 0.5, 1), $"The folder is at {PlaceOf(app.Group!, right)} instead of on the right.");
+        Check(!app.Host.DragHint.IsVisible, "The hint is still there.");
+
+        app.Host.DetachGroup(app.Group!.Id);
+        await WaitAsync(() => app.Folders.Count() == 2, "both folders to be free");
+        await SettleAsync();
+        Check(app.Folders.Single(f => DirectoryOf(f.Pane) == right).ReadBounds() == home, "The dragged window did not return to its old place.");
     }
 
     private static async Task PresetKeys(Session app)
