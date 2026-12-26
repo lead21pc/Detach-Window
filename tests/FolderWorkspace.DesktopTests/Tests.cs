@@ -30,6 +30,7 @@ internal static class Tests
         ("Windows return to a second monitor", SecondMonitor),
         ("A folder with 10,000 files stays quick", LargeFolder),
         ("A size given by another program is kept", ForeignResize),
+        ("Nothing overlaps in the narrowest panes", NarrowPanes),
         ("An error can be read by a screen reader", ErrorIsAccessible),
         ("Double click, Enter and Backspace walk through folders", WalkFolders),
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
@@ -347,6 +348,29 @@ internal static class Tests
         public void Dispose() => action();
     }
 
+    private static async Task NarrowPanes(Session app)
+    {
+        var one = await app.OpenAsync(app.Folder("narrow/one"), 40, 40, 460);
+        var two = await app.OpenAsync(app.Folder("narrow/two"), 520, 40, 460);
+        var group = await BindAsync(app, two, one);
+        app.Host.CancelBind();
+        group.ShowAt(new WindowBounds(60, 60, (int)(440 * group.DesktopScaling), 400));
+        await SettleAsync();
+        await app.ScreenshotAsync("narrow");
+        foreach (var pane in group.GetVisualDescendants().OfType<FolderPane>())
+        {
+            Rect Place(string name)
+            {
+                var control = pane.Find<Control>(name)!;
+                return new Rect(control.TranslatePoint(default, pane)!.Value, control.Bounds.Size);
+            }
+
+            var (left, address, right) = (Place("NavTools"), Place("AddressBox"), Place("PaneTools"));
+            Check(left.Right <= address.X && address.Right <= right.X && right.Right <= pane.Bounds.Width && address.Width > 20,
+                $"In a pane of {pane.Bounds.Width:F0}: {left} | {address} | {right}");
+        }
+    }
+
     private static async Task ErrorIsAccessible(Session app)
     {
         var window = await app.OpenAsync(app.Folder("error"), 60, 60);
@@ -490,6 +514,9 @@ internal static class Tests
     {
         var alone = app.Folder("macro/alone", "0");
         var start = await app.OpenAsync(app.Folder("macro/start", "1"), 40, 40, 460);
+        // Wide enough for the new button at any scaling; it hides when the title bar is full.
+        start.ShowAt(start.ReadBounds() with { Width = (int)(460 * start.DesktopScaling) });
+        await SettleAsync();
         var home = start.ReadBounds();
         await ClickAsync(start, "RecordButton");
         Check(app.Host.IsRecording, "Not recording.");
