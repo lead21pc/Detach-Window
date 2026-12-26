@@ -23,10 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: win-x64, os: windows-latest }
-          - { rid: linux-x64, os: ubuntu-latest }
           - { rid: osx-arm64, os: macos-latest }
-          - { rid: osx-x64, os: macos-15-intel }
     defaults:
       run:
         shell: bash
@@ -93,5 +90,5 @@ jobs:
           for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$version\") | .id"); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
-          gh release create "$version" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --draft --latest=false --target "$GITHUB_SHA" \
             --title "FolderWorkspace $version" --notes-file ../packaging/release-notes.md *
