@@ -85,7 +85,7 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
         }
     }
 
-    public async Task ScreenshotAsync(string name)
+    public async Task ScreenshotAsync(string name, WindowBounds? area = null)
     {
         if (screenshots is null)
             return;
@@ -97,7 +97,8 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
             using var process = OperatingSystem.IsWindows()
                 ? Process.Start(new ProcessStartInfo("powershell.exe", ["-NoProfile", "-Command",
                     "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;" +
-                    "$s=[Windows.Forms.SystemInformation]::VirtualScreen;$b=New-Object Drawing.Bitmap $s.Width,$s.Height;" +
+                    (area is { } a ? $"$s=New-Object Drawing.Rectangle {a.X},{a.Y},{a.Width},{a.Height};" : "$s=[Windows.Forms.SystemInformation]::VirtualScreen;") +
+                    "$b=New-Object Drawing.Bitmap $s.Width,$s.Height;" +
                     "[Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location,[Drawing.Point]::Empty,$s.Size);" +
                     $"$b.Save('{file}')"]) { CreateNoWindow = true })
                 : OperatingSystem.IsMacOS()
