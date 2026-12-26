@@ -1,47 +1,75 @@
-# FolderWorkspace
+<p align="center">
+  <img src="docs/images/hero.svg" width="100%" alt="FolderWorkspace: folders that come when you call, and go home when you're done. Four folder windows gather into one, then each returns to where it was.">
+</p>
 
-A local, single-user Windows 10/11 folder workspace manager built with **C# + WinUI 3 + Windows App SDK + .NET 10 LTS (x64, unpackaged self-contained)**.
+<p align="center">
+  <a href="https://github.com/lead21pc/Detach-Window/actions/workflows/ci.yml"><img src="https://github.com/lead21pc/Detach-Window/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-4c6da3" alt="Windows, Linux, macOS">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8a7fa6" alt="MIT license"></a>
+</p>
 
-Each folder window is owned directly by the app with its own independent position and size on the desktop. Select two or more open windows to **Attach** them into a single unified group window (`Auto Grid`, `Horizontal`, or `Vertical` with draggable splitters), and **Detach** individual panes or the whole group at any time to restore every window to its exact pre-attach position and size.
+You start a job and open four folders. You drag them around until you can see them all. Ten minutes later they are buried, and you do it again.
 
-> The earlier WPF prototype that coordinated external `explorer.exe` windows is archived in `legacy/` for behavioral reference only.
+FolderWorkspace remembers it for you. Your folders are ordinary windows, each with its own place on the desktop. When a job needs several, they gather into one window. When the job is done, each goes back to **exactly** where it was.
 
-## Features
+## Point at the window. Skip the menu.
 
-- **Independent Windows ↔ Unified Group (`Attach` / `Detach`)**: Attaching places all selected panes inside one WinUI 3 `HWND` for contiguous Z-order; detaching restores exact pre-attach `DetachedBounds`.
-- **Modular Layout & Splitters**: `Auto Grid`, `Horizontal`, and `Vertical` layouts with draggable column/row splitters, `Reset Ratios`, and **Saved Group Presets**.
-- **Built-in File Management**: Async directory enumeration, `Details` and `Icons` (thumbnail) views, column sorting, quick filter, `Back`/`Forward`/`Up`, Copy/Cut/Paste (Windows Explorer clipboard compatible), Rename, New Folder, Delete to Recycle Bin, and Drag & Drop (`StorageItems`).
-- **Global Hotkeys & `Reuse & Gather`**: Bind global shortcuts (`RegisterHotKey`) to summon a single folder or gather & attach a group of folders, reusing already-open windows.
-- **System Tray & Single-Instance**: Closing the last window keeps the app resident in the System Tray; launch with `--tray` or pass a folder path to open/focus via single-instance IPC.
-- **Opt-in Integrations (Zero Registry / Shell Edits)**:
-  - Optional `Win+E` interception via user-mode `WH_KEYBOARD_LL` (default **OFF**).
-  - Optional `Start in System Tray` shortcut (`.lnk` in the user's Windows `Startup` folder).
+Press 🔗 on a title bar, then click the other folders. They join, one click each. Press detach, and they all go home.
 
-## System Requirements
+<img src="docs/images/bind.gif" width="100%" alt="Three clicks join four folder windows into one. One click on detach sends all four back to where they were.">
 
-- Windows 10 (`19041` / 20H1 or newer) or Windows 11, x64.
-- `.NET 10 SDK` + Windows 10/11 SDK when building from source.
+Nothing to pick from a list, no names to match: the window you mean is the one you click. A folder on your second monitor goes back to your second monitor.
 
-## Build, Test & Publish
+## Call them. Send them home.
 
-```powershell
-# Build (Debug x64)
-dotnet build FolderWorkspace.csproj -p:Platform=x64
+Make a button for a job you do often. One press brings its folders, in the places you gave them. Press it again in one of those windows, and they leave.
 
-# Run Core & Interop unit tests
-dotnet run --project tests\FolderWorkspace.Tests\FolderWorkspace.Tests.csproj -p:Platform=x64
+<img src="docs/images/button.gif" width="100%" alt="The button 'Cut the film' brings three folders into place. Pressed again, it sends them away.">
 
-# Run UI tests against the app you built last. They take over the mouse, keyboard and clipboard for about a minute.
-# Use a normal terminal: the Explorer drag tests are skipped in one that runs as administrator.
-dotnet run --project tests\FolderWorkspace.UiTests -- [--only <text>] [--exe <path>]
+You don't set this up in a form. You **show** it once:
 
-# Publish unpackaged self-contained x64 binary
-dotnet publish FolderWorkspace.csproj -c Release -r win-x64 --self-contained true -o publish
+<img src="docs/images/record.svg" width="100%" alt="1. Press record. 2. Arrange your folders. 3. Press record again: the arrangement is now a button, and you can name it.">
+
+Rather use the keyboard? Give a folder or a group a hotkey, and it comes from any app you are in.
+
+## Small things that help
+
+- **The title bar is yours.** Bind, record, settings and your own buttons sit there, and you choose which ones stay.
+- **See-through windows.** Blurred, clear or solid, with a slider.
+- **Everyday file work.** Copy, paste, rename, drag and drop, thumbnails, filter, delete to the bin.
+- **Out of the way.** Close the last window and it waits in the tray.
+- **Private.** No account, no telemetry, nothing leaves your computer.
+
+It is not a new file manager to move into. There are no tabs, no tree and no cloud, and your usual file manager stays just as it is.
+
+## Try it
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```bash
+git clone https://github.com/lead21pc/Detach-Window.git
 ```
 
-Run `publish\FolderWorkspace.exe` directly without MSIX installation (or pass `--tray` to start minimized in the System Tray, or pass a folder path such as `FolderWorkspace.exe C:\Projects`).
+```bash
+dotnet run -c Release --project Detach-Window/desktop/FolderWorkspace.Desktop.csproj
+```
 
-## Keyboard Shortcuts (Inside a Pane)
+A ready-made download of this version is still to come. The [v0.1.0 release](https://github.com/lead21pc/Detach-Window/releases/tag/v0.1.0) is the original version: Windows only, without click-to-bind and recorded buttons.
+
+### What works where
+
+| | Windows 10 and 11 | Linux (X11 or XWayland) | macOS |
+|---|---|---|---|
+| Bind, detach, your own buttons | yes | yes | yes |
+| Global hotkeys | yes | yes, but not in a native Wayland session | yes |
+| Blurred background | yes | if the desktop provides it | yes |
+| Start at sign-in | yes | yes | yes |
+| Open with `Win+E` | optional, off by default | no | no |
+
+Every change is tested on all three, with tests that move the real mouse and type. Everyday use on a Mac or a Linux desktop is still new, so [tell me](https://github.com/lead21pc/Detach-Window/issues) if something is odd on yours.
+
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
 
 | Shortcut | Action |
 |---|---|
@@ -50,15 +78,24 @@ Run `publish\FolderWorkspace.exe` directly without MSIX installation (or pass `-
 | `F5` | Refresh folder |
 | `F2` | Rename selected item |
 | `Delete` | Delete to Recycle Bin (or prompt on removable/network drives) |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste (`StorageItems`) |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste |
 | `Ctrl+Shift+N` | Create new folder |
 
-## Known Limitations & Security Notes
+On a Mac, use `Cmd` instead of `Ctrl`.
 
-- **No Telemetry / No Registry Edits**: Everything stays local. User preferences, presets, and hotkeys are stored atomically in `%LOCALAPPDATA%\FolderWorkspace\state.json`.
-- **`Win+E` Privilege Boundary (UIPI)**: Because the optional `Win+E` hook runs strictly in user-mode without elevated privileges or shell edits, Windows blocks key interception whenever an Administrator-elevated window has focus.
-- **Unsigned Release Binaries**: Unpackaged self-contained builds are unsigned unless you sign them yourself, so Windows SmartScreen may show an initial prompt on first download.
+</details>
 
-## License
+<details>
+<summary><b>Good to know</b></summary>
 
-Licensed under the [MIT License](LICENSE).
+- Settings live in one file on your computer, `state.json`. On Windows it is in `%LOCALAPPDATA%\FolderWorkspace`.
+- Windows does not pass `Win+E` on while a window that runs as administrator has the focus.
+- Builds are not signed, so Windows SmartScreen or macOS may ask before the first start.
+
+</details>
+
+## Look inside
+
+Built with C#, .NET 10 and [Avalonia](https://avaloniaui.net). [How to build and test it](docs/development.md) also covers the original WinUI version, which lives in the root folder.
+
+[MIT License](LICENSE)

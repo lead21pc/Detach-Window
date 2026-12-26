@@ -2,6 +2,28 @@ namespace FolderWorkspace.Core;
 
 public static class PathResolver
 {
+    /// <summary>Linux tells "Photos" and "photos" apart; Windows and macOS do not.</summary>
+    public static StringComparison Comparison { get; } =
+        OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+    public static StringComparer Comparer { get; } = StringComparer.FromComparison(Comparison);
+
+    /// <summary>The last part of the path, or the whole path for a root such as "C:\" or "/".</summary>
+    public static string NameOf(string path) =>
+        Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+
+    /// <summary>The drive or, where there are no drive letters, the mount point that holds the path.</summary>
+    public static string? VolumeOf(string path) => VolumesOf([path])[0];
+
+    public static IReadOnlyList<string?> VolumesOf(IEnumerable<string> paths)
+    {
+        if (OperatingSystem.IsWindows())
+            return paths.Select(Path.GetPathRoot).ToList();
+
+        var mounts = DriveInfo.GetDrives().Select(d => d.Name).OrderByDescending(name => name.Length).ToList();
+        return paths.Select(p => mounts.Find(mount => FileOperationService.IsSameOrDescendantDirectory(mount, p))).ToList();
+    }
+
     /// <summary>
     /// Turns a path typed by the user or passed on the command line into an absolute one. Handles surrounding quotes
     /// and a bare drive such as "C:", which Windows would otherwise read as "the current folder on drive C".
@@ -23,7 +45,7 @@ public static class PathResolver
     }
 
     public static string CompleteBareDrive(string path) =>
-        path.Length == 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' ? path + '\\' : path;
+        OperatingSystem.IsWindows() && path.Length == 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' ? path + '\\' : path;
 
     /// <summary>
     /// Follows every symlink and junction along the path. Parts that do not exist or cannot be read are kept as they are.

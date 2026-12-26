@@ -1,0 +1,143 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="FolderWorkspace.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- The theme paints its own title bar behind ours, which would hide the translucent background. -->
+      <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="Transparent"/>
+      <SolidColorBrush x:Key="BindBrush" Color="#F08A24"/>
+      <SolidColorBrush x:Key="ErrorBrush" Color="#C42B1C"/>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <Color x:Key="GlassColor">#FFFFFF</Color>
+          <SolidColorBrush x:Key="GlassEdgeBrush" Color="#B0FFFFFF"/>
+          <SolidColorBrush x:Key="PaneBrush" Color="#59FFFFFF"/>
+          <SolidColorBrush x:Key="SubtleTextBrush" Color="#B8000000"/>
+          <SolidColorBrush x:Key="LineBrush" Color="#24000000"/>
+          <SolidColorBrush x:Key="FieldBrush" Color="#73FFFFFF"/>
+          <SolidColorBrush x:Key="PopupBrush" Color="#F7F7F9"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <Color x:Key="GlassColor">#1B1D22</Color>
+          <SolidColorBrush x:Key="GlassEdgeBrush" Color="#40FFFFFF"/>
+          <SolidColorBrush x:Key="PaneBrush" Color="#40000000"/>
+          <SolidColorBrush x:Key="SubtleTextBrush" Color="#C8FFFFFF"/>
+          <SolidColorBrush x:Key="LineBrush" Color="#2EFFFFFF"/>
+          <SolidColorBrush x:Key="FieldBrush" Color="#33000000"/>
+          <SolidColorBrush x:Key="PopupBrush" Color="#2A2C32"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme/>
+
+    <Style Selector="Button.tool">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Width" Value="32"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Focusable" Value="False"/>
+    </Style>
+    <Style Selector="Button.tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Opacity" Value="0.35"/>
+    </Style>
+    <Style Selector="Button.tool > Path">
+      <Setter Property="Width" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Stroke" Value="{Binding $parent[Button].Foreground}"/>
+      <Setter Property="StrokeThickness" Value="1.8"/>
+      <Setter Property="RenderTransform" Value="scale(0.8)"/>
+      <Setter Property="StrokeLineCap" Value="Round"/>
+      <Setter Property="StrokeJoin" Value="Round"/>
+    </Style>
+    <Style Selector="Button.tool.on">
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button.tool.on /template/ ContentPresenter#PART_ContentPresenter, Button.tool.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource BindBrush}"/>
+    </Style>
+
+    <!-- Radio buttons side by side, as one bar. -->
+    <Style Selector="RadioButton.segment">
+      <Setter Property="Margin" Value="1,0"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="Template">
+        <ControlTemplate TargetType="RadioButton">
+          <Border Name="Segment" Background="{DynamicResource LineBrush}" CornerRadius="6" Padding="6,5">
+            <ContentPresenter Content="{TemplateBinding Content}" FontSize="12" HorizontalContentAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.segment:checked">
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="RadioButton.segment:checked /template/ Border#Segment">
+      <Setter Property="Background" Value="{DynamicResource SystemAccentColor}"/>
+    </Style>
+    <Style Selector="RadioButton.segment:focus-visible /template/ Border#Segment">
+      <Setter Property="BoxShadow" Value="0 0 0 2 #8020A0FF"/>
+    </Style>
+
+    <Style Selector="Button.tool.recording">
+      <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+    </Style>
+    <Style Selector="Button.tool.recording > Path">
+      <Setter Property="Fill" Value="{StaticResource ErrorBrush}"/>
+    </Style>
+
+    <Style Selector="Button.macro">
+      <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="MaxWidth" Value="180"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Focusable" Value="False"/>
+    </Style>
+    <Style Selector="Button.macro.on">
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button.macro.on /template/ ContentPresenter#PART_ContentPresenter, Button.macro.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SystemAccentColor}"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+
+    <Style Selector="TextBox.field">
+      <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="8,4"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+
+    <Style Selector="TextBlock.subtle">
+      <Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+
+    <Style Selector="FlyoutPresenter.panel">
+      <Setter Property="Background" Value="{DynamicResource PopupBrush}"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="14"/>
+      <Setter Property="MaxWidth" Value="420"/>
+      <Setter Property="MaxHeight" Value="620"/>
+    </Style>
+  </Application.Styles>
+</Application>
