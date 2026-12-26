@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -24,12 +25,15 @@ internal static class Tests
         ("Dragging one of several selected files takes them all", DragSelection),
         ("A plain click on one of several selected files selects only that one", ClickCollapsesSelection),
         ("A file dropped on a folder goes into it", DropOnFolder),
+        ("Keys still work after the selected file changed on disk", KeysAfterRefresh),
+        ("An error can be read by a screen reader", ErrorIsAccessible),
         ("Double click, Enter and Backspace walk through folders", WalkFolders),
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
         ("Copy, cut and paste with the keyboard", CopyCutPaste),
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
+        ("What is done while recording becomes a button that calls it and sends it back", RecordMacro),
         ("Layout, presets and background can be set from the title bar", Settings),
         ("A global hotkey calls its group from another window", GlobalHotkey),
         ("Starting at sign-in can be switched on and off", StartAtSignIn)
@@ -207,8 +211,58 @@ internal static class Tests
 
         // Let go where it started: nothing may happen, least of all an error.
         await Input.DragAsync(await RowAsync(window.Pane, "box"), await RowAsync(window.Pane, "box") + new PixelPoint(40, 0));
-        Check(!window.Pane.Find<ContentControl>("ErrorBar")!.IsVisible, "Dropping a folder on itself shows an error.");
+        Check(!window.Pane.Find<UserControl>("ErrorBar")!.IsVisible, "Dropping a folder on itself shows an error.");
     }
+
+    private static async Task KeysAfterRefresh(Session app)
+    {
+        var dir = app.Folder("changing", "a", "b");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await ClickRowAsync(window.Pane, "b");
+        for (var i = 0; i < 4; i++)
+        {
+            File.AppendAllText(Path.Combine(dir, "b"), new string('x', 2000));
+            await Task.Delay(700);
+        }
+
+        File.Move(Path.Combine(dir, "a"), Path.Combine(dir, "c"));
+        await WaitAsync(() => Names(window.Pane) is ["b", "c"], "the renamed neighbour");
+        await SettleAsync();
+        Check(Selected(window.Pane) is ["b"], "The selection was lost.");
+        await RenameBoxOpensAsync();
+
+        // Now the selected row itself has to move: sorted by size, the smallest file becomes the largest.
+        await Input.ClickAsync(CenterOf(Find<Button>(window.Pane, "SizeHeader")));
+        await WaitAsync(() => Names(window.Pane) is ["c", "b"], "the order by size");
+        await ClickRowAsync(window.Pane, "c");
+        File.AppendAllText(Path.Combine(dir, "c"), new string('x', 20000));
+        await WaitAsync(() => Names(window.Pane) is ["b", "c"], "the selected row to move");
+        await SettleAsync();
+        Check(Selected(window.Pane) is ["c"], "The selection was lost when the row moved.");
+        await RenameBoxOpensAsync();
+
+        async Task RenameBoxOpensAsync()
+        {
+            await Input.PressAsync(Key.F2);
+            await WaitAsync(() => window.OwnedWindows.Count == 1, "the rename box");
+            await Input.PressAsync(Key.Escape);
+            await WaitAsync(() => window.OwnedWindows.Count == 0, "the rename box to close");
+        }
+    }
+
+    private static async Task ErrorIsAccessible(Session app)
+    {
+        var window = await app.OpenAsync(app.Folder("error"), 60, 60);
+        window.Pane.ReportError("something broke", "Title");
+        await SettleAsync();
+        var bar = ControlAutomationPeer.CreatePeerForElement(window.Pane.Find<UserControl>("ErrorBar")!);
+        var texts = Descendants(bar).Where(p => p.GetAutomationControlType() == AutomationControlType.Text).Select(p => p.GetName());
+        Check(bar.IsControlElement() && texts.SequenceEqual(["Title", "something broke"]), "The error is hidden from accessibility tools.");
+        await ClickAsync(window.Pane, "CloseErrorButton");
+        Check(!window.Pane.Find<UserControl>("ErrorBar")!.IsVisible, "Dismiss does not close it.");
+    }
+
+    private static IEnumerable<AutomationPeer> Descendants(AutomationPeer peer) => peer.GetChildren().SelectMany(c => Descendants(c).Prepend(c));
 
     private static async Task WalkFolders(Session app)
     {
@@ -279,7 +333,7 @@ internal static class Tests
             return;
         await Input.PressAsync(Key.Delete);
         await WaitAsync(() => Names(window.Pane) is ["keep"], "the folder to be gone");
-        Check(!window.Pane.Find<ContentControl>("ErrorBar")!.IsVisible, window.Pane.Find<TextBlock>("ErrorMessage")!.Text ?? "");
+        Check(!window.Pane.Find<UserControl>("ErrorBar")!.IsVisible, window.Pane.Find<TextBlock>("ErrorMessage")!.Text ?? "");
         if (OperatingSystem.IsLinux())
         {
             var trash = Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME")!, "Trash");
@@ -335,6 +389,50 @@ internal static class Tests
         Check(Math.Abs(pane.Bounds.Width - after) < 2, $"Built again, the pane is {pane.Bounds.Width:F0} wide instead of {after:F0}.");
     }
 
+    private static async Task RecordMacro(Session app)
+    {
+        var alone = app.Folder("macro/alone", "0");
+        var start = await app.OpenAsync(app.Folder("macro/start", "1"), 40, 40, 700);
+        var home = start.ReadBounds();
+        await ClickAsync(start, "RecordButton");
+        Check(app.Host.IsRecording, "Not recording.");
+        await app.OpenAsync(alone, 900, 450, 420, 300);
+        await app.OpenAsync(app.Folder("macro/other", "2"), 700, 60);
+        var group = await BindAsync(app, app.Folders.Single(f => f.IsActive), start);
+        app.Host.CancelBind();
+        group.ShowAt(new WindowBounds(100, 330, 760, 420));
+        await SettleAsync();
+        var place = group.ReadBounds();
+        await ClickAsync(group, "RecordButton");
+        Check(app.Host.Buttons is [{ Items.Count: 2 }], $"Recorded {app.Host.Buttons.Sum(b => b.Items.Count)} windows.");
+        await app.ScreenshotAsync("macro");
+
+        // Back to one window, then call everything with one click.
+        app.Host.DetachGroup(group.Id);
+        await SettleAsync();
+        foreach (var extra in app.Folders.Where(f => f.Id != start.Id).ToList())
+            extra.Close();
+        await SettleAsync();
+        var only = app.Folders.Single();
+        await ClickAsync(only, "MacroButton");
+        await WaitAsync(() => app.Group is not null && app.Folders.Count() == 1, "the group and the folder beside it");
+        await SettleAsync();
+        Check(app.Group!.ReadBounds() == place, $"The group was at {place} and came to {app.Group.ReadBounds()}.");
+
+        await app.Host.Windows.OfType<GroupWindow>().Single().ActivateAsync();
+        await ClickAsync(app.Group!, "MacroButton");
+        await WaitAsync(() => app.Group is null && app.Folders.Count() == 1, "only the first window to remain");
+        await SettleAsync();
+        Check(app.Folders.Single().Id == start.Id && app.Folders.Single().ReadBounds() == home, $"It was at {home} and is now at {app.Folders.Single().ReadBounds()}.");
+        app.Host.DeleteButton(app.Host.Buttons[0].Id);
+    }
+
+    private static Task ActivateAsync(this Window window)
+    {
+        window.Activate();
+        return SettleAsync();
+    }
+
     private static async Task Settings(Session app)
     {
         var dirs = new[] { app.Folder("settings/a", "1"), app.Folder("settings/b", "2") };
@@ -359,11 +457,14 @@ internal static class Tests
 
         app.Host.DetachGroup(app.Group.Id);
         await SettleAsync();
-        panel = await OpenSettingsAsync(app.Folders.First());
-        await Input.ClickAsync(CenterOf(Find<Button>(panel, "OpenPresetButton")));
+        await ClickAsync(app.Folders.Single(f => f.IsActive), "MacroButton");
         await WaitAsync(() => app.Group is { IsVisible: true } && !app.Folders.Any(), "the preset to gather its folders");
         panel = await OpenSettingsAsync(app.Group!);
-        await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeletePresetButton")));
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeleteMacroButton")));
+        Check(app.Host.Buttons.Count == 0, "The preset was not deleted.");
+        await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
+        Check(!Find<Button>(app.Group!, "RecordButton").IsVisible, "The record button is still on the title bar.");
+        await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
         await Input.ClickAsync(CenterOf(Find<Button>(panel, "ManageHotkeysButton")));
         await WaitAsync(() => app.Group!.OwnedWindows.OfType<HotkeyWindow>().Any(), "the hotkey window");
         await SettleAsync();

@@ -10,6 +10,8 @@ public static class Icons
     public static readonly Geometry Detach = Geometry.Parse("M13,5 H19 V11 M19,5 L11,13 M11,6 H5 V19 H18 V13");
     public static readonly Geometry Settings = Geometry.Parse("M5,8 H12 M16,8 H19 M14,6 A2,2 0 1 0 14.01,6 M5,16 H8 M12,16 H19 M10,14 A2,2 0 1 0 10.01,14");
     public static readonly Geometry Add = Geometry.Parse("M12,6 V18 M6,12 H18");
+    public static readonly Geometry Record = Geometry.Parse("M12,6 A6,6 0 1 0 12.01,6 Z M12,9.5 A2.5,2.5 0 1 0 12.01,9.5 Z");
+    public static readonly Geometry Play = Geometry.Parse("M9,6.5 L17.5,12 L9,17.5 Z");
     public static readonly Geometry Minimise = Geometry.Parse("M7,12 H17");
     public static readonly Geometry Maximise = Geometry.Parse("M7,7 H17 V17 H7 Z");
     public static readonly Geometry Close = Geometry.Parse("M7,7 L17,17 M17,7 L7,17");

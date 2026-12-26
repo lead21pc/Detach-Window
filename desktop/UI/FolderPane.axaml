@@ -50,12 +50,13 @@
           </Border>
         </StackPanel>
         <StackPanel Name="PaneTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" Margin="4,0,0,0"/>
-        <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="Filter"/>
-        <TextBox Name="AddressBox" Classes="field" PlaceholderText="Folder path"/>
+        <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="Filter" AutomationProperties.Name="Filter"/>
+        <TextBox Name="AddressBox" Classes="field" PlaceholderText="Folder path" AutomationProperties.Name="Folder path"/>
       </DockPanel>
 
       <!-- Stays until dismissed, navigated away from, or replaced by the next file operation. -->
-      <ContentControl Name="ErrorBar" DockPanel.Dock="Top" IsVisible="False" Margin="0,0,0,4" HorizontalContentAlignment="Stretch">
+      <UserControl Name="ErrorBar" DockPanel.Dock="Top" IsVisible="False" Margin="0,0,0,4"
+                   AutomationProperties.Name="Error" AutomationProperties.LiveSetting="Assertive">
         <Border Background="{StaticResource ErrorBrush}" CornerRadius="6" Padding="10,6">
           <DockPanel>
             <Button Name="CloseErrorButton" DockPanel.Dock="Right" Content="Dismiss" Foreground="White" Background="#33FFFFFF" BorderThickness="0"
@@ -66,11 +67,11 @@
             </StackPanel>
           </DockPanel>
         </Border>
-      </ContentControl>
+      </UserControl>
 
       <Border Name="DetailsHeader" DockPanel.Dock="Top" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,0" Margin="0,0,0,2">
         <DockPanel>
-          <Button Classes="header" DockPanel.Dock="Right" Width="85" Content="Size" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
+          <Button Name="SizeHeader" Classes="header" DockPanel.Dock="Right" Width="85" Content="Size" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
           <Button Classes="header wide" DockPanel.Dock="Right" Width="105" Content="Type" Tag="{x:Static ui:FolderPane.ByType}"/>
           <Button Classes="header medium" DockPanel.Dock="Right" Width="130" Content="Date modified" Tag="{x:Static ui:FolderPane.ByDate}"/>
           <Button Classes="header" Margin="22,0,0,0" Content="Name" Tag="{x:Static ui:FolderPane.ByName}"/>

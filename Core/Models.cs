@@ -97,6 +97,10 @@ public sealed class WorkspacePersistedState
     public List<FolderWindowState> Windows { get; set; } = new();
     public List<FolderGroupState> ActiveGroups { get; set; } = new();
     public List<SavedGroupPreset> SavedPresets { get; set; } = new();
+    public List<SavedMacro> Macros { get; set; } = new();
+
+    /// <summary>Names of title bar buttons that the user does not want to see.</summary>
+    public List<string> HiddenTools { get; set; } = new();
     public List<HotkeyBinding> Hotkeys { get; set; } = new();
 }
 

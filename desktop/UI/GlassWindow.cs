@@ -36,6 +36,9 @@ public abstract class GlassWindow : Window
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
     private readonly Button _bindButton;
+    private readonly Button _recordButton;
+    private readonly OverflowPanel _buttons = new() { Name = "MyButtons", Margin = new Thickness(12, 0, 0, 0) };
+    private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(6, 0) };
     private readonly Flyout _settingsFlyout;
     private bool _recordingBounds;
     private bool _closeQuietly;
@@ -58,6 +61,8 @@ public abstract class GlassWindow : Window
 
         _bindButton = Icons.Button("BindButton", "Bind: press, then click the folder windows to join (Esc to stop)", Icons.Bind);
         _bindButton.Click += (_, _) => Host.ToggleBind(Id);
+        _recordButton = Icons.Button("RecordButton", "Record: arrange folders, press again, and it becomes a button", Icons.Record);
+        _recordButton.Click += (_, _) => Host.ToggleRecording(this);
         _settingsFlyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         _settingsFlyout.FlyoutPresenterClasses.Add("panel");
         _settingsFlyout.Opening += (_, _) => _settingsFlyout.Content = new SettingsPanel(this, Coordinator, Host);
@@ -73,6 +78,7 @@ public abstract class GlassWindow : Window
             UpdateMargin();
         };
         Host.BindingChanged += UpdateBinding;
+        Host.ButtonsChanged += UpdateButtons;
         PositionChanged += (_, _) => QueueRecordBounds();
         Resized += (_, _) => QueueRecordBounds();
     }
@@ -118,6 +124,7 @@ public abstract class GlassWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         Host.BindingChanged -= UpdateBinding;
+        Host.ButtonsChanged -= UpdateButtons;
         base.OnClosed(e);
         if (!_closeQuietly)
             OnClosedByUser();
@@ -219,10 +226,10 @@ public abstract class GlassWindow : Window
         // macOS keeps its own close, minimise and zoom buttons on the left.
         bar.Children.Add(Dock(new Border { Width = OperatingSystem.IsMacOS() ? 78 : 12 }, Avalonia.Controls.Dock.Left));
 
-        var tools = Dock(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(6, 0) }, Avalonia.Controls.Dock.Right);
+        var tools = Dock(_tools, Avalonia.Controls.Dock.Right);
         var settings = Icons.Button("SettingsButton", "Settings", Icons.Settings);
         settings.Flyout = _settingsFlyout;
-        tools.Children.AddRange([.. ExtraTools, _bindButton, settings]);
+        tools.Children.AddRange([.. ExtraTools, _recordButton, _bindButton, settings]);
         if (!OperatingSystem.IsMacOS())
         {
             var minimise = Icons.Button("MinimiseButton", "Minimise", Icons.Minimise);
@@ -237,8 +244,38 @@ public abstract class GlassWindow : Window
         foreach (var button in tools.Children)
             WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
         bar.Children.Add(tools);
-        bar.Children.Add(_title);
+        bar.Children.Add(Dock(_title, Avalonia.Controls.Dock.Left));
+        bar.Children.Add(_buttons);
+        UpdateButtons();
         return bar;
+    }
+
+    /// <summary>Shows a button for every preset and macro, and leaves out what the user has hidden.</summary>
+    private void UpdateButtons()
+    {
+        _recordButton.Classes.Set("recording", Host.IsRecording);
+        foreach (var tool in _tools.Children)
+            tool.IsVisible = Host.IsToolShown(tool.Name!) || (tool == _recordButton && Host.IsRecording);
+
+        _buttons.IsVisible = Host.IsToolShown(_buttons.Name!);
+        _buttons.Children.Clear();
+        foreach (var macro in Host.Buttons)
+        {
+            var button = new Button { Name = "MacroButton", Tag = macro.Id, Content = new TextBlock { Text = macro.Name, TextTrimming = TextTrimming.CharacterEllipsis } };
+            button.Classes.Add("macro");
+            button.Classes.Set("on", Host.IsPlayed(macro.Id));
+            ToolTip.SetTip(button, string.Join("\n", macro.Items.SelectMany(i => i.Directories)));
+            button.Click += (_, _) => Host.Play(macro.Id, Id);
+            WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
+            _buttons.Children.Add(button);
+        }
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        // The name gives way first, so the user's own buttons stay in reach.
+        _title.MaxWidth = Math.Max(60, e.NewSize.Width * 0.35);
     }
 
     protected static T Dock<T>(T control, Dock dock) where T : Control
