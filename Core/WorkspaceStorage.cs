@@ -11,15 +11,25 @@ public static class WorkspaceStorage
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private const int ReadAttempts = 6;
-    private const int ReadRetryDelayMs = 100;
+    private const int FileAttempts = 6;
+    private const int FileRetryDelayMs = 100;
 
     private static readonly object UnpreservedSync = new();
     private static readonly HashSet<string> UnpreservedPaths = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
+    /// UI tests run next to the real app without touching its presets or hotkeys.
+    /// </summary>
+    public const string DataDirectoryVariable = "FOLDERWORKSPACE_DATA_DIR";
+
+    public static string? DataDirectoryOverride =>
+        Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
+
     public static string DefaultStatePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "FolderWorkspace",
+        DataDirectoryOverride ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FolderWorkspace"),
         "state.json");
 
     public static WorkspacePersistedState Load(string? filePath = null)
@@ -61,7 +71,7 @@ public static class WorkspaceStorage
         try
         {
             File.WriteAllText(tempPath, json);
-            File.Move(tempPath, path, overwrite: true);
+            ReplaceWithRetry(tempPath, path);
         }
         catch
         {
@@ -85,10 +95,27 @@ public static class WorkspaceStorage
             {
                 return File.ReadAllText(path);
             }
-            catch (IOException) when (attempt < ReadAttempts)
+            catch (IOException) when (attempt < FileAttempts)
             {
                 // Antivirus, backup or sync tools can hold the file for a moment.
-                Thread.Sleep(ReadRetryDelayMs);
+                Thread.Sleep(FileRetryDelayMs);
+            }
+        }
+    }
+
+    private static void ReplaceWithRetry(string source, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(source, target, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < FileAttempts)
+            {
+                // Windows reports "access denied" while another program has the target open.
+                Thread.Sleep(FileRetryDelayMs);
             }
         }
     }
