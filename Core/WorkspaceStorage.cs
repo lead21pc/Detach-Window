@@ -11,8 +11,8 @@ public static class WorkspaceStorage
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private const int ReadAttempts = 6;
-    private const int ReadRetryDelayMs = 100;
+    private const int FileAttempts = 6;
+    private const int FileRetryDelayMs = 100;
 
     private static readonly object UnpreservedSync = new();
     private static readonly HashSet<string> UnpreservedPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -71,7 +71,7 @@ public static class WorkspaceStorage
         try
         {
             File.WriteAllText(tempPath, json);
-            File.Move(tempPath, path, overwrite: true);
+            ReplaceWithRetry(tempPath, path);
         }
         catch
         {
@@ -95,10 +95,27 @@ public static class WorkspaceStorage
             {
                 return File.ReadAllText(path);
             }
-            catch (IOException) when (attempt < ReadAttempts)
+            catch (IOException) when (attempt < FileAttempts)
             {
                 // Antivirus, backup or sync tools can hold the file for a moment.
-                Thread.Sleep(ReadRetryDelayMs);
+                Thread.Sleep(FileRetryDelayMs);
+            }
+        }
+    }
+
+    private static void ReplaceWithRetry(string source, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(source, target, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < FileAttempts)
+            {
+                // Windows reports "access denied" while another program has the target open.
+                Thread.Sleep(FileRetryDelayMs);
             }
         }
     }
