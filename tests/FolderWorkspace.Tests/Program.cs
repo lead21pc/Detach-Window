@@ -490,7 +490,7 @@ static void TestStartupShortcutService()
 
 static async Task TestSingleInstanceGuardIpcAsync()
 {
-    var id = Guid.NewGuid().ToString("N");
+    var id = Guid.NewGuid().ToString("N")[..8];
     var mutexName = $@"Local\FW_TestMutex_{id}";
     var pipeName = $"FW_TestPipe_{id}";
 
@@ -1062,7 +1062,7 @@ static void TestKeepReachable()
 
 static async Task TestPipeBackoffAsync()
 {
-    var id = Guid.NewGuid().ToString("N");
+    var id = Guid.NewGuid().ToString("N")[..8];
     var pipeName = $"FW_TestPipe_{id}";
     using var guard = new SingleInstanceGuard($@"Local\FW_TestMutex_{id}", pipeName);
     AssertTrue(guard.TryAcquirePrimary(), "Primary acquired");

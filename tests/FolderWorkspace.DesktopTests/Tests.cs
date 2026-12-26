@@ -26,6 +26,7 @@ internal static class Tests
         ("A plain click on one of several selected files selects only that one", ClickCollapsesSelection),
         ("A file dropped on a folder goes into it", DropOnFolder),
         ("Keys still work after the selected file changed on disk", KeysAfterRefresh),
+        ("Windows return to a second monitor", SecondMonitor),
         ("An error can be read by a screen reader", ErrorIsAccessible),
         ("Double click, Enter and Backspace walk through folders", WalkFolders),
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
@@ -71,7 +72,7 @@ internal static class Tests
         await ClickAsync(first, "BindButton");
         await WaitAsync(() => app.Host.CanBePicked(windows[0]), "binding to start");
         await app.ScreenshotAsync("binding");
-        await Input.ClickAsync(windows[0].PointToScreen(new Point(150, 250)));
+        await Input.ClickAsync(windows[0].PointToScreen(new Point(150, windows[0].ClientSize.Height - 60)));
         await WaitAsync(() => app.Group is { IsVisible: true }, "the group window");
         await SettleAsync();
         Check(app.Host.IsBinding, "Binding stopped after the first window.");
@@ -250,6 +251,33 @@ internal static class Tests
         }
     }
 
+    private static async Task SecondMonitor(Session app)
+    {
+        var probe = await app.OpenAsync(app.Folder("monitors/left"), 60, 60);
+        var screens = probe.Screens.All;
+        Console.WriteLine($"       {screens.Count} monitor(s): {string.Join(", ", screens.Select(s => $"{s.WorkingArea} x{s.Scaling}"))}");
+        if (screens.Count < 2)
+            return;
+
+        var second = screens.First(s => !s.WorkingArea.Contains(probe.Position));
+
+        var corner = second.WorkingArea.TopLeft;
+        var other = await app.OpenAsync(app.Folder("monitors/right"), corner.X + 80, corner.Y + 60);
+        var home = other.ReadBounds();
+        Check(second.Bounds.Contains(new PixelPoint(home.X, home.Y)), $"The window is not on the second monitor: {home}.");
+        var group = await BindAsync(app, probe, other);
+        app.Host.CancelBind();
+        await ClickAsync(group, "MaximiseButton");
+        await SettleAsync();
+        await ClickAsync(group, "MaximiseButton");
+        await SettleAsync();
+        await ClickAsync(group, "DetachAllButton");
+        await WaitAsync(() => app.Folders.Count() == 2, "both windows");
+        await SettleAsync();
+        var now = app.Folders.Single(f => f.Id == other.Id).ReadBounds();
+        Check(now == home, $"It was at {home} and is now at {now}.");
+    }
+
     private static async Task ErrorIsAccessible(Session app)
     {
         var window = await app.OpenAsync(app.Folder("error"), 60, 60);
@@ -392,15 +420,15 @@ internal static class Tests
     private static async Task RecordMacro(Session app)
     {
         var alone = app.Folder("macro/alone", "0");
-        var start = await app.OpenAsync(app.Folder("macro/start", "1"), 40, 40, 700);
+        var start = await app.OpenAsync(app.Folder("macro/start", "1"), 40, 40, 460);
         var home = start.ReadBounds();
         await ClickAsync(start, "RecordButton");
         Check(app.Host.IsRecording, "Not recording.");
-        await app.OpenAsync(alone, 900, 450, 420, 300);
-        await app.OpenAsync(app.Folder("macro/other", "2"), 700, 60);
+        await app.OpenAsync(alone, 560, 420, 420, 300);
+        await app.OpenAsync(app.Folder("macro/other", "2"), 480, 60, 460, 340);
         var group = await BindAsync(app, app.Folders.Single(f => f.IsActive), start);
         app.Host.CancelBind();
-        group.ShowAt(new WindowBounds(100, 330, 760, 420));
+        group.ShowAt(new WindowBounds(60, 230, 700, 420));
         await SettleAsync();
         var place = group.ReadBounds();
         await ClickAsync(group, "RecordButton");
@@ -461,9 +489,9 @@ internal static class Tests
         await WaitAsync(() => app.Group is { IsVisible: true } && !app.Folders.Any(), "the preset to gather its folders");
         panel = await OpenSettingsAsync(app.Group!);
         await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeleteMacroButton")));
-        Check(app.Host.Buttons.Count == 0, "The preset was not deleted.");
+        await WaitAsync(() => app.Host.Buttons.Count == 0, "the preset to be deleted");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
-        Check(!Find<Button>(app.Group!, "RecordButton").IsVisible, "The record button is still on the title bar.");
+        await WaitAsync(() => !Find<Button>(app.Group!, "RecordButton").IsVisible, "the record button to leave the title bar");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
         await Input.ClickAsync(CenterOf(Find<Button>(panel, "ManageHotkeysButton")));
         await WaitAsync(() => app.Group!.OwnedWindows.OfType<HotkeyWindow>().Any(), "the hotkey window");

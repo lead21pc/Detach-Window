@@ -2,6 +2,8 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using FolderWorkspace;
 using FolderWorkspace.DesktopTests;
@@ -62,6 +64,10 @@ return failed == 0 ? 0 : 1;
 
 async Task RunAsync()
 {
+    // For the report of a failed test: what actually reached the app.
+    var keys = new List<string>();
+    InputElement.KeyDownEvent.AddClassHandler<TopLevel>(
+        (window, e) => keys.Add($"{e.KeyModifiers}+{e.Key} ({e.PhysicalKey}) to {(window as Window)?.Title}"), RoutingStrategies.Tunnel, handledEventsToo: true);
     var session = new Session(((App)Application.Current!).Host!, Path.Combine(root, "files"), screenshots);
     var selected = Tests.All
         .Where((t, i) => i % part[1] == part[0] - 1 && (only is null || t.Name.Contains(only, StringComparison.OrdinalIgnoreCase)))
@@ -84,6 +90,7 @@ async Task RunAsync()
             Console.WriteLine($"       {(ex is TestFailure ? ex.Message : ex)}");
             foreach (var window in session.Host.Windows)
                 Console.WriteLine($"       {window.Title}: active={window.IsActive}, focus={window.FocusManager?.GetFocusedElement()}");
+            Console.WriteLine($"       keys: {string.Join("; ", keys.TakeLast(5))}");
             await session.ScreenshotAsync($"failed-{failed}");
         }
 

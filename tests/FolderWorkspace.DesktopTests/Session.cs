@@ -115,6 +115,10 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
     public async Task ResetAsync()
     {
         Host.CancelBind();
+        if (Host.IsRecording && Host.Windows.FirstOrDefault() is { } recording)
+            Host.ToggleRecording(recording);
+        foreach (var button in Host.Buttons)
+            Host.DeleteButton(button.Id);
         foreach (var window in Host.Windows.ToList())
             window.Close();
         await WaitAsync(() => Host.Windows.Count == 0, "all windows to close");
