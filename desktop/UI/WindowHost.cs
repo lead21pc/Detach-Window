@@ -614,6 +614,8 @@ public sealed class WindowHost
             SummonGroup(binding.TargetDirectories, binding.GroupLayout, binding.Name);
     }
 
+    internal IHotkeyHost HotkeyHost => _hotkeyHost;
+
     public bool SupportsWinE => _winEHook is not null;
 
     public bool IsWinEActive => _coordinator.InterceptWinE && _winEHook is { IsEnabled: true };

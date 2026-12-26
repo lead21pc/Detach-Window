@@ -356,7 +356,7 @@ internal static class Tests
         var texts = Descendants(bar).Where(p => p.GetAutomationControlType() == AutomationControlType.Text).Select(p => p.GetName());
         Check(bar.IsControlElement() && texts.SequenceEqual(["Title", "something broke"]), "The error is hidden from accessibility tools.");
         await ClickAsync(window.Pane, "CloseErrorButton");
-        Check(!window.Pane.Find<UserControl>("ErrorBar")!.IsVisible, "Dismiss does not close it.");
+        await WaitAsync(() => !window.Pane.Find<UserControl>("ErrorBar")!.IsVisible, "the error to be dismissed");
     }
 
     private static IEnumerable<AutomationPeer> Descendants(AutomationPeer peer) => peer.GetChildren().SelectMany(c => Descendants(c).Prepend(c));
@@ -583,7 +583,9 @@ internal static class Tests
     {
         var id = Guid.NewGuid();
         var pressed = 0;
-        using var host = HotkeyHosts.Create();
+        // macOS allows one host per process, and that is the app's own.
+        using var separate = OperatingSystem.IsMacOS() ? null : HotkeyHosts.Create();
+        var host = separate ?? app.Host.HotkeyHost;
         host.HotkeyPressed += (_, binding) => pressed += binding == id ? 1 : 0;
         const uint modifiers = GlobalHotkeyHost.MOD_CONTROL | GlobalHotkeyHost.MOD_ALT | GlobalHotkeyHost.MOD_SHIFT;
         Check(host.TryRegister(id, modifiers, 0x78, out var error), $"Not registered: {error}");
