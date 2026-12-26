@@ -17,9 +17,19 @@ public static class WorkspaceStorage
     private static readonly object UnpreservedSync = new();
     private static readonly HashSet<string> UnpreservedPaths = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
+    /// UI tests run next to the real app without touching its presets or hotkeys.
+    /// </summary>
+    public const string DataDirectoryVariable = "FOLDERWORKSPACE_DATA_DIR";
+
+    public static string? DataDirectoryOverride =>
+        Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
+
     public static string DefaultStatePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "FolderWorkspace",
+        DataDirectoryOverride ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "FolderWorkspace"),
         "state.json");
 
     public static WorkspacePersistedState Load(string? filePath = null)
