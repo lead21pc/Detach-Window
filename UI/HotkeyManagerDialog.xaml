@@ -121,7 +121,7 @@
                        TextWrapping="Wrap"
                        Visibility="Collapsed"/>
 
-            <Button Content="Add &amp; Register Hotkey" Style="{StaticResource AccentButtonStyle}" Click="AddHotkey_Click"/>
+            <Button x:Name="AddHotkeyButton" Content="Add &amp; Register Hotkey" Style="{StaticResource AccentButtonStyle}" Click="AddHotkey_Click"/>
         </StackPanel>
     </ScrollViewer>
 </ContentDialog>
