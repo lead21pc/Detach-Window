@@ -3,22 +3,30 @@ using Avalonia.Controls;
 
 namespace FolderWorkspace.UI;
 
-/// <summary>A row that leaves out the last buttons when there is no room, instead of cutting one in half.</summary>
+/// <summary>
+/// A title followed by a row of buttons. When room gets short, the title gives way first, and after that the last buttons
+/// are left out, never cut in half.
+/// </summary>
 public sealed class OverflowPanel : Panel
 {
+    private const double ShortestTitle = 48;
+
     protected override Size MeasureOverride(Size available)
     {
-        double width = 0, height = 0;
-        foreach (var child in Children)
+        var unlimited = new Size(double.PositiveInfinity, available.Height);
+        double buttons = 0, height = 0;
+        foreach (var button in Children.Skip(1))
         {
-            child.Measure(new Size(double.PositiveInfinity, available.Height));
-            if (width + child.DesiredSize.Width > available.Width)
-                break;
-            width += child.DesiredSize.Width;
-            height = Math.Max(height, child.DesiredSize.Height);
+            button.Measure(unlimited);
+            buttons += button.DesiredSize.Width;
+            height = Math.Max(height, button.DesiredSize.Height);
         }
 
-        return new Size(width, height);
+        if (Children.Count == 0)
+            return default;
+        var title = Children[0];
+        title.Measure(new Size(Math.Max(ShortestTitle, available.Width - buttons), available.Height));
+        return new Size(Math.Min(available.Width, title.DesiredSize.Width + buttons), Math.Max(height, title.DesiredSize.Height));
     }
 
     protected override Size ArrangeOverride(Size final)
@@ -27,8 +35,7 @@ public sealed class OverflowPanel : Panel
         var full = false;
         foreach (var child in Children)
         {
-            full |= x + child.DesiredSize.Width > final.Width + 0.5;
-            // Children that were not measured any more have no size and stay invisible too.
+            full |= child != Children[0] && x + child.DesiredSize.Width > final.Width + 0.5;
             child.Arrange(full ? default : new Rect(x, 0, child.DesiredSize.Width, final.Height));
             child.Opacity = full ? 0 : 1;
             x += child.DesiredSize.Width;

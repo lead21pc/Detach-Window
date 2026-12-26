@@ -7,6 +7,9 @@
     <Style Selector="ui|FolderPane.narrow :is(Control).wide">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
+    <Style Selector="ui|FolderPane.sliver Button#ForwardButton, ui|FolderPane.sliver Button#UpButton, ui|FolderPane.sliver Button#ViewToggleButton">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
     <Style Selector="ui|FolderPane.tiny :is(Control).medium">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
@@ -51,7 +54,7 @@
         </StackPanel>
         <StackPanel Name="PaneTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" Margin="4,0,0,0"/>
         <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="Filter" AutomationProperties.Name="Filter"/>
-        <TextBox Name="AddressBox" Classes="field" PlaceholderText="Folder path" AutomationProperties.Name="Folder path"/>
+        <TextBox Name="AddressBox" Classes="field" MinWidth="0" PlaceholderText="Folder path" AutomationProperties.Name="Folder path"/>
       </DockPanel>
 
       <!-- Stays until dismissed, navigated away from, or replaced by the next file operation. -->
