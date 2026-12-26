@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using FolderWorkspace.Core;
 
 namespace FolderWorkspace.Spike;
@@ -13,13 +14,13 @@ internal static class SelfTest
     private static readonly List<string> Report = new();
     private static int _failed;
 
-    public static async Task RunAsync(IClassicDesktopStyleApplicationLifetime desktop, Workspace workspace, string outputDirectory)
+    public static async Task RunAsync(IClassicDesktopStyleApplicationLifetime desktop, Workspace workspace, string outputDirectory, bool mouse)
     {
         Directory.CreateDirectory(outputDirectory);
         var root = Directory.CreateTempSubdirectory("fw_spike_").FullName;
         try
         {
-            await RunChecksAsync(workspace, outputDirectory, root);
+            await RunChecksAsync(workspace, outputDirectory, root, mouse);
         }
         catch (Exception ex)
         {
@@ -32,7 +33,7 @@ internal static class SelfTest
         desktop.Shutdown(_failed == 0 ? 0 : 1);
     }
 
-    private static async Task RunChecksAsync(Workspace workspace, string output, string root)
+    private static async Task RunChecksAsync(Workspace workspace, string output, string root, bool mouse)
     {
         // Something colourful behind the windows, so the screenshots show whether they are translucent.
         var stripes = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
@@ -65,6 +66,8 @@ internal static class SelfTest
         CheckGlass(Path.Combine(output, "1-separate.png"), homes[0]);
 
         await RoundTripAsync(workspace, folders, homes, output, "first time");
+        if (mouse)
+            await MouseAsync(workspace, folders, homes, output);
 
         // The user moves a window; from then on that is its home.
         folders[1].Position = new PixelPoint(620, 60);
@@ -116,7 +119,7 @@ internal static class SelfTest
         foreach (var (name, y) in new[] { ("title bar", window.Y + 20), ("list", window.Y + window.Height - 40) })
         {
             int low = 255, high = 0, brightest = 255;
-            for (var x = window.X + 90; x < window.X + 270; x++)
+            for (var x = window.X + 150; x < window.X + 300; x++)
             {
                 var i = y * stride + x * 4;
                 low = Math.Min(low, Math.Min(pixels[i], pixels[i + 2]));
@@ -126,6 +129,42 @@ internal static class SelfTest
 
             Check(high - low >= 12 && brightest >= 170, $"Background shows through the {name} (contrast {high - low}, brightness {brightest})");
         }
+    }
+
+    /// <summary>The same journey, but with a real mouse: press bind, click two folders, press detach, drag a title bar.</summary>
+    private static async Task MouseAsync(Workspace workspace, List<FolderWindow> folders, List<WindowBounds> homes, string output)
+    {
+        folders[0].Activate();
+        await Task.Delay(500);
+        await ClickButtonAsync(folders[0], "Bind");
+        await Task.Delay(500);
+        Check(workspace.BindSource == folders[0].Id, "Mouse: the bind button in the title bar works");
+        await ScreenshotAsync(output, "4-picking");
+        await Mouse.ClickAsync(folders[1].PointToScreen(new Point(200, 170)));
+        await Task.Delay(1000);
+        Check(!folders[1].IsVisible, "Mouse: one click on a window in the background binds it");
+        await Mouse.ClickAsync(folders[2].PointToScreen(new Point(200, 170)));
+        await Task.Delay(1000);
+        Check(!folders[2].IsVisible && workspace.Groups.Count == 1, "Mouse: one click on a third window adds it");
+        if (workspace.Groups.Count == 1)
+        {
+            await ClickButtonAsync(workspace.Groups.Single(), "Detachall");
+            await Task.Delay(1200);
+        }
+
+        Check(workspace.Groups.Count == 0 && folders.All(f => f.IsVisible) && folders.Select(WindowPlacement.Read).SequenceEqual(homes), "Mouse: detach sends every window home");
+
+        var bar = folders[1].PointToScreen(new Point(200, 22));
+        await Mouse.DragAsync(bar, new PixelPoint(bar.X + 60, bar.Y - 36));
+        await Task.Delay(500);
+        var moved = WindowPlacement.Read(folders[1]);
+        Check(Math.Abs(moved.X - homes[1].X - 60) <= 10 && Math.Abs(moved.Y - homes[1].Y + 36) <= 10, $"Mouse: dragging our title bar moves the window by 60,-36, got {moved.X - homes[1].X},{moved.Y - homes[1].Y}");
+    }
+
+    private static Task ClickButtonAsync(Window window, string name)
+    {
+        var button = window.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
+        return Mouse.ClickAsync(button.PointToScreen(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2)));
     }
 
     private static string Text(WindowBounds b) => $"{b.X},{b.Y} {b.Width}x{b.Height}";
