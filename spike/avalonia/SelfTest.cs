@@ -1,0 +1,135 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media;
+using FolderWorkspace.Core;
+
+namespace FolderWorkspace.Spike;
+
+/// <summary>Answers the questions this spike exists for, on whatever desktop it runs, and takes screenshots.</summary>
+internal static class SelfTest
+{
+    private static readonly List<string> Report = new();
+    private static int _failed;
+
+    public static async Task RunAsync(IClassicDesktopStyleApplicationLifetime desktop, Workspace workspace, string outputDirectory)
+    {
+        Directory.CreateDirectory(outputDirectory);
+        var root = Directory.CreateTempSubdirectory("fw_spike_").FullName;
+        try
+        {
+            await RunChecksAsync(workspace, outputDirectory, root);
+        }
+        catch (Exception ex)
+        {
+            Check(false, $"Unexpected error: {ex}");
+        }
+
+        Directory.Delete(root, recursive: true);
+        Log($"Summary: {_failed} failed");
+        await File.WriteAllLinesAsync(Path.Combine(outputDirectory, "report.txt"), Report);
+        desktop.Shutdown(_failed == 0 ? 0 : 1);
+    }
+
+    private static async Task RunChecksAsync(Workspace workspace, string output, string root)
+    {
+        // Something colourful behind the windows, so the screenshots show whether they are translucent.
+        var stripes = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+        for (var i = 0; i < 40; i++)
+            stripes.Children.Add(new Border { Width = 70, Background = i % 2 == 0 ? Brushes.DeepSkyBlue : Brushes.Crimson, Height = 2000 });
+        var wallpaper = new Window { WindowDecorations = WindowDecorations.None, WindowState = WindowState.Maximized, Content = stripes, ShowInTaskbar = false };
+        wallpaper.Show();
+        await Task.Delay(800);
+
+        WindowBounds[] wanted = [new(60, 90, 420, 260), new(540, 120, 400, 240), new(200, 420, 440, 250)];
+        string[] names = ["footage", "audio", "export"];
+        var folders = new List<FolderWindow>();
+        for (var i = 0; i < names.Length; i++)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(root, names[i])).FullName;
+            await File.WriteAllTextAsync(Path.Combine(directory, $"{names[i]}-1.txt"), "x");
+            await File.WriteAllTextAsync(Path.Combine(directory, $"{names[i]}-2.txt"), "x");
+            folders.Add(workspace.Open(directory, wanted[i]));
+        }
+
+        await Task.Delay(1500);
+        var first = folders[0];
+        Log($"OS: {System.Runtime.InteropServices.RuntimeInformation.OSDescription}; window type: {first.TryGetPlatformHandle()?.HandleDescriptor}; scaling: {first.DesktopScaling}");
+        Log($"Transparency: {first.ActualTransparencyLevel}; extended into title bar: {first.IsExtendedIntoWindowDecorations}; decoration margin: {first.WindowDecorationMargin}");
+        Check(first.ActualTransparencyLevel != WindowTransparencyLevel.None, "Window background can be transparent");
+        Check(first.IsExtendedIntoWindowDecorations, "App draws in the title bar area");
+
+        var homes = folders.Select(WindowPlacement.Read).ToList();
+        for (var i = 0; i < names.Length; i++)
+            Check(homes[i] == wanted[i], $"'{names[i]}' opens where asked: {Text(wanted[i])}, got {Text(homes[i])}");
+        await ScreenshotAsync(output, "1-separate");
+
+        await RoundTripAsync(workspace, folders, homes, output, "first time");
+
+        // The user moves a window; from then on that is its home.
+        folders[1].Position = new PixelPoint(620, 60);
+        await Task.Delay(700);
+        homes = folders.Select(WindowPlacement.Read).ToList();
+        Check(homes[1].X == 620 && homes[1].Y == 60, $"A window can be moved to 620,60, got {Text(homes[1])}");
+        await RoundTripAsync(workspace, folders, homes, null, "after moving one window");
+        wallpaper.Close();
+    }
+
+    private static async Task RoundTripAsync(Workspace workspace, List<FolderWindow> folders, List<WindowBounds> homes, string? output, string context)
+    {
+        workspace.ToggleBind(folders[0].Id);
+        workspace.Pick(folders[1].Id);
+        await Task.Delay(700);
+        workspace.Pick(folders[2].Id);
+        await Task.Delay(1000);
+        Check(workspace.Groups.Count == 1 && workspace.Groups.Single().IsVisible && folders.All(f => !f.IsVisible), $"Binding gathers three folders in one window ({context})");
+        if (output is not null)
+            await ScreenshotAsync(output, "2-bound");
+
+        workspace.DetachAll(workspace.Groups.Single().Id);
+        await Task.Delay(1200);
+        for (var i = 0; i < folders.Count; i++)
+        {
+            var now = WindowPlacement.Read(folders[i]);
+            Check(folders[i].IsVisible && now == homes[i], $"'{folders[i].Title}' returns home ({context}): {Text(homes[i])}, got {Text(now)}");
+        }
+
+        if (output is not null)
+            await ScreenshotAsync(output, "3-returned");
+    }
+
+    private static string Text(WindowBounds b) => $"{b.X},{b.Y} {b.Width}x{b.Height}";
+
+    private static void Check(bool ok, string text)
+    {
+        if (!ok)
+            _failed++;
+        Log($"[{(ok ? "PASS" : "FAIL")}] {text}");
+    }
+
+    private static void Log(string text)
+    {
+        Report.Add(text);
+        Console.WriteLine(text);
+    }
+
+    private static async Task ScreenshotAsync(string directory, string name)
+    {
+        var file = Path.Combine(Path.GetFullPath(directory), name + ".png");
+        var (tool, arguments) = OperatingSystem.IsWindows()
+            ? ("powershell", new[] { "-NoProfile", "-Command", $"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('{file}')" })
+            : OperatingSystem.IsMacOS()
+                ? ("screencapture", new[] { "-x", file })
+                : ("import", new[] { "-window", "root", file });
+        try
+        {
+            using var process = Process.Start(tool, arguments);
+            await process.WaitForExitAsync(new CancellationTokenSource(15000).Token);
+        }
+        catch (Exception ex)
+        {
+            Log($"No screenshot '{name}': {ex.Message}");
+        }
+    }
+}
