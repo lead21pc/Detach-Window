@@ -131,10 +131,16 @@ public sealed partial class FolderWindow : Window
             _hostManager.OnIndependentWindowClosedByUser(WindowId);
     }
 
-    private void NewWindow_Click(object sender, RoutedEventArgs e)
+    private async void NewWindow_Click(object sender, RoutedEventArgs e)
     {
-        var currentDir = _coordinator.FindWindow(WindowId)?.Directory;
-        _hostManager.OpenNewIndependentWindow(currentDir);
+        try
+        {
+            await _hostManager.OpenNewIndependentWindowAsync(_coordinator.FindWindow(WindowId)?.Directory);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message, "Could not open a new window");
+        }
     }
 
     private void AttachFlyout_Opening(object sender, object e)

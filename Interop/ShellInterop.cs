@@ -129,7 +129,14 @@ public static class ShellInterop
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string lpText, string lpCaption, uint uType);
+
     public const int SW_RESTORE = 9;
+    private const uint MB_ICONINFORMATION = 0x00000040;
+
+    public static void ShowMessage(string text, string caption) =>
+        MessageBoxW(IntPtr.Zero, text, caption, MB_ICONINFORMATION);
 
     public static bool SupportsLocalRecycleBin(string path)
     {
