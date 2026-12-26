@@ -11,6 +11,12 @@ public static class WorkspaceStorage
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private const int ReadAttempts = 6;
+    private const int ReadRetryDelayMs = 100;
+
+    private static readonly object UnpreservedSync = new();
+    private static readonly HashSet<string> UnpreservedPaths = new(StringComparer.OrdinalIgnoreCase);
+
     public static string DefaultStatePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "FolderWorkspace",
@@ -24,12 +30,19 @@ public static class WorkspaceStorage
 
         try
         {
-            var json = File.ReadAllText(path);
+            var json = ReadAllTextWithRetry(path);
             var loaded = JsonSerializer.Deserialize<WorkspacePersistedState>(json, JsonOptions);
             return Sanitize(loaded);
         }
         catch
         {
+            // The caller continues with an empty state and saves it right away, so the unreadable file
+            // (which may still hold every preset and hotkey) must be set aside first.
+            if (!TryPreserveUnreadableFile(path))
+            {
+                lock (UnpreservedSync)
+                    UnpreservedPaths.Add(Path.GetFullPath(path));
+            }
             return new WorkspacePersistedState();
         }
     }
@@ -40,6 +53,8 @@ public static class WorkspaceStorage
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
+
+        EnsureUnreadableFilePreserved(path);
 
         var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         var json = JsonSerializer.Serialize(state, JsonOptions);
@@ -59,6 +74,51 @@ public static class WorkspaceStorage
             {
             }
             throw;
+        }
+    }
+
+    private static string ReadAllTextWithRetry(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (IOException) when (attempt < ReadAttempts)
+            {
+                // Antivirus, backup or sync tools can hold the file for a moment.
+                Thread.Sleep(ReadRetryDelayMs);
+            }
+        }
+    }
+
+    private static bool TryPreserveUnreadableFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Move(path, $"{path}.{DateTime.Now:yyyyMMdd-HHmmss-fff}.bak");
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void EnsureUnreadableFilePreserved(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        lock (UnpreservedSync)
+        {
+            if (!UnpreservedPaths.Contains(fullPath))
+                return;
+
+            if (!TryPreserveUnreadableFile(fullPath))
+                throw new IOException($"'{fullPath}' could not be read or backed up, so it was not overwritten.");
+
+            UnpreservedPaths.Remove(fullPath);
         }
     }
 

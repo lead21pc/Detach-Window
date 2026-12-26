@@ -23,7 +23,8 @@ public sealed record SummonGroupResult(
     IReadOnlyList<FolderWindowState> GatheredWindows,
     IReadOnlyList<Guid> NewlyCreatedWindowIds,
     IReadOnlyList<Guid> DissolvedOtherGroupIds,
-    IReadOnlyList<FolderGroupState> UpdatedOtherGroups);
+    IReadOnlyList<FolderGroupState> UpdatedOtherGroups,
+    bool LayoutReapplied = false);
 
 public sealed class WorkspaceCoordinator
 {
@@ -332,6 +333,9 @@ public sealed class WorkspaceCoordinator
         if (distinctDirs.Count < 2)
             throw new ArgumentException("At least 2 distinct directories are required to summon a group.", nameof(directories));
 
+        if (FindGroupWithExactDirectories(distinctDirs) is { } openGroup)
+            return ReuseOpenGroup(openGroup, layout, name, columnRatios, rowRatios);
+
         var gathered = new List<FolderWindowState>();
         var newlyCreatedIds = new List<Guid>();
 
@@ -369,6 +373,48 @@ public sealed class WorkspaceCoordinator
             newlyCreatedIds,
             attach.DissolvedOtherGroupIds,
             attach.UpdatedOtherGroups);
+    }
+
+    private FolderGroupState? FindGroupWithExactDirectories(IReadOnlyCollection<string> normalizedDirectories)
+    {
+        return _groups.FirstOrDefault(g =>
+            g.MemberIds.Count == normalizedDirectories.Count &&
+            g.MemberIds
+                .Select(id => NormalizeDirectory(FindWindow(id)?.Directory ?? string.Empty))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+                .SetEquals(normalizedDirectories));
+    }
+
+    /// <summary>
+    /// The requested group is already open, so keep it (and its bounds) instead of rebuilding it.
+    /// Its current arrangement is only replaced when saved ratios are supplied, i.e. a preset is being restored.
+    /// </summary>
+    private SummonGroupResult ReuseOpenGroup(
+        FolderGroupState group,
+        WorkspaceLayoutKind layout,
+        string? name,
+        IReadOnlyList<double>? columnRatios,
+        IReadOnlyList<double>? rowRatios)
+    {
+        var restoresSavedArrangement = columnRatios is { Count: > 0 } || rowRatios is { Count: > 0 };
+        if (restoresSavedArrangement)
+        {
+            SetGroupLayout(group.Id, layout);
+            if (columnRatios is { Count: > 0 })
+                UpdateColumnRatios(group.Id, columnRatios);
+            if (rowRatios is { Count: > 0 })
+                UpdateRowRatios(group.Id, rowRatios);
+            if (!string.IsNullOrWhiteSpace(name))
+                group.Name = name.Trim();
+        }
+
+        return new SummonGroupResult(
+            group,
+            group.MemberIds.Select(FindWindow).OfType<FolderWindowState>().ToList(),
+            Array.Empty<Guid>(),
+            Array.Empty<Guid>(),
+            Array.Empty<FolderGroupState>(),
+            LayoutReapplied: restoresSavedArrangement);
     }
 
     public SavedGroupPreset SavePreset(string name, WorkspaceLayoutKind layout, IReadOnlyList<string> directories, IReadOnlyList<double>? colRatios = null, IReadOnlyList<double>? rowRatios = null)
