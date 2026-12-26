@@ -74,7 +74,7 @@
           <Button Name="SizeHeader" Classes="header" DockPanel.Dock="Right" Width="85" Content="Size" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
           <Button Classes="header wide" DockPanel.Dock="Right" Width="105" Content="Type" Tag="{x:Static ui:FolderPane.ByType}"/>
           <Button Classes="header medium" DockPanel.Dock="Right" Width="130" Content="Date modified" Tag="{x:Static ui:FolderPane.ByDate}"/>
-          <Button Classes="header" Margin="22,0,0,0" Content="Name" Tag="{x:Static ui:FolderPane.ByName}"/>
+          <Button Name="NameHeader" Classes="header" Margin="22,0,0,0" Content="Name" Tag="{x:Static ui:FolderPane.ByName}"/>
         </DockPanel>
       </Border>
 

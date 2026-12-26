@@ -1,12 +1,41 @@
 # FolderWorkspace
 
-A local, single-user Windows 10/11 folder workspace manager built with **C# + WinUI 3 + Windows App SDK + .NET 10 LTS (x64, unpackaged self-contained)**.
+Folder windows that gather into one with a click, and go back to exactly where they were. For **Windows, Linux and macOS**, built with C#, .NET 10 and Avalonia.
 
-Each folder window is owned directly by the app with its own independent position and size on the desktop. Select two or more open windows to **Attach** them into a single unified group window (`Auto Grid`, `Horizontal`, or `Vertical` with draggable splitters), and **Detach** individual panes or the whole group at any time to restore every window to its exact pre-attach position and size.
+Each folder window is owned directly by the app with its own independent position and size on the desktop. Press the bind button on a title bar and click another folder window to **bind** them into a single unified group window (`Auto Grid`, `Horizontal`, or `Vertical` with draggable splitters), and **Detach** individual panes or the whole group at any time to restore every window to its exact pre-attach position and size.
 
 > The earlier WPF prototype that coordinated external `explorer.exe` windows is archived in `legacy/` for behavioral reference only.
 
-## Features
+> This branch holds two versions: the new one in `desktop/`, described first, and the original WinUI version for Windows in the root folder. They share settings and only one can run at a time, so quit one from its tray icon before you start the other.
+
+## The new version
+
+- **Click to bind**: press the link button on a title bar, then click the folder windows to join. Escape stops. `Detach` sends every window back to its exact place, also on a second monitor.
+- **Everything on the title bar**: the settings button holds layout, transparency and hotkeys. Choose there which buttons stay on the bar.
+- **Your own buttons**: press record, open, bind and arrange folders, press it again. The arrangement becomes a button with a name of your choice. Press it to call the folders, press it again in one of them to send them back. Saved groups become buttons too.
+- **See-through windows**: blurred, clear or solid, with a slider for how solid they are.
+
+```bash
+# Run
+dotnet run --project desktop/FolderWorkspace.Desktop.csproj -- [folder]
+
+# Tests with the real mouse and keyboard. Do not touch the computer for about two minutes.
+dotnet run --project tests/FolderWorkspace.DesktopTests
+
+# One folder that runs without .NET installed (or linux-x64, osx-arm64)
+dotnet publish desktop/FolderWorkspace.Desktop.csproj -c Release -r win-x64 --self-contained -o publish
+```
+
+| | Windows 10 and 11 | Linux with X11 or XWayland | macOS |
+|---|---|---|---|
+| Global hotkeys | yes | yes, not on a native Wayland session | yes |
+| `Win+E` | optional | no | no |
+| Blurred background | yes | only if the desktop provides it; otherwise less see-through | yes |
+| Start at sign-in | yes | yes | yes |
+
+On Linux the tests need `xdotool` and ImageMagick.
+
+## The WinUI version
 
 - **Independent Windows ↔ Unified Group (`Attach` / `Detach`)**: Attaching places all selected panes inside one WinUI 3 `HWND` for contiguous Z-order; detaching restores exact pre-attach `DetachedBounds`.
 - **Modular Layout & Splitters**: `Auto Grid`, `Horizontal`, and `Vertical` layouts with draggable column/row splitters, `Reset Ratios`, and **Saved Group Presets**.
