@@ -13,7 +13,10 @@ namespace FolderWorkspace.Spike;
 /// <summary>A translucent window whose title bar is drawn by the app and carries the app's own buttons.</summary>
 internal abstract class GlassWindow : Window
 {
-    private readonly Border _surface = new() { BorderThickness = new Thickness(1) };
+    private static bool _acrylic = true;
+    private static bool _extend = true;
+
+    private readonly Border _surface = new() { BorderThickness = new Thickness(1), ClipToBounds = true };
     private readonly TextBlock _title = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
@@ -26,9 +29,19 @@ internal abstract class GlassWindow : Window
         MinWidth = 260;
         MinHeight = 160;
 
-        ExtendClientAreaToDecorationsHint = true;
-        WindowDrawnDecorations.SetTitleBarDecorations(this, TitleBarDecorations.None);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent];
+        if (_extend)
+        {
+            ExtendClientAreaToDecorationsHint = true;
+            WindowDrawnDecorations.SetTitleBarDecorations(this, TitleBarDecorations.None);
+        }
+        else
+        {
+            WindowDecorations = WindowDecorations.None;
+        }
+
+        TransparencyLevelHint = _acrylic
+            ? [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent]
+            : [WindowTransparencyLevel.Transparent];
         Background = Brushes.Transparent;
         // Subpixel text needs an opaque background, otherwise letters get coloured edges.
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
@@ -50,8 +63,20 @@ internal abstract class GlassWindow : Window
         {
             if (e.Property == ActualTransparencyLevelProperty)
                 UpdateSurface(false);
+            else if (e.Property == WindowDecorationMarginProperty && OperatingSystem.IsLinux())
+            {
+                // On Linux the window includes the shadow that Avalonia draws around it.
+                _surface.Margin = new Thickness(WindowDecorationMargin.Left);
+                _surface.CornerRadius = new CornerRadius(WindowDecorationMargin.Left > 0 ? 8 : 0);
+            }
         };
         UpdateSurface(false);
+    }
+
+    public static void ReadOptions(string[] args)
+    {
+        _acrylic = !args.Contains("--glass=transparent");
+        _extend = !args.Contains("--chrome=none");
     }
 
     public Guid Id { get; }
@@ -88,7 +113,10 @@ internal abstract class GlassWindow : Window
 
     protected void UpdateSurface(bool highlight)
     {
-        var alpha = ActualTransparencyLevel == WindowTransparencyLevel.None ? 1 : 0.6;
+        // The system already tints a blurred background, so it needs less white from us.
+        var alpha = ActualTransparencyLevel == WindowTransparencyLevel.None ? 1
+            : ActualTransparencyLevel == WindowTransparencyLevel.Transparent ? 0.6
+            : 0.3;
         _surface.Background = new SolidColorBrush(Colors.White, alpha);
         _surface.BorderBrush = highlight ? Brushes.Orange : new SolidColorBrush(Colors.White, 0.7);
         _surface.BorderThickness = new Thickness(highlight ? 3 : 1);

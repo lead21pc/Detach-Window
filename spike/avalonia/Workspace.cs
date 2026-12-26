@@ -68,7 +68,11 @@ internal sealed class Workspace
 
         group.SetPanes(state.MemberIds.Select(id => _folders[id].TakePane()).ToList());
         if (!group.IsVisible)
-            WindowPlacement.Show(group, state.GroupBounds);
+        {
+            var area = group.Screens.Primary!.WorkingArea;
+            WindowPlacement.Show(group, BoundsClamper.ClampToWorkArea(state.GroupBounds, area.X, area.Y, area.Width, area.Height));
+        }
+
         foreach (var id in state.MemberIds)
             _folders[id].Hide();
 

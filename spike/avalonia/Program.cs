@@ -10,11 +10,13 @@ internal static class Program
     /// <summary>
     /// FolderWorkspaceSpike [folder...]              opens the folders as separate windows
     /// FolderWorkspaceSpike --selftest &lt;output dir&gt;   runs the checks and writes report.txt
-    /// Add --wayland to use the native Wayland backend instead of X11.
+    /// Add --wayland to use the native Wayland backend instead of X11, and --glass=acrylic|transparent
+    /// or --chrome=extend|none to compare ways of drawing the window.
     /// </summary>
     [STAThread]
     public static int Main(string[] args)
     {
+        GlassWindow.ReadOptions(args);
         var builder = AppBuilder.Configure<SpikeApp>().UsePlatformDetect().WithInterFont()
             // Off by default: without it X11 keeps the window manager's own title bar above ours.
             .With(new X11PlatformOptions { EnableDrawnDecorations = true });
@@ -26,7 +28,12 @@ internal static class Program
 
 internal sealed class SpikeApp : Application
 {
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        // The theme paints its own title bar behind ours, which would hide the translucent background.
+        Resources["TitleBarBackgroundBrush"] = Avalonia.Media.Brushes.Transparent;
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
