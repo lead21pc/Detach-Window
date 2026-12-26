@@ -5,8 +5,10 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FolderWorkspace;
 using FolderWorkspace.DesktopTests;
+using FolderWorkspace.UI;
 
 // Runs the real app inside this process and drives it with real mouse and keyboard input. Usage:
 //   dotnet run --project tests/FolderWorkspace.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag]
@@ -107,6 +109,13 @@ async Task RunAsync()
             Console.WriteLine($"       {(ex is TestFailure ? ex.Message : ex)}");
             foreach (var window in session.Host.Windows)
                 Console.WriteLine($"       {window.Title}: active={window.IsActive}, focus={window.FocusManager?.GetFocusedElement()}");
+            foreach (var pane in session.Host.Windows.SelectMany(w => w.GetVisualDescendants().OfType<FolderPane>()))
+            {
+                var error = pane.Find<UserControl>("ErrorBar") is { IsVisible: true } bar
+                    ? string.Join(" ", bar.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text)) : "none";
+                Console.WriteLine($"       {Session.DirectoryOf(pane)}: {string.Join(", ", Session.Names(pane).Take(8))}; error: {error}");
+            }
+
             Console.WriteLine($"       keys: {string.Join("; ", keys.TakeLast(5))}");
             await session.ScreenshotAsync($"failed-{failed}");
         }
