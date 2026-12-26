@@ -14,6 +14,7 @@ public static class Native
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_MENU = 0x12;
     public const ushort VK_F7 = 0x76;
+    public const ushort VK_F8 = 0x77;
     public const ushort VK_F9 = 0x78;
 
     public const uint MOD_ALT = 1;
@@ -125,6 +126,8 @@ public static class Native
     }
 
     public static void CloseWindow(IntPtr hwnd) => PostMessageW(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+
+    public static bool IsInFront(IntPtr hwnd) => GetForegroundWindow() == hwnd;
 
     public static void Activate(IntPtr hwnd)
     {

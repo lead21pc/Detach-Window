@@ -20,9 +20,9 @@ internal sealed class AppTray : IDisposable
             Menu = new NativeMenu
             {
                 Item("New Folder Window", () => _ = host.OpenNewWindowAsync(null)),
-                new NativeMenuItem("My Buttons") { Menu = _presets },
+                new NativeMenuItem("Presets") { Menu = _presets },
                 new NativeMenuItemSeparator(),
-                Item(host.SupportsWinE ? "Hotkeys && Win+E..." : "Hotkeys...", () => host.ShowHotkeys()),
+                Item("Settings...", host.ShowSettings),
                 new NativeMenuItemSeparator(),
                 Item("Exit", host.Exit)
             }
@@ -37,8 +37,8 @@ internal sealed class AppTray : IDisposable
     private void FillPresets()
     {
         _presets.Items.Clear();
-        foreach (var preset in _host.Buttons)
-            _presets.Items.Add(Item(preset.Name.Replace("_", "__"), () => _host.Play(preset.Id)));
+        foreach (var preset in _host.Presets)
+            _presets.Items.Add(Item(preset.Name.Replace("_", "__"), () => _host.Press(preset.Id)));
         if (_presets.Items.Count == 0)
             _presets.Items.Add(new NativeMenuItem("(None yet)") { IsEnabled = false });
     }

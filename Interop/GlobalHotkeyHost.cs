@@ -1,13 +1,14 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using FolderWorkspace.Core;
 
 namespace FolderWorkspace.Interop;
 
 public sealed class GlobalHotkeyHost : IHotkeyHost
 {
-    public const uint MOD_ALT = 0x0001;
-    public const uint MOD_CONTROL = 0x0002;
-    public const uint MOD_SHIFT = 0x0004;
+    public const uint MOD_ALT = Shortcut.Alt;
+    public const uint MOD_CONTROL = Shortcut.Control;
+    public const uint MOD_SHIFT = Shortcut.Shift;
     private const uint MOD_NOREPEAT = 0x4000;
     private const uint WM_HOTKEY = 0x0312;
 
@@ -113,7 +114,7 @@ public sealed class GlobalHotkeyHost : IHotkeyHost
         {
             var code = Marshal.GetLastWin32Error();
             error = code == 1409
-                ? "That shortcut is already registered by Windows or another application."
+                ? "Windows or another program is already using it."
                 : $"RegisterHotKey failed (Win32 error {code}).";
             return false;
         }
@@ -131,24 +132,6 @@ public sealed class GlobalHotkeyHost : IHotkeyHost
             UnregisterHotKey(_hwnd, id);
 
         _idToBinding.Clear();
-    }
-
-    public static string FormatShortcut(uint modifiers, uint virtualKey)
-    {
-        var parts = new List<string>();
-        if ((modifiers & MOD_CONTROL) != 0) parts.Add("Ctrl");
-        if ((modifiers & MOD_ALT) != 0) parts.Add("Alt");
-        if ((modifiers & MOD_SHIFT) != 0) parts.Add("Shift");
-
-        var keyLabel = virtualKey switch
-        {
-            >= 0x30 and <= 0x39 => ((char)virtualKey).ToString(),
-            >= 0x41 and <= 0x5A => ((char)virtualKey).ToString(),
-            >= 0x70 and <= 0x87 => $"F{virtualKey - 0x6F}",
-            _ => $"0x{virtualKey:X2}"
-        };
-        parts.Add(keyLabel);
-        return string.Join("+", parts);
     }
 
     private IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)

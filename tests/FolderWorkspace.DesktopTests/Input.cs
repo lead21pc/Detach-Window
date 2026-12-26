@@ -23,6 +23,12 @@ internal static partial class Input
         Thread.Sleep(150);
     });
 
+    public static Task HoverAsync(PixelPoint at) => Task.Run(() =>
+    {
+        Move(at, false);
+        Thread.Sleep(200);
+    });
+
     public static Task DragAsync(PixelPoint from, PixelPoint to) => Task.Run(() =>
     {
         Move(from, false);

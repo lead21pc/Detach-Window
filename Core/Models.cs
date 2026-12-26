@@ -1,12 +1,5 @@
 namespace FolderWorkspace.Core;
 
-public enum WorkspaceLayoutKind
-{
-    AutoGrid,
-    Horizontal,
-    Vertical
-}
-
 public enum PaneViewMode
 {
     Details,
@@ -27,12 +20,6 @@ public enum GlassKind
     Blur,
     Clear,
     Solid
-}
-
-public enum HotkeyKind
-{
-    SummonDirectory,
-    SummonGroup
 }
 
 public readonly record struct WindowBounds(int X, int Y, int Width, int Height, bool IsMaximized = false)
@@ -56,33 +43,12 @@ public sealed class FolderGroupState
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Group";
     public List<Guid> MemberIds { get; set; } = new();
-    public WorkspaceLayoutKind Layout { get; set; } = WorkspaceLayoutKind.AutoGrid;
+
+    /// <summary>One pane for every member, in the same order.</summary>
+    public PaneLayout Shape { get; set; } = new();
     public WindowBounds GroupBounds { get; set; } = new(80, 60, 1280, 820);
-    public List<double> ColumnRatios { get; set; } = new();
-    public List<double> RowRatios { get; set; } = new();
-}
 
-public sealed class SavedGroupPreset
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = "Preset";
-    public WorkspaceLayoutKind Layout { get; set; } = WorkspaceLayoutKind.AutoGrid;
-    public List<string> Directories { get; set; } = new();
-    public List<double> ColumnRatios { get; set; } = new();
-    public List<double> RowRatios { get; set; } = new();
-}
-
-public sealed class HotkeyBinding
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = string.Empty;
-    public uint Modifiers { get; set; }
-    public uint VirtualKey { get; set; }
-    public HotkeyKind Kind { get; set; } = HotkeyKind.SummonDirectory;
-    public string? TargetDirectory { get; set; }
-    public Guid? TargetGroupPresetId { get; set; }
-    public List<string> TargetDirectories { get; set; } = new();
-    public WorkspaceLayoutKind GroupLayout { get; set; } = WorkspaceLayoutKind.AutoGrid;
+    public FolderGroupState Clone() => new() { Id = Id, Name = Name, MemberIds = MemberIds.ToList(), Shape = Shape.Clone(), GroupBounds = GroupBounds };
 }
 
 public sealed class WorkspacePersistedState
@@ -94,14 +60,18 @@ public sealed class WorkspacePersistedState
     public GlassKind Glass { get; set; } = GlassKind.Blur;
     public double GlassOpacity { get; set; } = DefaultGlassOpacity;
     public bool ShowHiddenFiles { get; set; } = OperatingSystem.IsWindows();
+
+    /// <summary>Whether the next start opens the windows of this one again.</summary>
+    public bool RememberWindows { get; set; } = true;
     public List<FolderWindowState> Windows { get; set; } = new();
     public List<FolderGroupState> ActiveGroups { get; set; } = new();
-    public List<SavedGroupPreset> SavedPresets { get; set; } = new();
-    public List<SavedMacro> Macros { get; set; } = new();
+    public List<CalledPreset> Called { get; set; } = new();
+
+    /// <summary>Missing in the settings of versions before 0.3.</summary>
+    public List<Preset>? Presets { get; set; }
 
     /// <summary>Names of title bar buttons that the user does not want to see.</summary>
     public List<string> HiddenTools { get; set; } = new();
-    public List<HotkeyBinding> Hotkeys { get; set; } = new();
 }
 
 public sealed record FileEntry(
