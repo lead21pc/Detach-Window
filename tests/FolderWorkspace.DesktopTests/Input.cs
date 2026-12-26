@@ -99,6 +99,7 @@ internal static partial class Input
         Key.V => new("v", 0x56, 9),
         Key.X => new("x", 0x58, 7),
         Key.F2 => new("68", 0x71, 120),
+        Key.F5 => new("71", 0x74, 96),
         Key.F9 => new("F9", 0x78, 101),
         Key.Enter => new("Return", 0x0D, 36),
         Key.Escape => new("Escape", 0x1B, 53),

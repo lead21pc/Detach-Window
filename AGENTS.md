@@ -81,6 +81,8 @@ Expected ignored paths include:
 - `legacy/**/obj/`
 - `__pycache__/`
 
+`docs/images/*.gif` are films of the real app, made by `docs/make-demo.sh`. Make them again when the look of the windows changes.
+
 ## Verification priority
 
 1. Independent `FolderWindow` creation and `DetachedBounds` tracking.
