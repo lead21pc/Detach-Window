@@ -568,6 +568,17 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             ReportError(error);
     }
 
+    private void ItemsView_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // The list marks Enter as handled before KeyDown reaches the pane. A repeat is skipped, because it can come from
+        // the Enter that just closed a dialog.
+        if (e.Key != VirtualKey.Enter || e.KeyStatus.WasKeyDown || ActiveView.SelectedItem is not FileEntryViewModel vm)
+            return;
+
+        e.Handled = true;
+        OpenEntry(vm);
+    }
+
     private async void Pane_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.OriginalSource is TextBox)
@@ -582,14 +593,6 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
 
             switch (e.Key)
             {
-                case VirtualKey.Enter:
-                    if (ActiveView.SelectedItem is FileEntryViewModel vm)
-                    {
-                        OpenEntry(vm);
-                        e.Handled = true;
-                    }
-                    break;
-
                 case VirtualKey.Back:
                     Up_Click(this, new RoutedEventArgs());
                     e.Handled = true;
