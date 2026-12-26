@@ -57,13 +57,12 @@ internal static class SelfTest
         var first = folders[0];
         Log($"OS: {System.Runtime.InteropServices.RuntimeInformation.OSDescription}; window type: {first.TryGetPlatformHandle()?.HandleDescriptor}; scaling: {first.DesktopScaling}");
         Log($"Transparency: {first.ActualTransparencyLevel}; extended into title bar: {first.IsExtendedIntoWindowDecorations}; decoration margin: {first.WindowDecorationMargin}");
-        Check(first.ActualTransparencyLevel != WindowTransparencyLevel.None, "Window background can be transparent");
-        Check(first.IsExtendedIntoWindowDecorations, "App draws in the title bar area");
 
         var homes = folders.Select(WindowPlacement.Read).ToList();
         for (var i = 0; i < names.Length; i++)
             Check(homes[i] == wanted[i], $"'{names[i]}' opens where asked: {Text(wanted[i])}, got {Text(homes[i])}");
         await ScreenshotAsync(output, "1-separate");
+        CheckGlass(Path.Combine(output, "1-separate.png"), homes[0]);
 
         await RoundTripAsync(workspace, folders, homes, output, "first time");
 
@@ -97,6 +96,36 @@ internal static class SelfTest
 
         if (output is not null)
             await ScreenshotAsync(output, "3-returned");
+    }
+
+    /// <summary>
+    /// Measures the picture itself: the coloured stripes must show through, and white glass must stay light.
+    /// The level that Avalonia reports says nothing about what the desktop really draws.
+    /// </summary>
+    private static void CheckGlass(string file, WindowBounds window)
+    {
+        using var image = new Avalonia.Media.Imaging.Bitmap(file);
+        var stride = image.PixelSize.Width * 4;
+        var pixels = new byte[stride * image.PixelSize.Height];
+        unsafe
+        {
+            fixed (byte* p = pixels)
+                image.CopyPixels(new PixelRect(image.PixelSize), (IntPtr)p, pixels.Length, stride);
+        }
+
+        foreach (var (name, y) in new[] { ("title bar", window.Y + 20), ("list", window.Y + window.Height - 40) })
+        {
+            int low = 255, high = 0, brightest = 255;
+            for (var x = window.X + 90; x < window.X + 270; x++)
+            {
+                var i = y * stride + x * 4;
+                low = Math.Min(low, Math.Min(pixels[i], pixels[i + 2]));
+                high = Math.Max(high, Math.Min(pixels[i], pixels[i + 2]));
+                brightest = Math.Min(brightest, Math.Max(pixels[i], pixels[i + 2]));
+            }
+
+            Check(high - low >= 12 && brightest >= 170, $"Background shows through the {name} (contrast {high - low}, brightness {brightest})");
+        }
     }
 
     private static string Text(WindowBounds b) => $"{b.X},{b.Y} {b.Width}x{b.Height}";
