@@ -15,6 +15,7 @@ public sealed class WindowHostManager : IDisposable
     private readonly DispatcherQueue? _uiDispatcher;
     private readonly Dictionary<Guid, FolderWindow> _independentWindows = new();
     private readonly Dictionary<Guid, FolderGroupWindow> _groupWindows = new();
+    private IReadOnlyDictionary<Guid, string> _hotkeyErrors = new Dictionary<Guid, string>();
     private Window? _keepAliveWindow;
     private bool _isShuttingDown;
 
@@ -64,7 +65,13 @@ public sealed class WindowHostManager : IDisposable
         }
 
         SaveState();
-        TryRebindHotkeys(out _);
+        RebindHotkeys();
+        if (_hotkeyErrors.Count > 0)
+        {
+            var inactive = _coordinator.Hotkeys.Where(h => _hotkeyErrors.ContainsKey(h.Id)).Select(h => _hotkeyErrors[h.Id]).ToList();
+            foreach (var win in _independentWindows.Values)
+                win.ShowError(FileOperationService.SummarizeErrors(inactive), "Some global hotkeys are inactive");
+        }
         if (_coordinator.InterceptWinE)
             _winEHook.TrySetEnabled(true, out _);
     }
@@ -311,24 +318,31 @@ public sealed class WindowHostManager : IDisposable
             columnRatios: colRatios,
             rowRatios: rowRatios);
 
-        OpenOrActivateGroupWindow(res.Group.Id);
+        OpenOrActivateGroupWindow(res.Group.Id, rebuildExisting: res.LayoutReapplied);
         CloseTransitionedIndependentWindows(res.Group.MemberIds);
         SyncAffectedOtherGroups(res.DissolvedOtherGroupIds, res.UpdatedOtherGroups);
         SaveState();
     }
 
-    public bool TryRebindHotkeys(out List<string> errors)
+    /// <summary>Why a saved hotkey is currently inactive, keyed by <see cref="HotkeyBinding.Id"/>.</summary>
+    public IReadOnlyDictionary<Guid, string> HotkeyErrors => _hotkeyErrors;
+
+    /// <summary>
+    /// Re-registers every saved hotkey. A shortcut taken by another application leaves only that one inactive;
+    /// see <see cref="HotkeyErrors"/>.
+    /// </summary>
+    public void RebindHotkeys()
     {
-        errors = new List<string>();
+        var errors = new Dictionary<Guid, string>();
         _hotkeyHost.UnregisterAll();
 
         foreach (var binding in _coordinator.Hotkeys)
         {
             if (!_hotkeyHost.TryRegister(binding.Id, binding.Modifiers, binding.VirtualKey, out var err) && err is not null)
-                errors.Add($"{GlobalHotkeyHost.FormatShortcut(binding.Modifiers, binding.VirtualKey)}: {err}");
+                errors[binding.Id] = $"{GlobalHotkeyHost.FormatShortcut(binding.Modifiers, binding.VirtualKey)}: {err}";
         }
 
-        return errors.Count == 0;
+        _hotkeyErrors = errors;
     }
 
     public void CycleTheme()
