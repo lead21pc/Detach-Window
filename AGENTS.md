@@ -2,12 +2,12 @@
 
 ## Purpose
 
-FolderWorkspace is a single-user, local Windows utility for managing independent app-owned folder windows that can be temporarily attached into a unified workspace group and detached back to their original desktop geometry.
+FolderWorkspace is a single-user, local desktop utility for managing independent app-owned folder windows that can be temporarily attached into a unified workspace group and detached back to their original desktop geometry.
 
 It is not:
 - a SaaS product
 - a multi-user product
-- a Windows shell replacement
+- a shell replacement or a competitor to established file managers (no tabs, tree, deep search, preview, sync)
 - a shell extension framework or plugin ecosystem
 - a cloud sync tool
 
@@ -15,9 +15,14 @@ Do not design for those use cases unless explicitly requested.
 
 ## Technology constraints
 
-- Windows only (`Windows 10 19041+` / `Windows 11`).
-- Current application stack: C#, WinUI 3, Windows App SDK (`Microsoft.WindowsAppSDK`), `.NET 10 LTS`, `x64`.
-- Packaging: Unpackaged self-contained (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`).
+There are two versions of the app, which share `Core/` and `Interop/`:
+
+- `desktop/`: C#, Avalonia 12, `.NET 10 LTS`, for Windows, Linux (X11 or XWayland) and macOS. New work goes here.
+- The project in the root folder: WinUI 3, Windows App SDK, Windows only. It must keep building and passing its tests until the owner decides to remove it.
+
+Rules for both:
+
+- What differs per system goes into `desktop/Platform/` or `Interop/`, never into `Core/` beyond path rules and opening files.
 - Do not migrate UI framework or runtime without explicit approval.
 - Avoid adding external dependencies when platform APIs already provide the required functionality.
 - Do not control foreign `explorer.exe` `CabinetWClass` HWNDs to emulate grouping (`legacy/` is kept as behavioral reference only).
@@ -32,7 +37,7 @@ Do not design for those use cases unless explicitly requested.
 
 ### Attach & Detach
 
-- Two or more `FolderWindowState` items can be attached into a single `FolderGroupWindow` (1 WinUI 3 `HWND`, guaranteeing contiguous Z-order natively).
+- Two or more `FolderWindowState` items can be attached into a single `FolderGroupWindow` (one real window, so its panes always stay together).
 - `Detach` (individual pane or `Detach All`) returns each detached window to its exact pre-attach `DetachedBounds`.
 - Detaching or closing a member that leaves fewer than 2 remaining members in a group dissolves the group and restores the last remaining window to its `DetachedBounds`.
 
@@ -43,7 +48,7 @@ Do not design for those use cases unless explicitly requested.
 
 ### Hotkeys & Reuse Semantics
 
-- Milestone 1 supports user-configured global hotkeys via Win32 `RegisterHotKey` on a message-only window.
+- Global hotkeys use `RegisterHotKey` on Windows, `XGrabKey` on X11 and Carbon hotkeys on macOS. A native Wayland session has none, and the app says so.
 - Milestone 2 adds opt-in `Win+E` interception via user-mode `WH_KEYBOARD_LL` (default OFF, toggled in the Hotkeys dialog, unhooked immediately on disable or app exit, with zero Registry or Windows Shell edits).
 - Milestone 3 adds System Tray resident lifecycle, single-instance named-pipe activation (`--tray` and optional target directory), and opt-in Startup-folder `.lnk` creation (zero Registry edits).
 - Summoning a directory or group uses `Reuse & Gather`: existing open `FolderWindowState` items matching the target directory are reused (preserving `DetachedBounds`, detaching cleanly from another group if needed) rather than duplicating.
@@ -51,7 +56,16 @@ Do not design for those use cases unless explicitly requested.
 
 ### Threading & Responsiveness
 
-- Directory enumeration, file copy/move, Recycle Bin delete, thumbnail extraction, and debounced `FileSystemWatcher` notifications must not block the WinUI 3 UI thread.
+- Directory enumeration, file copy/move, Recycle Bin delete, thumbnail extraction, and debounced `FileSystemWatcher` notifications must not block the UI thread.
+
+### Avalonia version
+
+- `WindowHost.Sync()` makes the open windows match the coordinator. A `FolderPane` belongs to a folder and moves between windows, so history, selection and scroll position survive binding.
+- Everything the user needs is on the title bar. Do not add function buttons inside the window.
+- One click binds: after the bind button, a click anywhere on another folder window joins it. Escape stops.
+- A macro stores the result of what was done while recording (folders, layout, places), not the clicks. Playing it again from one of its own windows closes what it opened and returns the rest to where it was.
+- Keyboard focus must follow the selected row when the list refreshes.
+- Drops are copied or moved by the app itself, which always answers "copied" to the source, so no other program deletes a file that failed to arrive.
 
 ## Generated files
 
@@ -62,6 +76,7 @@ Expected ignored paths include:
 - `bin/`
 - `obj/`
 - `publish/`
+- `desktop/bin/`, `desktop/obj/`
 - `legacy/**/bin/`
 - `legacy/**/obj/`
 - `__pycache__/`

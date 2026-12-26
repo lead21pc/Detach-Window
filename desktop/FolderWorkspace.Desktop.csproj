@@ -32,4 +32,10 @@
     <Compile Include="..\Interop\*.cs" Exclude="..\Interop\TrayIconHost.cs" Link="Interop\%(Filename)%(Extension)" />
     <AvaloniaResource Include="..\Assets\FolderWorkspace.ico" Link="Assets\FolderWorkspace.ico" />
   </ItemGroup>
+  <!-- Debug files of the drawing libraries are 100 MB, half of everything that would be published. -->
+  <Target Name="LeaveOutNativeSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb' and $([System.String]::Copy('%(Filename)').StartsWith('lib'))" />
+    </ItemGroup>
+  </Target>
 </Project>

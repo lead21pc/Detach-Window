@@ -3,6 +3,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FolderWorkspace.Core;
 using FolderWorkspace.Interop;
@@ -27,6 +28,7 @@ internal static class Tests
         ("A file dropped on a folder goes into it", DropOnFolder),
         ("Keys still work after the selected file changed on disk", KeysAfterRefresh),
         ("Windows return to a second monitor", SecondMonitor),
+        ("A folder with 10,000 files stays quick", LargeFolder),
         ("An error can be read by a screen reader", ErrorIsAccessible),
         ("Double click, Enter and Backspace walk through folders", WalkFolders),
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
@@ -276,6 +278,45 @@ internal static class Tests
         await SettleAsync();
         var now = app.Folders.Single(f => f.Id == other.Id).ReadBounds();
         Check(now == home, $"It was at {home} and is now at {now}.");
+    }
+
+    private static async Task LargeFolder(Session app)
+    {
+        var dir = app.Folder("large", Enumerable.Range(0, 10000).Select(i => $"file{i:D5}.txt").ToArray());
+        var window = await app.OpenAsync(app.Folder("large-start"), 60, 60);
+        var longest = TimeSpan.Zero;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        // Runs whenever the window has time to react; a long gap is a moment in which it hung.
+        var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(10), DispatcherPriority.Input, (_, _) =>
+        {
+            longest = watch.Elapsed > longest ? watch.Elapsed : longest;
+            watch.Restart();
+        });
+        timer.Start();
+
+        async Task<string> MeasureAsync(Action action, Func<bool> done, string what)
+        {
+            longest = TimeSpan.Zero;
+            var total = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            await WaitAsync(done, what);
+            var elapsed = total.ElapsedMilliseconds;
+            await SettleAsync();
+            Check(longest < TimeSpan.FromSeconds(1), $"{what}: the window hung for {longest.TotalMilliseconds:F0} ms.");
+            return $"{what} {elapsed} ms (longest pause {longest.TotalMilliseconds:F0} ms)";
+        }
+
+        var filter = window.Pane.Find<TextBox>("FilterBox")!;
+        var results = new[]
+        {
+            await MeasureAsync(() => window.Pane.NavigateTo(dir), () => window.Pane.VisibleItems.Count == 10000, "open"),
+            await MeasureAsync(() => filter.Text = "99", () => window.Pane.VisibleItems.Count < 1000, "filter"),
+            await MeasureAsync(() => filter.Text = "", () => window.Pane.VisibleItems.Count == 10000, "clear the filter"),
+            await MeasureAsync(() => Find<Button>(window.Pane, "NameHeader").RaiseEvent(new(Button.ClickEvent)), () => window.Pane.VisibleItems[0].Name == "file09999.txt", "sort backwards"),
+            await MeasureAsync(() => File.WriteAllText(Path.Combine(dir, "zzz"), ""), () => window.Pane.VisibleItems.Count == 10001, "new file")
+        };
+        timer.Stop();
+        Console.WriteLine($"       {string.Join(", ", results)}");
     }
 
     private static async Task ErrorIsAccessible(Session app)
