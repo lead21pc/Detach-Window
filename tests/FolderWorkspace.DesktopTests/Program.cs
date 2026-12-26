@@ -11,7 +11,7 @@ using FolderWorkspace.DesktopTests;
 using FolderWorkspace.UI;
 
 // Runs the real app inside this process and drives it with real mouse and keyboard input. Usage:
-//   dotnet run --project tests/FolderWorkspace.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag]
+//   dotnet run --project tests/FolderWorkspace.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag] [--demo <folder>]
 // It uses a data folder of its own. Do not touch the computer until it finishes.
 
 string? Option(string name)
@@ -71,11 +71,11 @@ async Task RunAsync()
     InputElement.KeyDownEvent.AddClassHandler<TopLevel>(
         (window, e) => keys.Add($"{e.KeyModifiers}+{e.Key} ({e.PhysicalKey}) to {(window as Window)?.Title}"), RoutingStrategies.Tunnel, handledEventsToo: true);
     var session = new Session(((App)Application.Current!).Host!, Path.Combine(root, "files"), screenshots);
-    if (args.Contains("--measure-drag"))
+    if (args.Contains("--measure-drag") || Option("--demo") is not null)
     {
         try
         {
-            await DragMeasurement.RunAsync(session);
+            await (Option("--demo") is { } demo ? new Demo(session, demo).RunAsync() : DragMeasurement.RunAsync(session));
         }
         catch (Exception ex)
         {
