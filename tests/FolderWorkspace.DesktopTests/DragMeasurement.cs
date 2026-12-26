@@ -49,9 +49,14 @@ internal static class DragMeasurement
                 await app.ScreenshotAsync($"look-{kind}", window.ReadBounds());
                 var grip = window.PointToScreen(new Point(300, 18));
                 var hwnd = window.TryGetPlatformHandle()!.Handle;
+                window.Activate();
+                await Task.Delay(200);
+                if (RootAt(grip) is var top && top != hwnd)
+                    Console.WriteLine($"  Covered by {Describe(app, top)}, visible: {window.IsVisible}, state: {window.WindowState}, at {window.ReadBounds()}.");
                 var result = await Task.Run(() => Drag(hwnd, grip, control));
                 Console.WriteLine($"{kind,-6}{(control ? "+Ctrl" : ""),-6}(shown as {window.ActualTransparencyLevel}): {result}");
                 await SettleAsync();
+                Console.WriteLine($"  After it: {window.WindowState}, at {window.ReadBounds()}, active: {window.IsActive}.");
             }
         }
         finally
@@ -133,6 +138,28 @@ internal static class DragMeasurement
         var i = path.BinarySearch((ms, int.MinValue));
         return path[Math.Clamp(i < 0 ? ~i : i, 0, path.Count - 1)].X;
     }
+
+    private static IntPtr RootAt(PixelPoint at) => GetAncestor(WindowFromPoint(new Point32(at.X, at.Y)), 2);
+
+    /// <summary>Names a window of this test, and of any other program only the program.</summary>
+    private static string Describe(Session app, IntPtr hwnd)
+    {
+        if (app.Host.Windows.FirstOrDefault(w => w.Handle == hwnd) is { } own)
+            return $"'{own.Title}'";
+        GetWindowThreadProcessId(hwnd, out var id);
+        return id == Environment.ProcessId ? "another window of this test" : Process.GetProcessById(id).ProcessName;
+    }
+
+    private readonly record struct Point32(int X, int Y);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point32 point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int processId);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
