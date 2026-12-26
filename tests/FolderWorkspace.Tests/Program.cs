@@ -11,6 +11,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SummonGroup uses Reuse & Gather and preserves DetachedBounds across group transfer", Sync(TestSummonGroupReuseAndGather)),
     ("ComputeGridDimensions and splitter ratio clamping/reset behave accurately", Sync(TestGridDimensionsAndRatios)),
     ("WorkspaceStorage round-trip JSON and recovers from corrupted or invalid state", Sync(TestStorageRoundTripAndSanitize)),
+    ("MacroRecorder notes only what changed, and macros survive saving and damaged entries", Sync(TestMacros)),
     ("FileOperationService async enumerate, filter, sort, new folder, rename, copy, move, cycle guard", TestFileOperationsAsync),
     ("FolderWatcher debounces burst filesystem changes into single notification", TestFolderWatcherDebounceAsync),
     ("ClearActiveSession resets windows/groups while preserving Theme, Presets, and Hotkeys", Sync(TestClearActiveSessionPreservesConfig)),
@@ -265,6 +266,46 @@ static void TestStorageRoundTripAndSanitize()
     finally
     {
         Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+static void TestMacros()
+{
+    var c = new WorkspaceCoordinator();
+    var first = c.CreateWindow(@"C:\One", new WindowBounds(0, 0, 700, 500));
+    var second = c.CreateWindow(@"C:\Two", new WindowBounds(50, 50, 700, 500));
+    c.CreateWindow(@"C:\Untouched", new WindowBounds(90, 90, 700, 500));
+
+    var recorder = new MacroRecorder(c);
+    AssertEqual(0, recorder.ChangedWindows().Count, "Nothing was done yet");
+    c.AttachWindows(new[] { first.Id, second.Id }, WorkspaceLayoutKind.Horizontal);
+    var place = new WindowBounds(10, 700, 600, 400);
+    c.CreateWindow(@"C:\Three", place);
+    var items = recorder.ChangedWindows();
+    AssertEqual(2, items.Count, "One group and one window changed");
+    AssertEqual(2, items[0].Directories.Count, "The group holds both folders");
+    AssertEqual(WorkspaceLayoutKind.Horizontal, items[0].Layout, "Layout recorded");
+    AssertEqual(place, items[1].Bounds, "Place recorded");
+
+    var macro = new SavedMacro { Name = "Work", Items = items };
+    c.AddMacro(macro);
+    c.AddMacro(new SavedMacro { Name = "Empty", Items = [new MacroItem { Directories = null! }, null!] });
+    c.HiddenTools.Add("RecordButton");
+    AssertTrue(c.Rename(macro.Id, " Render ") && !c.Rename(macro.Id, "  "), "Renames, but not to nothing");
+
+    var path = Path.Combine(Path.GetTempPath(), $"fw_macros_{Guid.NewGuid():N}.json");
+    try
+    {
+        WorkspaceStorage.Save(c.ToPersistedState(), path);
+        var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
+        AssertEqual(1, loaded.Macros.Count, "The macro without folders is dropped");
+        AssertEqual("Render", loaded.Macros[0].Name, "Name persisted");
+        AssertEqual(place, loaded.Macros[0].Items[1].Bounds, "Place persisted");
+        AssertTrue(loaded.HiddenTools.Contains("RecordButton"), "Hidden buttons persisted");
+    }
+    finally
+    {
+        File.Delete(path);
     }
 }
 

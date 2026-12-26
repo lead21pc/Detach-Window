@@ -87,6 +87,29 @@ public static class WorkspaceStorage
         }
     }
 
+    private static List<SavedMacro> SanitizeMacros(List<SavedMacro> macros)
+    {
+        foreach (var macro in macros.Where(m => m is not null))
+        {
+            macro.Name = string.IsNullOrWhiteSpace(macro.Name) ? "Macro" : macro.Name.Trim();
+            macro.Items = (macro.Items ?? new()).Where(i => i?.Directories is not null).ToList();
+            foreach (var item in macro.Items)
+            {
+                item.Directories = item.Directories
+                    .Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Select(WorkspaceCoordinator.NormalizeDirectory)
+                    .Distinct(PathResolver.Comparer)
+                    .ToList();
+                item.ColumnRatios ??= new();
+                item.RowRatios ??= new();
+            }
+
+            macro.Items.RemoveAll(i => i.Directories.Count == 0);
+        }
+
+        return macros.Where(m => m is { Items.Count: > 0 }).DistinctBy(m => m.Id).ToList();
+    }
+
     private static string ReadAllTextWithRetry(string path)
     {
         for (var attempt = 1; ; attempt++)
@@ -162,6 +185,8 @@ public static class WorkspaceStorage
         state.Windows ??= new();
         state.ActiveGroups ??= new();
         state.SavedPresets ??= new();
+        state.Macros = SanitizeMacros(state.Macros ?? new());
+        state.HiddenTools ??= new();
         state.Hotkeys ??= new();
 
         var validWindows = state.Windows

@@ -6,6 +6,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FolderWorkspace.Core;
 using FolderWorkspace.Platform;
 
@@ -139,6 +140,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         base.OnSizeChanged(e);
         Classes.Set("narrow", e.NewSize.Width < 560);
         Classes.Set("tiny", e.NewSize.Width < 420);
+        Dispatcher.UIThread.Post(ShowEndOfAddress, DispatcherPriority.Background);
     }
 
     // Navigation
@@ -248,8 +250,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private void ShowAddress()
     {
         AddressBox.Text = _state.Directory;
-        // In a narrow pane the end of the path says more than its beginning.
-        AddressBox.CaretIndex = _state.Directory.Length;
+        Dispatcher.UIThread.Post(ShowEndOfAddress, DispatcherPriority.Background);
+    }
+
+    /// <summary>In a narrow pane the end of the path says more than its beginning.</summary>
+    private void ShowEndOfAddress()
+    {
+        if (!AddressBox.IsKeyboardFocusWithin && AddressBox.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is { } text)
+            text.Offset = new Vector(text.Extent.Width, 0);
     }
 
     private void OnAddressKeyDown(object? sender, KeyEventArgs e)
@@ -370,6 +378,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
         var list = ActiveList;
         var selected = Selected;
+        var hadFocus = list.IsKeyboardFocusWithin;
         _isUpdatingItems = true;
         try
         {
@@ -387,6 +396,13 @@ public sealed partial class FolderPane : UserControl, IDisposable
         finally
         {
             _isUpdatingItems = false;
+        }
+
+        // The focus goes away with the row that had it, and then no key would reach the list any more.
+        if (hadFocus && !list.IsKeyboardFocusWithin)
+        {
+            list.UpdateLayout();
+            (Selected is [var first, ..] && list.ContainerFromItem(first) is { } row ? row : (Control)list).Focus();
         }
     }
 

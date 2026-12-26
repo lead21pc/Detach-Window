@@ -87,6 +87,32 @@
       <Setter Property="BoxShadow" Value="0 0 0 2 #8020A0FF"/>
     </Style>
 
+    <Style Selector="Button.tool.recording">
+      <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+    </Style>
+    <Style Selector="Button.tool.recording > Path">
+      <Setter Property="Fill" Value="{StaticResource ErrorBrush}"/>
+    </Style>
+
+    <Style Selector="Button.macro">
+      <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="10,4"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="MaxWidth" Value="180"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Focusable" Value="False"/>
+    </Style>
+    <Style Selector="Button.macro.on">
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button.macro.on /template/ ContentPresenter#PART_ContentPresenter, Button.macro.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SystemAccentColor}"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+
     <Style Selector="TextBox.field">
       <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
       <Setter Property="BorderThickness" Value="0"/>
