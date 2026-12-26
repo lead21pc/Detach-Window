@@ -1,6 +1,6 @@
-using FolderWorkspace.Interop;
+using FoldCall.Interop;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 public static class HotkeyHosts
 {

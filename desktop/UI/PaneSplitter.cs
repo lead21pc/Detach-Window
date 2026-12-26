@@ -5,7 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>
 /// The bar between two parts of a group. It moves these two only, and neither below 15 % of what they share. Close to being in

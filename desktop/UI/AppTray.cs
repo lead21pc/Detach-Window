@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>The icon in the system tray or menu bar, from which folders can be called while no window is open.</summary>
 internal sealed class AppTray : IDisposable
@@ -16,7 +16,7 @@ internal sealed class AppTray : IDisposable
         _icon = new TrayIcon
         {
             Icon = GlassWindow.AppIcon,
-            ToolTipText = "FolderWorkspace",
+            ToolTipText = "FoldCall",
             Menu = new NativeMenu
             {
                 Item("New Folder Window", () => _ = host.OpenNewWindowAsync(null)),

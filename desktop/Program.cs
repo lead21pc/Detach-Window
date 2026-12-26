@@ -1,6 +1,6 @@
 using Avalonia;
 
-namespace FolderWorkspace;
+namespace FoldCall;
 
 internal static class Program
 {

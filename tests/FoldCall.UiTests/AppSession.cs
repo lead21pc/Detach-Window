@@ -3,12 +3,12 @@ using System.Text;
 using System.Text.Json;
 using System.Windows.Automation;
 
-namespace FolderWorkspace.UiTests;
+namespace FoldCall.UiTests;
 
 /// <summary>One run of the app with its own temporary data folder, plus temporary folders to work in.</summary>
 public sealed class AppSession : IDisposable
 {
-    private const string DataDirectoryVariable = "FOLDERWORKSPACE_DATA_DIR";
+    private const string DataDirectoryVariable = "FOLDCALL_DATA_DIR";
 
     private readonly string _exe;
     private readonly List<Action> _cleanup = new();
@@ -95,7 +95,7 @@ public sealed class AppSession : IDisposable
     public AppWindow WaitForWindow(string titleStart)
     {
         var hwnd = Wait.For(
-            () => Windows().FirstOrDefault(h => Native.Title(h).StartsWith(titleStart, StringComparison.Ordinal) && Native.Title(h).EndsWith("FolderWorkspace", StringComparison.Ordinal)),
+            () => Windows().FirstOrDefault(h => Native.Title(h).StartsWith(titleStart, StringComparison.Ordinal) && Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal)),
             h => h != IntPtr.Zero,
             $"a window titled '{titleStart}...'",
             timeoutMs: 20000);

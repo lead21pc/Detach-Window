@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>The few macOS calls that Avalonia does not offer.</summary>
 internal static partial class MacShell

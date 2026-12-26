@@ -4,7 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Lays tiles of one fixed size out in rows, and only creates the ones on screen.</summary>
 public sealed class VirtualizingWrapPanel : VirtualizingPanel

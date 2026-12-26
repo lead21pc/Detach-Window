@@ -1,4 +1,4 @@
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 public enum ShortcutVerdict
 {

@@ -7,10 +7,10 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using FolderWorkspace.Core;
-using FolderWorkspace.Platform;
+using FoldCall.Core;
+using FoldCall.Platform;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>
 /// The content of one folder. It belongs to a folder, not to a window: attaching and detaching move the same pane from

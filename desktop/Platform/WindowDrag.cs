@@ -3,10 +3,10 @@ using System.Runtime.Versioning;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
-using FolderWorkspace.Core;
-using FolderWorkspace.UI;
+using FoldCall.Core;
+using FoldCall.UI;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>
 /// Binds by dragging: with Ctrl held, a window dragged over another one shows where its folders would go, and joins when it

@@ -2,14 +2,14 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>FolderWorkspace</RootNamespace>
-    <AssemblyName>FolderWorkspace</AssemblyName>
-    <Version>0.2.1</Version>
-    <Product>FolderWorkspace</Product>
+    <RootNamespace>FoldCall</RootNamespace>
+    <AssemblyName>FoldCall</AssemblyName>
+    <Version>0.3.0</Version>
+    <Product>FoldCall</Product>
     <Description>Folder windows that gather into one with a click and return to their exact place.</Description>
     <Authors>lead21pc</Authors>
-    <RepositoryUrl>https://github.com/lead21pc/Detach-Window</RepositoryUrl>
-    <ApplicationIcon>..\Assets\FolderWorkspace.ico</ApplicationIcon>
+    <RepositoryUrl>https://github.com/lead21pc/FoldCall</RepositoryUrl>
+    <ApplicationIcon>..\Assets\FoldCall.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
     <Nullable>enable</Nullable>
@@ -25,12 +25,12 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="FolderWorkspace.DesktopTests" />
+    <InternalsVisibleTo Include="FoldCall.DesktopTests" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <Compile Include="..\Interop\*.cs" Link="Interop\%(Filename)%(Extension)" />
-    <AvaloniaResource Include="..\Assets\FolderWorkspace.ico" Link="Assets\FolderWorkspace.ico" />
+    <AvaloniaResource Include="..\Assets\FoldCall.ico" Link="Assets\FoldCall.ico" />
   </ItemGroup>
   <!-- Debug files of the drawing libraries are 100 MB, half of everything that would be published. -->
   <Target Name="LeaveOutNativeSymbols" AfterTargets="ComputeResolvedFilesToPublishList">

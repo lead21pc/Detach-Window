@@ -1,9 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Several folders bound into one window.</summary>
 public sealed class GroupWindow : GlassWindow
@@ -128,7 +128,7 @@ public sealed class GroupWindow : GlassWindow
         if (Coordinator.FindGroup(Id) is not { } group)
             return;
         var folders = group.MemberIds.Select(id => PathResolver.NameOf(Coordinator.FindWindow(id)?.Directory ?? "")).ToList();
-        SetTitle(string.Join("  +  ", folders), $"{group.Name} ({folders.Count} panes) — FolderWorkspace", group.Name);
+        SetTitle(string.Join("  +  ", folders), $"{group.Name} ({folders.Count} panes) — FoldCall", group.Name);
     }
 
     protected override void RecordBounds(WindowBounds bounds, bool maximized)

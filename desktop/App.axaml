@@ -1,6 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="FolderWorkspace.App">
+             x:Class="FoldCall.App">
   <Application.Resources>
     <ResourceDictionary>
       <!-- The theme paints its own title bar behind ours, which would hide the translucent background. -->

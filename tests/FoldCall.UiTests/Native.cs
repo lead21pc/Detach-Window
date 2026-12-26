@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace FolderWorkspace.UiTests;
+namespace FoldCall.UiTests;
 
 public readonly record struct Bounds(int X, int Y, int Width, int Height);
 

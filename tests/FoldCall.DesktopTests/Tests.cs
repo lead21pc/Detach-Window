@@ -5,13 +5,13 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using FolderWorkspace.Core;
-using FolderWorkspace.Interop;
-using FolderWorkspace.Platform;
-using FolderWorkspace.UI;
-using static FolderWorkspace.DesktopTests.Session;
+using FoldCall.Core;
+using FoldCall.Interop;
+using FoldCall.Platform;
+using FoldCall.UI;
+using static FoldCall.DesktopTests.Session;
 
-namespace FolderWorkspace.DesktopTests;
+namespace FoldCall.DesktopTests;
 
 internal static class Tests
 {

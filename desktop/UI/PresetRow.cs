@@ -1,9 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Everything about one preset: name, key, calling and deleting it. In the settings, and on a right click on its button.</summary>
 internal sealed class PresetRow : StackPanel

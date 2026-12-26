@@ -1,11 +1,12 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using FolderWorkspace.Core;
-using FolderWorkspace.Interop;
-using FolderWorkspace.UI;
+using FoldCall.Core;
+using FoldCall.Interop;
+using FoldCall.Platform;
+using FoldCall.UI;
 
-namespace FolderWorkspace;
+namespace FoldCall;
 
 public sealed class App : Application
 {
@@ -17,7 +18,7 @@ public sealed class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
-        Name = "FolderWorkspace";
+        Name = "FoldCall";
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -41,6 +42,8 @@ public sealed class App : Application
         }
 
         _singleInstance = guard;
+        if (WorkspaceStorage.TakeOverOldSettings())
+            StartupLauncher.TakeOverOldEntry();
         var coordinator = WorkspaceCoordinator.FromState(WorkspaceStorage.Load());
         var host = Host = new WindowHost(coordinator, () => _singleInstance?.Dispose());
         // Raised when the system logs off or, on macOS, when the user quits from the menu bar.
@@ -53,12 +56,12 @@ public sealed class App : Application
 
     private static void ReportUnreachableInstance()
     {
-        const string message = "FolderWorkspace is already running but could not be reached.";
+        const string message = "FoldCall is already running but could not be reached.";
         if (OperatingSystem.IsWindows())
         {
             ShellInterop.ShowMessage(
                 message + " If it was started as administrator, exit it from the system tray first, or start this one as administrator too.",
-                "FolderWorkspace");
+                "FoldCall");
         }
         else
         {

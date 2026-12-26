@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using FolderWorkspace.Interop;
+using FoldCall.Interop;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>Remembers the program that the user came from, to give the keyboard back to it. Only Windows allows that.</summary>
 internal static class Foreground

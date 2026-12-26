@@ -8,6 +8,6 @@
     <ApplicationManifest>..\..\desktop\app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\desktop\FolderWorkspace.Desktop.csproj" />
+    <ProjectReference Include="..\..\desktop\FoldCall.Desktop.csproj" />
   </ItemGroup>
 </Project>

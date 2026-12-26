@@ -1,9 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Shows where dragged folders would go. A window of its own, because the dragged window covers the one below.</summary>
 internal sealed class DragHintWindow : Window
@@ -13,7 +13,7 @@ internal sealed class DragHintWindow : Window
 
     public DragHintWindow()
     {
-        Title = "FolderWorkspace drop hint";
+        Title = "FoldCall drop hint";
         WindowDecorations = WindowDecorations.None;
         WindowStartupLocation = WindowStartupLocation.Manual;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];

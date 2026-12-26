@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 /// <summary>
 /// Turns the saved groups, macros and hotkeys of versions before 0.3 into presets. Those versions knew three layouts, all of

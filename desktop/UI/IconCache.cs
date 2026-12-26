@@ -4,10 +4,10 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using FolderWorkspace.Core;
-using FolderWorkspace.Interop;
+using FoldCall.Core;
+using FoldCall.Interop;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Icons and thumbnails from the Windows shell; elsewhere the app's own icons and pictures it can decode.</summary>
 public static class IconCache

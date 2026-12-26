@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 public sealed class GlobalHotkeyHost : IHotkeyHost
 {
@@ -79,7 +79,7 @@ public sealed class GlobalHotkeyHost : IHotkeyHost
     public GlobalHotkeyHost()
     {
         _wndProcDelegate = WndProc;
-        _className = $"FolderWorkspaceHotkeyHost_{Guid.NewGuid():N}";
+        _className = $"FoldCallHotkeyHost_{Guid.NewGuid():N}";
 
         var hInst = GetModuleHandleW(null);
         var wndClass = new WNDCLASSEXW

@@ -6,12 +6,12 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using FolderWorkspace;
-using FolderWorkspace.DesktopTests;
-using FolderWorkspace.UI;
+using FoldCall;
+using FoldCall.DesktopTests;
+using FoldCall.UI;
 
 // Runs the real app inside this process and drives it with real mouse and keyboard input. Usage:
-//   dotnet run --project tests/FolderWorkspace.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag] [--demo <folder>]
+//   dotnet run --project tests/FoldCall.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag] [--demo <folder>]
 // It uses a data folder of its own. Do not touch the computer until it finishes.
 
 string? Option(string name)
@@ -26,7 +26,7 @@ var screenshots = Option("--screenshots") is { } folder ? Directory.CreateDirect
 
 // macOS keeps its temporary folder behind a link; the app shows the folder it was given.
 var root = Directory.CreateTempSubdirectory("fw_desktop_").FullName;
-Environment.SetEnvironmentVariable("FOLDERWORKSPACE_DATA_DIR", Path.Combine(root, "profile"));
+Environment.SetEnvironmentVariable("FOLDCALL_DATA_DIR", Path.Combine(root, "profile"));
 Environment.SetEnvironmentVariable("XDG_DATA_HOME", Path.Combine(root, "share"));
 Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", Path.Combine(root, "config"));
 
@@ -34,7 +34,7 @@ var failed = 0;
 var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown, Args = ["--tray"] };
 var thread = new Thread(() =>
 {
-    FolderWorkspace.Program.BuildAvaloniaApp().SetupWithLifetime(lifetime);
+    FoldCall.Program.BuildAvaloniaApp().SetupWithLifetime(lifetime);
     Dispatcher.UIThread.Post(() => _ = RunAsync());
     lifetime.Start([]);
 });
@@ -48,7 +48,7 @@ if (OperatingSystem.IsWindows())
 }
 else
 {
-    FolderWorkspace.Program.BuildAvaloniaApp().SetupWithLifetime(lifetime);
+    FoldCall.Program.BuildAvaloniaApp().SetupWithLifetime(lifetime);
     Dispatcher.UIThread.Post(() => _ = RunAsync());
     lifetime.Start([]);
 }

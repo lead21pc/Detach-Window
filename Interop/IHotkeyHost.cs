@@ -1,4 +1,4 @@
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 /// <summary>Shortcuts that work while another application has the focus. Keys and modifiers use the Windows codes everywhere.</summary>
 public interface IHotkeyHost : IDisposable
