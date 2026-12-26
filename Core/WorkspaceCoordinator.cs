@@ -33,13 +33,19 @@ public sealed class WorkspaceCoordinator
     private readonly List<FolderWindowState> _windows = new();
     private readonly List<FolderGroupState> _groups = new();
     private readonly List<SavedGroupPreset> _presets = new();
+    private readonly List<SavedMacro> _macros = new();
     private readonly List<HotkeyBinding> _hotkeys = new();
 
     public string Theme { get; set; } = "System";
     public bool InterceptWinE { get; set; }
+    public GlassKind Glass { get; set; } = GlassKind.Blur;
+    public double GlassOpacity { get; set; } = WorkspacePersistedState.DefaultGlassOpacity;
+    public bool ShowHiddenFiles { get; set; } = OperatingSystem.IsWindows();
     public IReadOnlyList<FolderWindowState> Windows => _windows;
     public IReadOnlyList<FolderGroupState> ActiveGroups => _groups;
     public IReadOnlyList<SavedGroupPreset> SavedPresets => _presets;
+    public IReadOnlyList<SavedMacro> Macros => _macros;
+    public HashSet<string> HiddenTools { get; } = new();
     public IReadOnlyList<HotkeyBinding> Hotkeys => _hotkeys;
 
     public static WorkspaceCoordinator FromState(WorkspacePersistedState state)
@@ -47,11 +53,16 @@ public sealed class WorkspaceCoordinator
         var coordinator = new WorkspaceCoordinator
         {
             Theme = state.Theme is "Light" or "Dark" ? state.Theme : "System",
-            InterceptWinE = state.InterceptWinE
+            InterceptWinE = state.InterceptWinE,
+            Glass = state.Glass,
+            GlassOpacity = state.GlassOpacity,
+            ShowHiddenFiles = state.ShowHiddenFiles
         };
         coordinator._windows.AddRange(state.Windows);
         coordinator._groups.AddRange(state.ActiveGroups);
         coordinator._presets.AddRange(state.SavedPresets);
+        coordinator._macros.AddRange(state.Macros);
+        coordinator.HiddenTools.UnionWith(state.HiddenTools);
         coordinator._hotkeys.AddRange(state.Hotkeys);
         return coordinator;
     }
@@ -60,9 +71,14 @@ public sealed class WorkspaceCoordinator
     {
         Theme = Theme,
         InterceptWinE = InterceptWinE,
+        Glass = Glass,
+        GlassOpacity = GlassOpacity,
+        ShowHiddenFiles = ShowHiddenFiles,
         Windows = _windows.ToList(),
         ActiveGroups = _groups.ToList(),
         SavedPresets = _presets.ToList(),
+        Macros = _macros.ToList(),
+        HiddenTools = HiddenTools.ToList(),
         Hotkeys = _hotkeys.ToList()
     };
 
@@ -327,7 +343,7 @@ public sealed class WorkspaceCoordinator
         var distinctDirs = directories
             .Where(d => !string.IsNullOrWhiteSpace(d))
             .Select(NormalizeDirectory)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(PathResolver.Comparer)
             .ToList();
 
         if (distinctDirs.Count < 2)
@@ -381,7 +397,7 @@ public sealed class WorkspaceCoordinator
             g.MemberIds.Count == normalizedDirectories.Count &&
             g.MemberIds
                 .Select(id => NormalizeDirectory(FindWindow(id)?.Directory ?? string.Empty))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+                .ToHashSet(PathResolver.Comparer)
                 .SetEquals(normalizedDirectories));
     }
 
@@ -422,7 +438,7 @@ public sealed class WorkspaceCoordinator
         var cleanDirs = directories
             .Where(d => !string.IsNullOrWhiteSpace(d))
             .Select(NormalizeDirectory)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(PathResolver.Comparer)
             .ToList();
 
         if (cleanDirs.Count < 2)
@@ -455,6 +471,33 @@ public sealed class WorkspaceCoordinator
     {
         var preset = _presets.FirstOrDefault(p => p.Id == presetId);
         return preset is not null && _presets.Remove(preset);
+    }
+
+    public void AddMacro(SavedMacro macro) => _macros.Add(macro);
+
+    public void DeleteMacro(Guid macroId) => _macros.RemoveAll(m => m.Id == macroId);
+
+    /// <summary>Renames a macro or a preset. Two presets cannot share a name, because saving looks them up by it.</summary>
+    public bool Rename(Guid macroOrPresetId, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return false;
+
+        if (_macros.Find(m => m.Id == macroOrPresetId) is { } macro)
+        {
+            macro.Name = name;
+            return true;
+        }
+
+        if (_presets.Find(p => p.Id == macroOrPresetId) is not { } preset ||
+            _presets.Any(p => p != preset && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        preset.Name = name;
+        return true;
     }
 
     public void AddOrUpdateHotkey(HotkeyBinding binding)
@@ -499,7 +542,7 @@ public sealed class WorkspaceCoordinator
         {
             var full = Path.GetFullPath(trimmed);
             var root = Path.GetPathRoot(full);
-            if (!string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(full, root, PathResolver.Comparison))
                 full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             return full;
         }
@@ -513,7 +556,7 @@ public sealed class WorkspaceCoordinator
     {
         if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
             return false;
-        return string.Equals(NormalizeDirectory(a), NormalizeDirectory(b), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(NormalizeDirectory(a), NormalizeDirectory(b), PathResolver.Comparison);
     }
 
     private void RemoveFromExistingGroups(
@@ -594,7 +637,7 @@ public sealed class WorkspaceCoordinator
         return result;
     }
 
-    private static WindowBounds ComputeDefaultWindowBounds(int index)
+    public static WindowBounds ComputeDefaultWindowBounds(int index)
     {
         var offset = (index % 6) * 36;
         return new WindowBounds(100 + offset, 80 + offset, 900, 620);

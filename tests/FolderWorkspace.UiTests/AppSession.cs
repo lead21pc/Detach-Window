@@ -8,7 +8,6 @@ namespace FolderWorkspace.UiTests;
 /// <summary>One run of the app with its own temporary data folder, plus temporary folders to work in.</summary>
 public sealed class AppSession : IDisposable
 {
-    private const string WindowClass = "WinUIDesktopWin32WindowClass";
     private const string DataDirectoryVariable = "FOLDERWORKSPACE_DATA_DIR";
 
     private readonly string _exe;
@@ -79,12 +78,16 @@ public sealed class AppSession : IDisposable
         return Process.Start(info)!;
     }
 
-    public List<IntPtr> Windows() => Native.TopLevelWindows(WindowClass, _process!.Id);
+    public List<IntPtr> Windows() => Native.TopLevelWindows(IsAppWindow, _process!.Id);
+
+    // The first name belongs to the WinUI version, the second to the Avalonia version.
+    private static bool IsAppWindow(string className) =>
+        className == "WinUIDesktopWin32WindowClass" || className.StartsWith("Avalonia-", StringComparison.Ordinal);
 
     public AppWindow WaitForWindow(string titleStart)
     {
         var hwnd = Wait.For(
-            () => Windows().FirstOrDefault(h => Native.Title(h).StartsWith(titleStart, StringComparison.Ordinal)),
+            () => Windows().FirstOrDefault(h => Native.Title(h).StartsWith(titleStart, StringComparison.Ordinal) && Native.Title(h).EndsWith("FolderWorkspace", StringComparison.Ordinal)),
             h => h != IntPtr.Zero,
             $"a window titled '{titleStart}...'",
             timeoutMs: 20000);
@@ -225,10 +228,11 @@ public sealed class AppWindow(IntPtr hwnd, int processId)
         Native.Press(chord);
     }
 
-    public void Click(string id)
+    /// <summary>Clicks the first of these that exists; the two versions of the app name some buttons differently.</summary>
+    public void Click(params string[] ids)
     {
-        var element = Find(id);
-        Wait.Until(() => element.Current.IsEnabled, $"'{id}' to be enabled");
+        var element = Find(ids);
+        Wait.Until(() => element.Current.IsEnabled, $"'{ids[0]}' to be enabled");
         ((InvokePattern)element.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     }
 
@@ -260,17 +264,21 @@ public sealed class AppWindow(IntPtr hwnd, int processId)
     }
 
     /// <summary>Looks in this window first, then in the app's flyouts, which are windows of their own.</summary>
-    private AutomationElement Find(string id) => Wait.For(
-        () => Element.FindFirst(TreeScope.Descendants, ById(id)) ??
+    private AutomationElement Find(params string[] ids) => Wait.For(
+        () => Element.FindFirst(TreeScope.Descendants, ById(ids)) ??
               AutomationElement.RootElement
                   .FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, processId))
                   .Cast<AutomationElement>()
-                  .Select(w => w.FindFirst(TreeScope.Descendants, ById(id)))
+                  .Select(w => w.FindFirst(TreeScope.Descendants, ById(ids)))
                   .FirstOrDefault(e => e is not null),
         e => e is not null,
-        $"control '{id}'")!;
+        $"control '{string.Join("' or '", ids)}'")!;
 
-    private static PropertyCondition ById(string id) => new(AutomationElement.AutomationIdProperty, id);
+    private static Condition ById(params string[] ids)
+    {
+        var conditions = ids.Select(id => new PropertyCondition(AutomationElement.AutomationIdProperty, id)).ToArray<Condition>();
+        return conditions.Length == 1 ? conditions[0] : new OrCondition(conditions);
+    }
 
     private static List<string> TextsIn(AutomationElement element) => element
         .FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))

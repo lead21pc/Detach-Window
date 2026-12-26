@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace FolderWorkspace.Interop;
 
-public sealed class GlobalHotkeyHost : IDisposable
+public sealed class GlobalHotkeyHost : IHotkeyHost
 {
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;

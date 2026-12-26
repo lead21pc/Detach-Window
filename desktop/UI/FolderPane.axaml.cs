@@ -1,0 +1,865 @@
+using System.Collections.ObjectModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using FolderWorkspace.Core;
+using FolderWorkspace.Platform;
+
+namespace FolderWorkspace.UI;
+
+/// <summary>
+/// The content of one folder. It belongs to a folder, not to a window: attaching and detaching move the same pane from
+/// one window to another.
+/// </summary>
+public sealed partial class FolderPane : UserControl, IDisposable
+{
+    public const SortField ByName = SortField.Name;
+    public const SortField ByDate = SortField.ModifiedUtc;
+    public const SortField ByType = SortField.Type;
+    public const SortField BySize = SortField.Size;
+
+    private const double DragThreshold = 5;
+
+    private readonly WorkspaceCoordinator _coordinator;
+    private readonly WindowHost _host;
+    private readonly FolderWindowState _state;
+    private readonly FolderWatcher _watcher = new();
+    private readonly Stack<string> _backStack = new();
+    private readonly Stack<string> _forwardStack = new();
+    private readonly ObservableCollection<FileEntryViewModel> _visibleItems = new();
+
+    private readonly Button _backButton = Icons.Button("BackButton", "Back", Icons.Back);
+    private readonly Button _forwardButton = Icons.Button("ForwardButton", "Forward", Icons.Forward);
+    private readonly Button _upButton = Icons.Button("UpButton", "Up", Icons.Up);
+    private readonly Button _viewButton = Icons.Button("ViewToggleButton", "Switch between details and icons", Icons.Details);
+    private readonly Button _detachButton = Icons.Button("DetachPaneButton", "Detach: this folder returns to its place", Icons.Detach);
+    private readonly Button _closeButton = Icons.Button("ClosePaneButton", "Close this folder", Icons.Close);
+
+    private GlassWindow? _window;
+    private List<FileEntry> _allEntries = new();
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource _iconCts = new();
+    private PointerPressedEventArgs? _press;
+    private FileEntryViewModel? _selectOnRelease;
+    private bool _enterDown;
+    private bool _statusShowsOperation;
+    private bool _isUpdatingItems;
+    private bool _isLoading;
+    private bool _reloadRequested;
+    private int _navigationId;
+    private bool _disposed;
+
+    public FolderPane(Guid windowId, WorkspaceCoordinator coordinator, WindowHost host)
+    {
+        InitializeComponent();
+        WindowId = windowId;
+        _coordinator = coordinator;
+        _host = host;
+        _state = coordinator.FindWindow(windowId) ?? throw new ArgumentException("Unknown folder window.", nameof(windowId));
+
+        BuildTools();
+        foreach (var list in new[] { DetailsListView, IconsListView })
+            SetUpList(list);
+        foreach (var header in ((DockPanel)DetailsHeader.Child!).Children.OfType<Button>())
+            header.Click += (_, _) => SortBy((SortField)header.Tag!);
+
+        AddressBox.KeyDown += OnAddressKeyDown;
+        AddressBox.LostFocus += (_, _) => ShowAddress();
+        FilterBox.TextChanged += (_, _) => ApplyFilterAndSort();
+        CloseErrorButton.Click += (_, _) => ErrorBar.IsVisible = false;
+        KeyDown += OnPaneKeyDown;
+
+        DragDrop.SetAllowDrop(this, true);
+        DragDrop.AddDragOverHandler(this, OnDragOver);
+        DragDrop.AddDropHandler(this, OnDrop);
+
+        _watcher.DirectoryChanged += (_, changed) => Dispatcher.UIThread.Post(() => OnDirectoryChanged(changed));
+        ApplyViewMode();
+        _ = LoadAsync(preserveFilter: false);
+    }
+
+    public Guid WindowId { get; }
+
+    public IReadOnlyList<FileEntryViewModel> VisibleItems => _visibleItems;
+
+    private ListBox ActiveList => _state.ViewMode == PaneViewMode.Icons ? IconsListView : DetailsListView;
+
+    private List<FileEntryViewModel> Selected => ActiveList.SelectedItems!.OfType<FileEntryViewModel>().ToList();
+
+    private void BuildTools()
+    {
+        _backButton.Click += (_, _) => GoBack();
+        _forwardButton.Click += (_, _) => GoForward();
+        _upButton.Click += (_, _) => GoUp();
+        _viewButton.Click += (_, _) => ToggleView();
+        _detachButton.Click += (_, _) => _host.DetachMember(WindowId);
+        _closeButton.Click += (_, _) => _host.ClosePane(WindowId);
+        NavTools.Children.AddRange([_backButton, _forwardButton, _upButton]);
+        PaneTools.Children.AddRange([_viewButton, _detachButton, _closeButton]);
+    }
+
+    private void SetUpList(ListBox list)
+    {
+        list.ItemsSource = _visibleItems;
+        list.SelectionChanged += (_, _) =>
+        {
+            if (!_isUpdatingItems)
+                ReportSelection();
+        };
+        list.ContainerPrepared += (_, e) => LoadIcon(e.Container.DataContext as FileEntryViewModel ?? _visibleItems.ElementAtOrDefault(e.Index), list);
+        list.DoubleTapped += (_, e) =>
+        {
+            if (EntryAt(e.Source) is { } entry)
+                Open(entry);
+        };
+        list.ContextRequested += OnContextRequested;
+        list.AddHandler(KeyDownEvent, OnListKeyDown, RoutingStrategies.Tunnel);
+        list.AddHandler(KeyUpEvent, (_, e) => _enterDown &= e.Key != Key.Enter, RoutingStrategies.Tunnel);
+        list.LostFocus += (_, _) => _enterDown = false;
+        list.AddHandler(PointerPressedEvent, OnListPressed, RoutingStrategies.Tunnel);
+        list.AddHandler(PointerMovedEvent, OnListPointerMoved, RoutingStrategies.Tunnel);
+        list.AddHandler(PointerReleasedEvent, OnListReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    /// <summary>Tells the pane which window it is in now, and its number if that is a group.</summary>
+    public void SetHost(GlassWindow window, int? slot)
+    {
+        _window = window;
+        SlotBadge.IsVisible = _detachButton.IsVisible = _closeButton.IsVisible = slot is not null;
+        SlotText.Text = $"{slot}";
+        ReportSelection();
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        Classes.Set("narrow", e.NewSize.Width < 560);
+        Classes.Set("tiny", e.NewSize.Width < 420);
+        Classes.Set("sliver", e.NewSize.Width < 320);
+        Dispatcher.UIThread.Post(ShowEndOfAddress, DispatcherPriority.Background);
+    }
+
+    // Navigation
+
+    private enum HistoryStep
+    {
+        New,
+        Back,
+        Forward
+    }
+
+    private void GoBack()
+    {
+        if (_backStack.TryPeek(out var previous))
+            NavigateTo(previous, HistoryStep.Back);
+    }
+
+    private void GoForward()
+    {
+        if (_forwardStack.TryPeek(out var next))
+            NavigateTo(next, HistoryStep.Forward);
+    }
+
+    private void GoUp()
+    {
+        if (Directory.GetParent(_state.Directory) is { } parent)
+            NavigateTo(parent.FullName);
+    }
+
+    public void NavigateTo(string directory) => NavigateTo(directory, HistoryStep.New);
+
+    private void NavigateTo(string directory, HistoryStep step) => Run(() => NavigateAsync(directory, step));
+
+    private async Task NavigateAsync(string directory, HistoryStep step)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+            return;
+
+        var normalized = WorkspaceCoordinator.NormalizeDirectory(directory);
+        var navigation = ++_navigationId;
+
+        // An unreachable network path can take many seconds to answer, so never ask on the UI thread.
+        var check = Task.Run(() => Directory.Exists(normalized));
+        if (await Task.WhenAny(check, Task.Delay(300)) != check && navigation == _navigationId && !_disposed)
+            ReportStatus($"Opening {normalized}...");
+        var exists = await check;
+
+        // The user went somewhere else, or closed the pane, while this was pending.
+        if (navigation != _navigationId || _disposed)
+            return;
+
+        if (!exists)
+        {
+            // Drop the dead entry, otherwise Back and Forward would stay stuck on it.
+            if (step == HistoryStep.Back)
+                _backStack.TryPop(out _);
+            else if (step == HistoryStep.Forward)
+                _forwardStack.TryPop(out _);
+
+            UpdateNavButtons();
+            ShowAddress();
+            ReportError($"Directory not found: {normalized}");
+            return;
+        }
+
+        RecordHistory(_state.Directory, normalized, step);
+        ErrorBar.IsVisible = false;
+        var hadFocus = ActiveList.IsKeyboardFocusWithin || AddressBox.IsKeyboardFocusWithin;
+        _coordinator.NavigateWindow(WindowId, normalized);
+        _host.OnNavigated(WindowId);
+        await LoadAsync(preserveFilter: false);
+        // The focused row is gone; without this the keyboard would stop working in the list.
+        if (hadFocus && !_disposed)
+            ActiveList.Focus();
+    }
+
+    private void RecordHistory(string current, string next, HistoryStep step)
+    {
+        switch (step)
+        {
+            case HistoryStep.Back:
+                _backStack.TryPop(out _);
+                _forwardStack.Push(current);
+                break;
+
+            case HistoryStep.Forward:
+                _forwardStack.TryPop(out _);
+                _backStack.Push(current);
+                break;
+
+            default:
+                if (WorkspaceCoordinator.PathsEqual(current, next))
+                    return;
+                _backStack.Push(current);
+                _forwardStack.Clear();
+                break;
+        }
+    }
+
+    private void UpdateNavButtons()
+    {
+        _backButton.IsEnabled = _backStack.Count > 0;
+        _forwardButton.IsEnabled = _forwardStack.Count > 0;
+        _upButton.IsEnabled = Directory.GetParent(_state.Directory) is not null;
+    }
+
+    private void ShowAddress()
+    {
+        AddressBox.Text = _state.Directory;
+        Dispatcher.UIThread.Post(ShowEndOfAddress, DispatcherPriority.Background);
+    }
+
+    /// <summary>In a narrow pane the end of the path says more than its beginning.</summary>
+    private void ShowEndOfAddress()
+    {
+        if (!AddressBox.IsKeyboardFocusWithin && AddressBox.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is { } text)
+            text.Offset = new Vector(text.Extent.Width, 0);
+    }
+
+    private void OnAddressKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+            return;
+        e.Handled = true;
+        NavigateTo(PathResolver.ToAbsolute(AddressBox.Text ?? string.Empty, _state.Directory));
+    }
+
+    // Loading
+
+    private void OnDirectoryChanged(string changed)
+    {
+        if (_disposed || !WorkspaceCoordinator.PathsEqual(_state.Directory, changed))
+            return;
+
+        // Restarting a load on every change would keep a slow folder from ever finishing.
+        if (_isLoading)
+            _reloadRequested = true;
+        else
+            _ = LoadAsync(preserveFilter: true, keepOperationStatus: true);
+    }
+
+    private Task RefreshAsync() => LoadAsync(preserveFilter: true);
+
+    private async Task LoadAsync(bool preserveFilter, bool keepOperationStatus = false)
+    {
+        if (_disposed)
+            return;
+
+        _loadCts?.Cancel();
+        var loadCts = _loadCts = new CancellationTokenSource();
+        var ct = loadCts.Token;
+        var directory = _state.Directory;
+        _isLoading = true;
+        _reloadRequested = false;
+
+        // A refresh in the background must not replace what the user is typing.
+        if (!preserveFilter || !AddressBox.IsKeyboardFocusWithin)
+            ShowAddress();
+        if (!preserveFilter)
+            FilterBox.Text = string.Empty;
+        UpdateNavButtons();
+
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                // Watch first, so a change made during enumeration is not missed.
+                _watcher.Watch(directory, ct);
+                return FileOperationService.EnumerateDirectoryAsync(directory, ct);
+            }, ct);
+            if (ct.IsCancellationRequested || _disposed)
+                return;
+
+            _allEntries = result.Entries.ToList();
+            if (string.IsNullOrEmpty(result.ErrorMessage))
+            {
+                ApplyFilterAndSort(keepOperationStatus);
+                return;
+            }
+
+            _visibleItems.Clear();
+            ShowEmptyText(result.ErrorMessage);
+            SetStatus(result.ErrorMessage, isOperation: false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            // A newer load has taken over if the token source was replaced.
+            if (ReferenceEquals(_loadCts, loadCts))
+            {
+                _isLoading = false;
+                if (_reloadRequested && !_disposed)
+                    _ = LoadAsync(preserveFilter: true, keepOperationStatus: true);
+            }
+        }
+    }
+
+    public void ApplyFilterAndSort() => ApplyFilterAndSort(keepOperationStatus: false);
+
+    private void ApplyFilterAndSort(bool keepOperationStatus)
+    {
+        var sorted = FileOperationService.FilterAndSort(
+            _allEntries, FilterBox.Text, _state.SortField, _state.SortAscending, _coordinator.ShowHiddenFiles);
+        UpdateVisibleItems(sorted);
+        if (_visibleItems.Count > 0)
+            EmptyText.IsVisible = false;
+        else
+            ShowEmptyText(string.IsNullOrWhiteSpace(FilterBox.Text) ? "This folder is empty." : "No matching items.");
+
+        if (!(keepOperationStatus && _statusShowsOperation))
+            ReportSelection();
+        ReloadIcons();
+    }
+
+    private void ShowEmptyText(string text)
+    {
+        EmptyText.Text = text;
+        EmptyText.IsVisible = true;
+    }
+
+    private void UpdateVisibleItems(IReadOnlyList<FileEntry> entries)
+    {
+        var reusable = _visibleItems.ToDictionary(vm => vm.FullPath, StringComparer.Ordinal);
+        var desired = new List<FileEntryViewModel>(entries.Count);
+        foreach (var entry in entries)
+        {
+            if (reusable.Remove(entry.FullPath, out var vm) && vm.IsDirectory == entry.IsDirectory)
+                vm.Update(entry);
+            else
+                vm = new FileEntryViewModel(entry);
+            desired.Add(vm);
+        }
+
+        var list = ActiveList;
+        var selected = Selected;
+        var hadFocus = list.IsKeyboardFocusWithin;
+        _isUpdatingItems = true;
+        try
+        {
+            ListReconciler.Reconcile(_visibleItems, desired);
+
+            // Rows that had to move were removed and inserted again, which drops their selection.
+            if (selected.Count > 0)
+            {
+                var present = desired.ToHashSet();
+                present.ExceptWith(Selected);
+                foreach (var vm in selected.Where(present.Contains))
+                    list.SelectedItems!.Add(vm);
+            }
+        }
+        finally
+        {
+            _isUpdatingItems = false;
+        }
+
+        // The focus goes away with the row that had it, and then no key would reach the list any more.
+        if (hadFocus && !list.IsKeyboardFocusWithin)
+        {
+            list.UpdateLayout();
+            (Selected is [var first, ..] && list.ContainerFromItem(first) is { } row ? row : (Control)list).Focus();
+        }
+    }
+
+    private void ReloadIcons()
+    {
+        _iconCts.Cancel();
+        _iconCts = new CancellationTokenSource();
+        var list = ActiveList;
+        foreach (var container in list.GetRealizedContainers())
+            LoadIcon(container.DataContext as FileEntryViewModel, list);
+    }
+
+    /// <summary>Only rows that are on screen ask for their icon.</summary>
+    private async void LoadIcon(FileEntryViewModel? vm, ListBox list)
+    {
+        if (vm is null || _disposed || list != ActiveList)
+            return;
+
+        var thumbnail = list == IconsListView;
+        var size = (int)((thumbnail ? 72 : 18) * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1));
+        var ct = _iconCts.Token;
+        try
+        {
+            if (await IconCache.GetAsync(vm.Entry, size, thumbnail, ct) is { } icon && !ct.IsCancellationRequested)
+                vm.Icon = icon;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    // View
+
+    private void ApplyViewMode()
+    {
+        var details = _state.ViewMode == PaneViewMode.Details;
+        DetailsHeader.IsVisible = DetailsListView.IsVisible = details;
+        IconsListView.IsVisible = !details;
+        ((Avalonia.Controls.Shapes.Path)_viewButton.Content!).Data = details ? Icons.Tiles : Icons.Details;
+    }
+
+    private void ToggleView()
+    {
+        var selected = Selected;
+        ActiveList.SelectedItems!.Clear();
+        _state.ViewMode = _state.ViewMode == PaneViewMode.Details ? PaneViewMode.Icons : PaneViewMode.Details;
+        ApplyViewMode();
+        foreach (var vm in selected)
+            ActiveList.SelectedItems!.Add(vm);
+        ReloadIcons();
+        _host.SaveState();
+    }
+
+    private void SortBy(SortField field)
+    {
+        _state.SortAscending = _state.SortField != field || !_state.SortAscending;
+        _state.SortField = field;
+        ApplyFilterAndSort();
+        _host.SaveState();
+    }
+
+    // Mouse: a press on a selected row keeps the whole selection, so it can be dragged.
+
+    private static FileEntryViewModel? EntryAt(object? source) => (source as StyledElement)?.DataContext as FileEntryViewModel;
+
+    private void OnListPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _press = null;
+        _selectOnRelease = null;
+        if (EntryAt(e.Source) is not { } entry || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+
+        _press = e;
+        var list = (ListBox)sender!;
+        if (e.KeyModifiers != KeyModifiers.None || list.SelectedItems!.Count < 2 || !list.SelectedItems.Contains(entry))
+            return;
+
+        _selectOnRelease = entry;
+        list.ContainerFromItem(entry)?.Focus();
+        e.Handled = true;
+    }
+
+    private void OnListPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_press is not { } press)
+            return;
+
+        var distance = e.GetPosition(this) - press.GetPosition(this);
+        if (Math.Abs(distance.X) < DragThreshold && Math.Abs(distance.Y) < DragThreshold)
+            return;
+
+        _press = null;
+        _selectOnRelease = null;
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (paths.Count > 0 && TopLevel.GetTopLevel(this) is { } top)
+            Run(() => FileTransfer.DragAsync(top, press, paths));
+    }
+
+    private void OnListReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _press = null;
+        if (_selectOnRelease is { } entry)
+            ((ListBox)sender!).SelectedItem = entry;
+        _selectOnRelease = null;
+    }
+
+    private void Open(FileEntryViewModel entry)
+    {
+        if (entry.IsDirectory)
+            NavigateTo(entry.FullPath);
+        else
+            Run(() => ReportFailureAsync(() => FileOperationService.OpenDefault(entry.FullPath, out var error) ? null : error));
+    }
+
+    private async Task ReportFailureAsync(Func<string?> action)
+    {
+        if (await Task.Run(action) is { } error)
+            ReportError(error);
+    }
+
+    // Keyboard
+
+    private void OnListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None)
+            return;
+
+        e.Handled = true;
+        // Holding the key must not open the file again and again.
+        if (!_enterDown && ActiveList.SelectedItem is FileEntryViewModel entry)
+            Open(entry);
+        _enterDown = true;
+    }
+
+    private void OnPaneKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || e.Source is TextBox)
+            return;
+
+        // Cmd on a Mac, Ctrl elsewhere.
+        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        Func<Task>? action = (e.Key, e.KeyModifiers) switch
+        {
+            (Key.F5, KeyModifiers.None) => RefreshAsync,
+            (Key.F2, KeyModifiers.None) => RenameSelectedAsync,
+            (Key.Delete, KeyModifiers.None) => DeleteSelectedAsync,
+            (Key.Back, var m) when m == command && OperatingSystem.IsMacOS() => DeleteSelectedAsync,
+            (Key.C, var m) when m == command => () => CopySelectedAsync(cut: false),
+            (Key.X, var m) when m == command => () => CopySelectedAsync(cut: true),
+            (Key.V, var m) when m == command => PasteAsync,
+            (Key.A, var m) when m == command => SelectAllAsync,
+            (Key.N, var m) when m == (command | KeyModifiers.Shift) => CreateFolderAsync,
+            _ => null
+        };
+
+        if (action is not null)
+            Run(action);
+        else if (e.Key == Key.Back && e.KeyModifiers == KeyModifiers.None)
+            GoUp();
+        else
+            return;
+        e.Handled = true;
+    }
+
+    private void OnContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        var list = (ListBox)sender!;
+        if (EntryAt(e.Source) is { } clicked && !list.SelectedItems!.Contains(clicked))
+            list.SelectedItem = clicked;
+
+        e.Handled = true;
+        BuildMenu().ShowAt(list, showAtPointer: e.TryGetPosition(list, out _));
+    }
+
+    private MenuFlyout BuildMenu()
+    {
+        var selected = Selected;
+        var command = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
+        var manager = OperatingSystem.IsWindows() ? "Explorer" : OperatingSystem.IsMacOS() ? "Finder" : "File Manager";
+        var menu = new MenuFlyout();
+
+        void Add(string text, string? keys, Func<Task> action)
+        {
+            var item = new MenuItem { Header = text, InputGesture = null };
+            if (keys is not null)
+                item.Header = $"{text} ({keys})";
+            item.Click += (_, _) => Run(action);
+            menu.Items.Add(item);
+        }
+
+        if (selected.Count == 1)
+        {
+            Add("Open", null, () =>
+            {
+                Open(selected[0]);
+                return Task.CompletedTask;
+            });
+        }
+
+        Add($"Open in {manager}", null, ShowInFileManagerAsync);
+        menu.Items.Add(new Separator());
+        if (selected.Count > 0)
+        {
+            Add("Copy", $"{command}+C", () => CopySelectedAsync(cut: false));
+            Add("Cut", $"{command}+X", () => CopySelectedAsync(cut: true));
+        }
+
+        Add("Paste", $"{command}+V", PasteAsync);
+        if (selected.Count == 1)
+            Add("Rename", "F2", RenameSelectedAsync);
+        if (selected.Count > 0)
+        {
+            Add(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash", "Del", DeleteSelectedAsync);
+            Add("Copy Path", null, CopyPathsAsync);
+        }
+
+        menu.Items.Add(new Separator());
+        Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
+        Add("Go to Folder...", null, ChooseFolderAsync);
+        Add("Refresh", "F5", RefreshAsync);
+        return menu;
+    }
+
+    // File operations
+
+    /// <summary>Runs an action started by the user; whatever goes wrong is shown in the pane.</summary>
+    private async void Run(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex.Message);
+        }
+    }
+
+    private Task ShowInFileManagerAsync()
+    {
+        var selected = Selected;
+        var selectItem = selected.Count == 1;
+        var path = selectItem ? selected[0].FullPath : _state.Directory;
+        return ReportFailureAsync(() => FileOperationService.OpenInExplorer(path, selectItem, out var error) ? null : error);
+    }
+
+    private async Task ChooseFolderAsync()
+    {
+        if (await PickFolderAsync(TopLevel.GetTopLevel(this)) is { } folder)
+            NavigateTo(folder);
+    }
+
+    /// <summary>Lets the user choose a folder in the system's own dialog. Null when cancelled.</summary>
+    public static async Task<string?> PickFolderAsync(TopLevel? top) =>
+        top is null ? null : (await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions())).FirstOrDefault()?.TryGetLocalPath();
+
+    private async Task CopySelectedAsync(bool cut)
+    {
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (paths.Count == 0 || TopLevel.GetTopLevel(this) is not { } top)
+            return;
+
+        var count = await FileTransfer.CopyAsync(top, paths, cut);
+        ReportStatus($"{(cut ? "Cut" : "Copied")} {count} item(s) to clipboard.");
+    }
+
+    private async Task CopyPathsAsync()
+    {
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        await TopLevel.GetTopLevel(this)!.Clipboard!.SetTextAsync(string.Join(Environment.NewLine, paths));
+        ReportStatus($"Copied {paths.Count} path(s).");
+    }
+
+    private async Task PasteAsync()
+    {
+        var target = _state.Directory;
+        var (paths, cut) = await FileTransfer.PasteAsync(TopLevel.GetTopLevel(this)!);
+        if (paths.Count > 0)
+            await TransferAsync(paths, target, cut, string.Empty);
+    }
+
+    private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
+    {
+        ErrorBar.IsVisible = false;
+        var result = move
+            ? await FileOperationService.MoveItemsAsync(paths, target, CancellationToken.None)
+            : await FileOperationService.CopyItemsAsync(paths, target, CancellationToken.None);
+
+        await RefreshAsync();
+        var summary = $"{(move ? "Moved" : "Copied")} {result.SucceededCount} item(s){where}";
+        if (result.Errors.Count == 0)
+            ReportStatus($"{summary}.");
+        else
+            ReportError(FileOperationService.SummarizeErrors(result.Errors), $"{summary}, with {result.Errors.Count} problem(s)");
+    }
+
+    private async Task RenameSelectedAsync()
+    {
+        if (Selected is not [var target] || _window is null)
+            return;
+
+        var dot = target.IsDirectory ? -1 : target.Name.LastIndexOf('.');
+        var name = await Dialogs.AskTextAsync(_window, "Rename", target.Name, dot > 0 ? dot : target.Name.Length, "Rename");
+        if (name is null)
+            return;
+
+        var (newPath, error) = await Task.Run(() =>
+            (FileOperationService.RenameItem(target.FullPath, name, out var path, out var err) ? path : null, err));
+        if (newPath is null)
+        {
+            ReportError(error ?? "Rename failed.");
+            return;
+        }
+
+        await RefreshAsync();
+        Select(newPath);
+        ReportStatus($"Renamed '{target.Name}' to '{name.Trim()}'.");
+    }
+
+    private async Task CreateFolderAsync()
+    {
+        var parent = _state.Directory;
+        var (created, error) = await Task.Run(() =>
+            (FileOperationService.CreateNewFolder(parent, "New folder", out var path, out var err) ? path : null, err));
+        if (created is null)
+        {
+            ReportError(error ?? "Could not create folder.");
+            return;
+        }
+
+        await RefreshAsync();
+        Select(created);
+        ReportStatus($"Created '{Path.GetFileName(created)}'.");
+    }
+
+    private Task SelectAllAsync()
+    {
+        ActiveList.SelectAll();
+        return Task.CompletedTask;
+    }
+
+    private void Select(string path)
+    {
+        if (_visibleItems.FirstOrDefault(vm => vm.FullPath == path) is not { } entry)
+            return;
+        ActiveList.SelectedItem = entry;
+        ActiveList.ScrollIntoView(entry);
+        ActiveList.ContainerFromItem(entry)?.Focus();
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (paths.Count == 0 || _window is null)
+            return;
+
+        if (await Task.Run(() => paths.Any(Trash.MayDeleteForGood)) &&
+            !await Dialogs.ConfirmAsync(
+                _window,
+                "Confirm Delete",
+                "One or more selected items are on a removable or network drive and may be permanently deleted instead of moved to the Recycle Bin. Continue?",
+                "Delete"))
+        {
+            return;
+        }
+
+        ErrorBar.IsVisible = false;
+        var owner = _window.Handle;
+        var (deleted, error) = await Task.Run(() => (Trash.TryMove(paths, owner, out var err), err));
+        await RefreshAsync();
+        if (deleted)
+            ReportStatus($"Deleted {paths.Count} item(s).");
+        else
+            ReportError(error ?? "Failed to delete items.");
+    }
+
+    // Drop
+
+    private (string Directory, string Description) DropTarget(DragEventArgs e) =>
+        EntryAt(e.Source) is { IsDirectory: true } folder ? (folder.FullPath, $" into '{folder.Name}'") : (_state.Directory, string.Empty);
+
+    private static bool ShouldMove(DragEventArgs e, IReadOnlyList<string> paths, string target)
+    {
+        var copyKey = OperatingSystem.IsMacOS() ? KeyModifiers.Alt : KeyModifiers.Control;
+        // Until a handler answers, the event holds what the source offers.
+        return FileOperationService.ShouldMoveOnDrop(paths, target, e.KeyModifiers.HasFlag(copyKey), e.DragEffects.HasFlag(DragDropEffects.Move));
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        var paths = FileTransfer.PathsOf(e.DataTransfer);
+        var target = DropTarget(e).Directory;
+        if (paths.Count == 0 || paths.Contains(target, PathResolver.Comparer))
+            e.DragEffects = DragDropEffects.None;
+        else
+            e.DragEffects = ShouldMove(e, paths, target) ? DragDropEffects.Move : DragDropEffects.Copy;
+    }
+
+    private void OnDrop(object? sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        var paths = FileTransfer.PathsOf(e.DataTransfer);
+        var (target, description) = DropTarget(e);
+        FileTransfer.ForgetDrag();
+        if (paths.Count == 0 || paths.Contains(target, PathResolver.Comparer))
+        {
+            e.DragEffects = DragDropEffects.None;
+            return;
+        }
+
+        var move = ShouldMove(e, paths, target);
+        // This app moves the files itself. Answering "Move" would tell the source to delete the originals, including
+        // any that could not be moved.
+        e.DragEffects = DragDropEffects.Copy;
+        Run(() => TransferAsync(paths, target, move, description));
+    }
+
+    // Status
+
+    private void ReportSelection()
+    {
+        var selected = ActiveList.SelectedItems!.Count;
+        SetStatus($"{_visibleItems.Count} item(s){(selected > 0 ? $" | {selected} selected" : "")}", isOperation: false);
+    }
+
+    private void ReportStatus(string message) => SetStatus(message, isOperation: true);
+
+    private void SetStatus(string message, bool isOperation)
+    {
+        _statusShowsOperation = isOperation;
+        _window?.SetStatus(message);
+    }
+
+    /// <summary>
+    /// Shows a failure in the pane itself: the status line is shared by all panes of a group and rewritten by refreshes.
+    /// </summary>
+    public void ReportError(string message, string title = "")
+    {
+        if (_disposed)
+            return;
+
+        ErrorTitle.Text = title;
+        ErrorTitle.IsVisible = title.Length > 0;
+        ErrorMessage.Text = message;
+        ErrorBar.IsVisible = true;
+        ReportStatus(title.Length > 0 ? $"{title}." : message);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _loadCts?.Cancel();
+        _iconCts.Cancel();
+        _watcher.Dispose();
+    }
+}

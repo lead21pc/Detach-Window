@@ -11,6 +11,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SummonGroup uses Reuse & Gather and preserves DetachedBounds across group transfer", Sync(TestSummonGroupReuseAndGather)),
     ("ComputeGridDimensions and splitter ratio clamping/reset behave accurately", Sync(TestGridDimensionsAndRatios)),
     ("WorkspaceStorage round-trip JSON and recovers from corrupted or invalid state", Sync(TestStorageRoundTripAndSanitize)),
+    ("MacroRecorder notes only what changed, and macros survive saving and damaged entries", Sync(TestMacros)),
     ("FileOperationService async enumerate, filter, sort, new folder, rename, copy, move, cycle guard", TestFileOperationsAsync),
     ("FolderWatcher debounces burst filesystem changes into single notification", TestFolderWatcherDebounceAsync),
     ("ClearActiveSession resets windows/groups while preserving Theme, Presets, and Hotkeys", Sync(TestClearActiveSessionPreservesConfig)),
@@ -179,7 +180,7 @@ static void TestSummonDirectoryReuse()
     var b1 = new WindowBounds(123, 234, 777, 555);
     var w1 = c.CreateWindow(@"C:\Projects\App\", b1);
 
-    var hit = c.SummonDirectory(@"c:\projects\app");
+    var hit = c.SummonDirectory(OperatingSystem.IsWindows() ? @"c:\projects\app" : @"C:\Projects\App\");
     AssertTrue(!hit.CreatedNew, "Existing directory window must be reused");
     AssertEqual(w1.Id, hit.Window.Id, "Reused same WindowId");
     AssertEqual(b1, hit.Window.DetachedBounds, "DetachedBounds preserved");
@@ -239,7 +240,7 @@ static void TestStorageRoundTripAndSanitize()
     try
     {
         var path = Path.Combine(tempDir, "state.json");
-        var c = new WorkspaceCoordinator { Theme = "Dark" };
+        var c = new WorkspaceCoordinator { Theme = "Dark", Glass = GlassKind.Clear, GlassOpacity = 0.4 };
         var b1 = new WindowBounds(100, 120, 700, 500);
         var w1 = c.CreateWindow(@"C:\One", b1);
         var w2 = c.CreateWindow(@"C:\Two", new WindowBounds(850, 120, 700, 500));
@@ -250,6 +251,8 @@ static void TestStorageRoundTripAndSanitize()
         var loaded = WorkspaceStorage.Load(path);
 
         AssertEqual("Dark", loaded.Theme, "Theme persisted");
+        AssertEqual(GlassKind.Clear, loaded.Glass, "Glass persisted");
+        AssertEqual(0.4, loaded.GlassOpacity, "Opacity persisted");
         AssertEqual(2, loaded.Windows.Count, "Windows persisted");
         AssertEqual(1, loaded.ActiveGroups.Count, "Active group persisted");
         AssertEqual(b1, loaded.Windows[0].DetachedBounds, "DetachedBounds persisted");
@@ -263,6 +266,46 @@ static void TestStorageRoundTripAndSanitize()
     finally
     {
         Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+static void TestMacros()
+{
+    var c = new WorkspaceCoordinator();
+    var first = c.CreateWindow(@"C:\One", new WindowBounds(0, 0, 700, 500));
+    var second = c.CreateWindow(@"C:\Two", new WindowBounds(50, 50, 700, 500));
+    c.CreateWindow(@"C:\Untouched", new WindowBounds(90, 90, 700, 500));
+
+    var recorder = new MacroRecorder(c);
+    AssertEqual(0, recorder.ChangedWindows().Count, "Nothing was done yet");
+    c.AttachWindows(new[] { first.Id, second.Id }, WorkspaceLayoutKind.Horizontal);
+    var place = new WindowBounds(10, 700, 600, 400);
+    c.CreateWindow(@"C:\Three", place);
+    var items = recorder.ChangedWindows();
+    AssertEqual(2, items.Count, "One group and one window changed");
+    AssertEqual(2, items[0].Directories.Count, "The group holds both folders");
+    AssertEqual(WorkspaceLayoutKind.Horizontal, items[0].Layout, "Layout recorded");
+    AssertEqual(place, items[1].Bounds, "Place recorded");
+
+    var macro = new SavedMacro { Name = "Work", Items = items };
+    c.AddMacro(macro);
+    c.AddMacro(new SavedMacro { Name = "Empty", Items = [new MacroItem { Directories = null! }, null!] });
+    c.HiddenTools.Add("RecordButton");
+    AssertTrue(c.Rename(macro.Id, " Render ") && !c.Rename(macro.Id, "  "), "Renames, but not to nothing");
+
+    var path = Path.Combine(Path.GetTempPath(), $"fw_macros_{Guid.NewGuid():N}.json");
+    try
+    {
+        WorkspaceStorage.Save(c.ToPersistedState(), path);
+        var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
+        AssertEqual(1, loaded.Macros.Count, "The macro without folders is dropped");
+        AssertEqual("Render", loaded.Macros[0].Name, "Name persisted");
+        AssertEqual(place, loaded.Macros[0].Items[1].Bounds, "Place persisted");
+        AssertTrue(loaded.HiddenTools.Contains("RecordButton"), "Hidden buttons persisted");
+    }
+    finally
+    {
+        File.Delete(path);
     }
 }
 
@@ -295,6 +338,8 @@ static async Task TestFileOperationsAsync()
         var filtered = FileOperationService.FilterAndSort(load.Entries, "beta", SortField.Name, ascending: true);
         AssertEqual(1, filtered.Count, "Filter count");
         AssertEqual("beta.log", filtered[0].Name, "Filter matched beta.log");
+        var hidden = new FileEntry("/x/.cache", ".cache", IsDirectory: true, 0, DateTime.MinValue, "File folder", string.Empty, IsHidden: true);
+        AssertEqual(0, FileOperationService.FilterAndSort(new[] { hidden }, null, SortField.Name, true, showHidden: false).Count, "Hidden entries can be left out");
 
         AssertTrue(FileOperationService.RenameItem(f2, "gamma.log", out var renamedPath, out _), "RenameItem");
         AssertTrue(File.Exists(renamedPath!), "Renamed file exists");
@@ -353,7 +398,7 @@ static async Task TestFolderWatcherDebounceAsync()
 
 static void TestClearActiveSessionPreservesConfig()
 {
-    var c = new WorkspaceCoordinator { Theme = "Dark" };
+    var c = new WorkspaceCoordinator { Theme = "Dark", Glass = GlassKind.Clear, GlassOpacity = 0.4 };
     var w1 = c.CreateWindow(@"C:\One");
     var w2 = c.CreateWindow(@"C:\Two");
     c.AttachWindows(new[] { w1.Id, w2.Id }, WorkspaceLayoutKind.Horizontal);
@@ -403,21 +448,25 @@ static void TestInterceptWinEPersistence()
 
 static void TestStartupArgsParsing()
 {
+    var docs = OperatingSystem.IsWindows() ? @"C:\Work\Docs" : "/work/docs";
     var empty = StartupArgs.Parse(Array.Empty<string>());
     AssertTrue(!empty.StartInTray && empty.TargetDirectory is null, "Empty args");
 
     var trayOnly = StartupArgs.Parse(new[] { "--tray" });
     AssertTrue(trayOnly.StartInTray && trayOnly.TargetDirectory is null, "--tray only");
 
-    var pathOnly = StartupArgs.Parse(new[] { "\"C:\\Work\\Docs\"" });
-    AssertTrue(!pathOnly.StartInTray && pathOnly.TargetDirectory == @"C:\Work\Docs", "Quoted path");
+    var pathOnly = StartupArgs.Parse(new[] { $"\"{docs}\"" });
+    AssertTrue(!pathOnly.StartInTray && pathOnly.TargetDirectory == docs, "Quoted path");
 
-    var combined = StartupArgs.Parse(new[] { "-TRAY", @"D:\Projects" });
-    AssertTrue(combined.StartInTray && combined.TargetDirectory == @"D:\Projects", "Combined flag + path");
+    var combined = StartupArgs.Parse(new[] { "-TRAY", docs });
+    AssertTrue(combined.StartInTray && combined.TargetDirectory == docs, "Combined flag + path");
 }
 
 static void TestStartupShortcutService()
 {
+    if (!OperatingSystem.IsWindows())
+        return;
+
     var tempDir = Path.Combine(Path.GetTempPath(), $"fw_startup_{Guid.NewGuid():N}");
     Directory.CreateDirectory(tempDir);
     try
@@ -441,7 +490,7 @@ static void TestStartupShortcutService()
 
 static async Task TestSingleInstanceGuardIpcAsync()
 {
-    var id = Guid.NewGuid().ToString("N");
+    var id = Guid.NewGuid().ToString("N")[..8];
     var mutexName = $@"Local\FW_TestMutex_{id}";
     var pipeName = $"FW_TestPipe_{id}";
 
@@ -493,14 +542,7 @@ static async Task TestJunctionSkipDuringCopyAsync()
     {
         await File.WriteAllTextAsync(Path.Combine(src, "keep.txt"), "ok");
 
-        var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = "cmd.exe",
-            Arguments = $"/c mklink /J \"{loopJunction}\" \"{src}\"",
-            CreateNoWindow = true,
-            UseShellExecute = false
-        });
-        proc?.WaitForExit(3000);
+        CreateDirectoryLink(loopJunction, src);
         AssertTrue(Directory.Exists(loopJunction), "Test junction created");
 
         var res = await FileOperationService.CopyItemsAsync(new[] { src }, dst, CancellationToken.None);
@@ -530,8 +572,8 @@ static void TestPresetSanitization()
           "Theme": "System",
           "SavedPresets": [
             { "Name": "OneDir", "Layout": "AutoGrid", "Directories": ["C:\\OnlyOne"] },
-            { "Name": "DupDir", "Layout": "AutoGrid", "Directories": ["C:\\Same", "c:\\same\\"] },
-            { "Name": "ValidPair", "Layout": "Horizontal", "Directories": ["C:\\A", "C:\\B", "c:\\a"] }
+            { "Name": "DupDir", "Layout": "AutoGrid", "Directories": ["/Same", "/Same/"] },
+            { "Name": "ValidPair", "Layout": "Horizontal", "Directories": ["/A", "/B", "/A/"] }
           ]
         }
         """;
@@ -540,6 +582,7 @@ static void TestPresetSanitization()
         AssertEqual(1, loaded.SavedPresets.Count, "Only valid >=2 distinct directory preset kept");
         AssertEqual("ValidPair", loaded.SavedPresets[0].Name, "Kept preset name");
         AssertEqual(2, loaded.SavedPresets[0].Directories.Count, "Deduplicated directories");
+        AssertEqual(!OperatingSystem.IsLinux(), WorkspaceCoordinator.PathsEqual("/Photos", "/photos"), "Only Linux tells names apart by case");
     }
     finally
     {
@@ -588,8 +631,28 @@ static async Task TestFolderWatcherConcurrentStressAsync()
 static void TestTrayMenuEscapeAndSessionPipe()
 {
     AssertEqual("R&&D && Ops", TrayIconHost.EscapeMenuText("R&D & Ops"), "Ampersand escaped for Win32 menu");
-    var expectedSuffix = $"_S{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
-    AssertTrue(SingleInstanceGuard.DefaultPipeName.EndsWith(expectedSuffix, StringComparison.Ordinal), "Pipe name scoped by SessionId");
+    if (OperatingSystem.IsWindows())
+    {
+        var expectedSuffix = $"_S{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
+        AssertTrue(SingleInstanceGuard.DefaultPipeName.EndsWith(expectedSuffix, StringComparison.Ordinal), "Pipe name scoped by SessionId");
+    }
+}
+
+static void CreateDirectoryLink(string link, string target)
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        Directory.CreateSymbolicLink(link, target);
+        return;
+    }
+
+    // A junction, because symbolic links need extra rights on Windows.
+    using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+    {
+        CreateNoWindow = true,
+        UseShellExecute = false
+    });
+    mklink!.WaitForExit(3000);
 }
 
 static void WithTempDirectory(Action<string> body)
@@ -911,9 +974,13 @@ static async Task TestFolderWatcherCancelledWatchAsync()
 static void TestPathResolver()
 {
     var here = Path.GetFullPath(Path.GetTempPath());
-    AssertEqual(@"C:\", PathResolver.ToAbsolute("C:", here), "Bare drive means its root");
-    AssertEqual(@"C:\", PathResolver.ToAbsolute("C:\"", here), "What Windows passes for a quoted \"C:\\\"");
-    AssertEqual(@"\\server\share", PathResolver.ToAbsolute(@" ""\\server\share"" ", here), "UNC path kept, quotes removed");
+    if (OperatingSystem.IsWindows())
+    {
+        AssertEqual(@"C:\", PathResolver.ToAbsolute("C:", here), "Bare drive means its root");
+        AssertEqual(@"C:\", PathResolver.ToAbsolute("C:\"", here), "What Windows passes for a quoted \"C:\\\"");
+        AssertEqual(@"\\server\share", PathResolver.ToAbsolute(@" ""\\server\share"" ", here), "UNC path kept, quotes removed");
+    }
+
     AssertEqual(string.Empty, PathResolver.ToAbsolute("  ", here), "Blank input");
     AssertEqual(Path.Combine(here, "docs"), PathResolver.ToAbsolute("docs", here), "Relative path uses the given base");
 
@@ -934,19 +1001,7 @@ static async Task TestCopyIntoLinkBackIntoSourceAsync()
         var inner = Directory.CreateDirectory(Path.Combine(src, "inner")).FullName;
         await File.WriteAllTextAsync(Path.Combine(src, "a.txt"), "x");
 
-        if (OperatingSystem.IsWindows())
-        {
-            using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{inner}\"")
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false
-            });
-            mklink!.WaitForExit(3000);
-        }
-        else
-        {
-            Directory.CreateSymbolicLink(link, inner);
-        }
+        CreateDirectoryLink(link, inner);
         AssertTrue(Directory.Exists(link), "Test link created");
 
         var result = await FileOperationService.CopyItemsAsync(new[] { src }, link, CancellationToken.None);
@@ -1007,7 +1062,7 @@ static void TestKeepReachable()
 
 static async Task TestPipeBackoffAsync()
 {
-    var id = Guid.NewGuid().ToString("N");
+    var id = Guid.NewGuid().ToString("N")[..8];
     var pipeName = $"FW_TestPipe_{id}";
     using var guard = new SingleInstanceGuard($@"Local\FW_TestMutex_{id}", pipeName);
     AssertTrue(guard.TryAcquirePrimary(), "Primary acquired");
