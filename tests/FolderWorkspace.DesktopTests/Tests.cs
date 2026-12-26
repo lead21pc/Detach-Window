@@ -675,7 +675,7 @@ internal static class Tests
         // Beside one pane of the group, then beside all of them.
         foreach (var (dir, x, y) in new[] { (dirs[2], 0.75, 0.85), (dirs[3], 0.5, 0.1) })
         {
-            var next = await app.OpenAsync(dir, 900, 480, 460, 320);
+            var next = await app.OpenAsync(dir, 540, 380, 460, 320);
             await ClickAsync(next, "BindButton");
             await WaitAsync(() => app.Host.CanBePicked(app.Group!), "binding to start");
             var target = dir == dirs[3] ? Find<Panel>(app.Group!, "Panes").PointToScreen(new Point(200, 8)) : At(app.Group!, x, y);
@@ -714,7 +714,7 @@ internal static class Tests
 
         var (left, right) = (app.Folder("drag/left", "1"), app.Folder("drag/right", "2"));
         var target = await app.OpenAsync(left, 40, 60, 520, 460);
-        var dragged = await app.OpenAsync(right, 600, 160, 420, 380);
+        var dragged = await app.OpenAsync(right, 580, 160, 420, 380);
         var home = dragged.ReadBounds();
         var grip = dragged.PointToScreen(new Point(60, 18));
 
@@ -749,7 +749,7 @@ internal static class Tests
         var (a, b) = (app.Folder("keys/a", "1"), app.Folder("keys/b", "2"));
         var first = await app.OpenAsync(a, 60, 60, 460);
         var home = first.ReadBounds();
-        var other = await app.OpenAsync(app.Folder("keys/other"), 640, 60, 560, 600);
+        var other = await app.OpenAsync(app.Folder("keys/other"), 530, 60, 480, 600);
         var preset = app.Host.Workspace.SavePreset("Both", [new PresetItem { Directories = [a, b], Shape = PaneLayout.Rows(2) }]);
         const KeyModifiers held = KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift;
 
