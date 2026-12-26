@@ -33,6 +33,7 @@ public sealed class WorkspaceCoordinator
     private readonly List<FolderWindowState> _windows = new();
     private readonly List<FolderGroupState> _groups = new();
     private readonly List<SavedGroupPreset> _presets = new();
+    private readonly List<SavedMacro> _macros = new();
     private readonly List<HotkeyBinding> _hotkeys = new();
 
     public string Theme { get; set; } = "System";
@@ -43,6 +44,8 @@ public sealed class WorkspaceCoordinator
     public IReadOnlyList<FolderWindowState> Windows => _windows;
     public IReadOnlyList<FolderGroupState> ActiveGroups => _groups;
     public IReadOnlyList<SavedGroupPreset> SavedPresets => _presets;
+    public IReadOnlyList<SavedMacro> Macros => _macros;
+    public HashSet<string> HiddenTools { get; } = new();
     public IReadOnlyList<HotkeyBinding> Hotkeys => _hotkeys;
 
     public static WorkspaceCoordinator FromState(WorkspacePersistedState state)
@@ -58,6 +61,8 @@ public sealed class WorkspaceCoordinator
         coordinator._windows.AddRange(state.Windows);
         coordinator._groups.AddRange(state.ActiveGroups);
         coordinator._presets.AddRange(state.SavedPresets);
+        coordinator._macros.AddRange(state.Macros);
+        coordinator.HiddenTools.UnionWith(state.HiddenTools);
         coordinator._hotkeys.AddRange(state.Hotkeys);
         return coordinator;
     }
@@ -72,6 +77,8 @@ public sealed class WorkspaceCoordinator
         Windows = _windows.ToList(),
         ActiveGroups = _groups.ToList(),
         SavedPresets = _presets.ToList(),
+        Macros = _macros.ToList(),
+        HiddenTools = HiddenTools.ToList(),
         Hotkeys = _hotkeys.ToList()
     };
 
@@ -464,6 +471,33 @@ public sealed class WorkspaceCoordinator
     {
         var preset = _presets.FirstOrDefault(p => p.Id == presetId);
         return preset is not null && _presets.Remove(preset);
+    }
+
+    public void AddMacro(SavedMacro macro) => _macros.Add(macro);
+
+    public void DeleteMacro(Guid macroId) => _macros.RemoveAll(m => m.Id == macroId);
+
+    /// <summary>Renames a macro or a preset. Two presets cannot share a name, because saving looks them up by it.</summary>
+    public bool Rename(Guid macroOrPresetId, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return false;
+
+        if (_macros.Find(m => m.Id == macroOrPresetId) is { } macro)
+        {
+            macro.Name = name;
+            return true;
+        }
+
+        if (_presets.Find(p => p.Id == macroOrPresetId) is not { } preset ||
+            _presets.Any(p => p != preset && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        preset.Name = name;
+        return true;
     }
 
     public void AddOrUpdateHotkey(HotkeyBinding binding)

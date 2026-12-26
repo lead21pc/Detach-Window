@@ -55,7 +55,7 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
             () => pane.VisibleItems.FirstOrDefault(i => i.Name == name) is { } item && (row = List(pane).ContainerFromItem(item)) is not null,
             $"row '{name}'");
         // On the name rather than in the middle, which may be covered by another window.
-        return row!.PointToScreen(new Point(Math.Min(60, row.Bounds.Width / 2), row.Bounds.Height / 2));
+        return row!.PointToScreen(new Point(Math.Min(60, row!.Bounds.Width / 2), row!.Bounds.Height / 2));
     }
 
     public static async Task ClickRowAsync(FolderPane pane, string name, int count = 1) => await Input.ClickAsync(await RowAsync(pane, name), count);

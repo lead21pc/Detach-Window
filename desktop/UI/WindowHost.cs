@@ -21,6 +21,8 @@ public sealed class WindowHost
     private readonly Dictionary<Guid, FolderPane> _panes = new();
     private IReadOnlyDictionary<Guid, string> _hotkeyErrors = new Dictionary<Guid, string>();
     private HotkeyWindow? _hotkeyWindow;
+    private readonly Dictionary<Guid, PlayedMacro> _played = new();
+    private MacroRecorder? _recorder;
     private Guid? _bindSource;
     private bool _exiting;
 
@@ -37,15 +39,15 @@ public sealed class WindowHost
             _winEHook.WinEPressed += (_, _) => Dispatcher.UIThread.Post(OnWinEPressed);
         }
 
-        _tray = new AppTray(coordinator, this);
+        _tray = new AppTray(this);
         ApplyTheme();
     }
 
     /// <summary>Raised when binding starts, stops, or moves on to a new group.</summary>
     public event Action? BindingChanged;
 
-    /// <summary>Raised when the saved presets change, so title bars and the tray menu can follow.</summary>
-    public event Action? PresetsChanged;
+    /// <summary>Raised when presets, macros or recording change, so title bars and the tray menu can follow.</summary>
+    public event Action? ButtonsChanged;
 
     public IReadOnlyCollection<GlassWindow> Windows => _windows.Values;
 
@@ -148,20 +150,6 @@ public sealed class WindowHost
         Sync(result.LayoutReapplied ? result.Group.Id : null);
         Summon(result.Group.Id);
         SaveState();
-    }
-
-    public void SummonPreset(SavedGroupPreset preset)
-    {
-        var directories = preset.Directories
-            .Where(d => !string.IsNullOrWhiteSpace(d))
-            .Select(WorkspaceCoordinator.NormalizeDirectory)
-            .Distinct(PathResolver.Comparer)
-            .ToList();
-
-        if (directories.Count == 1)
-            SummonDirectory(directories[0]);
-        else if (directories.Count > 1)
-            SummonGroup(directories, preset.Layout, preset.Name, preset.ColumnRatios, preset.RowRatios);
     }
 
     // Binding: press the button in one window, then click the others.
@@ -275,15 +263,173 @@ public sealed class WindowHost
         group.Name = preset.Name;
         (_windows[groupId] as GroupWindow)?.UpdateTitle();
         SaveState();
-        PresetsChanged?.Invoke();
+        ButtonsChanged?.Invoke();
         return preset;
     }
 
-    public void DeletePreset(Guid presetId)
+    // Buttons made by the user: presets and macros.
+
+    /// <summary>What a macro changed when it was played, which is what playing it again takes back.</summary>
+    private sealed record PlayedMacro(List<Guid> Windows, List<Guid> Opened, Dictionary<Guid, WindowBounds> Homes);
+
+    /// <summary>A preset is a macro with one window whose place is not fixed.</summary>
+    public IReadOnlyList<SavedMacro> Buttons =>
+    [
+        .. _coordinator.SavedPresets.Select(p => new SavedMacro
+        {
+            Id = p.Id,
+            Name = p.Name,
+            Items = [new MacroItem { Directories = p.Directories, Layout = p.Layout, ColumnRatios = p.ColumnRatios, RowRatios = p.RowRatios }]
+        }),
+        .. _coordinator.Macros
+    ];
+
+    public bool IsRecording => _recorder is not null;
+
+    /// <summary>Starts recording, or stops it and turns what was done into a button.</summary>
+    public void ToggleRecording(GlassWindow window)
     {
-        _coordinator.DeletePreset(presetId);
+        foreach (var open in _windows.Values)
+            open.RecordBoundsNow();
+
+        if (_recorder is null)
+        {
+            _recorder = new MacroRecorder(_coordinator);
+            window.SetStatus("Recording: open, bind and arrange folders, then press the button again.");
+        }
+        else
+        {
+            var items = _recorder.ChangedWindows();
+            _recorder = null;
+            if (items.Count == 0)
+            {
+                window.SetStatus("Nothing was opened, bound or moved, so there is nothing to save.");
+            }
+            else
+            {
+                var macro = new SavedMacro { Name = MacroRecorder.SuggestName(items), Items = items };
+                _coordinator.AddMacro(macro);
+                SaveState();
+                window.SetStatus($"'{macro.Name}' is now a button on the title bar. Rename it in the settings.");
+            }
+        }
+
+        ButtonsChanged?.Invoke();
+    }
+
+    /// <summary>Whether what this button calls is on screen now.</summary>
+    public bool IsPlayed(Guid macroId) => _played.TryGetValue(macroId, out var played) && played.Windows.Exists(_windows.ContainsKey);
+
+    /// <summary>
+    /// Calls the folders of a button. Pressed inside a window that the button called, it sends them back instead.
+    /// </summary>
+    public void Play(Guid macroId, Guid? from = null)
+    {
+        if (Buttons.FirstOrDefault(b => b.Id == macroId) is not { } macro)
+            return;
+
+        if (IsPlayed(macroId) && from is { } window && _played[macroId].Windows.Contains(window))
+        {
+            TakeBack(_played[macroId]);
+            _played.Remove(macroId);
+        }
+        else
+        {
+            _played[macroId] = Call(macro, IsPlayed(macroId) ? _played[macroId] : null);
+        }
+
         SaveState();
-        PresetsChanged?.Invoke();
+        ButtonsChanged?.Invoke();
+    }
+
+    private PlayedMacro Call(SavedMacro macro, PlayedMacro? earlier)
+    {
+        RecordFreePlaces();
+        var before = _coordinator.Windows.ToDictionary(w => w.Id, w => w.DetachedBounds);
+        var shown = new List<Guid>();
+        Guid? rebuild = null;
+        foreach (var item in macro.Items)
+        {
+            if (item.Directories.Count > 1)
+            {
+                var fixedPlace = item.Bounds.IsValidSize ? item.Bounds : (WindowBounds?)null;
+                var result = _coordinator.SummonGroup(
+                    item.Directories, item.Layout, _ => DefaultFolderBounds(), () => fixedPlace ?? DefaultGroupBounds(null), macro.Name, item.ColumnRatios, item.RowRatios);
+                if (fixedPlace is { } place)
+                    _coordinator.UpdateGroupBounds(result.Group.Id, place);
+                rebuild = result.Group.Id;
+                shown.Add(result.Group.Id);
+            }
+            else
+            {
+                var result = _coordinator.SummonDirectory(item.Directories[0], DefaultFolderBounds);
+                if (result.OwningGroup is { } owner)
+                    _coordinator.DetachMember(owner.Id, result.Window.Id);
+                _coordinator.UpdateDetachedBounds(result.Window.Id, item.Bounds);
+                shown.Add(result.Window.Id);
+            }
+
+            Sync(rebuild);
+        }
+
+        foreach (var id in shown)
+            Summon(id);
+
+        // Called again while still open: what has to be taken back is what the first call changed.
+        var opened = _coordinator.Windows.Select(w => w.Id).Where(id => !before.ContainsKey(id));
+        var homes = earlier?.Homes ?? new Dictionary<Guid, WindowBounds>();
+        foreach (var id in shown.Where(before.ContainsKey))
+            homes.TryAdd(id, before[id]);
+        return new PlayedMacro(shown, [.. earlier?.Opened ?? [], .. opened], homes);
+    }
+
+    private void TakeBack(PlayedMacro played)
+    {
+        foreach (var id in played.Windows.Where(id => _coordinator.FindGroup(id) is not null))
+            _coordinator.DetachGroup(id);
+        foreach (var (id, home) in played.Homes)
+        {
+            if (_coordinator.FindWindow(id) is { GroupId: null })
+                _coordinator.UpdateDetachedBounds(id, home);
+        }
+
+        // Folders that were not open before go away again, unless the user has since bound them elsewhere.
+        foreach (var id in played.Opened.Where(id => _coordinator.FindWindow(id) is { GroupId: null }))
+            _coordinator.CloseWindow(id);
+
+        Sync();
+        foreach (var id in played.Homes.Keys)
+            Summon(id);
+    }
+
+    public void DeleteButton(Guid id)
+    {
+        _coordinator.DeletePreset(id);
+        _coordinator.DeleteMacro(id);
+        _played.Remove(id);
+        SaveState();
+        ButtonsChanged?.Invoke();
+    }
+
+    public bool RenameButton(Guid id, string name)
+    {
+        if (!_coordinator.Rename(id, name))
+            return false;
+        SaveState();
+        ButtonsChanged?.Invoke();
+        return true;
+    }
+
+    public bool IsToolShown(string name) => !_coordinator.HiddenTools.Contains(name);
+
+    public void ShowTool(string name, bool show)
+    {
+        if (show)
+            _coordinator.HiddenTools.Remove(name);
+        else
+            _coordinator.HiddenTools.Add(name);
+        SaveState();
+        ButtonsChanged?.Invoke();
     }
 
     public void OnFolderWindowClosedByUser(FolderWindow window)
@@ -392,6 +538,9 @@ public sealed class WindowHost
 
         if (_bindSource is { } source && !_windows.ContainsKey(source))
             CancelBind();
+        // A button stays lit only while something it called is still there.
+        if (_played.Count > 0)
+            ButtonsChanged?.Invoke();
     }
 
     private void Summon(Guid id)

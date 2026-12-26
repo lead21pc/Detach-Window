@@ -82,6 +82,8 @@ async Task RunAsync()
             failed++;
             Console.WriteLine($"[FAIL] {name}");
             Console.WriteLine($"       {(ex is TestFailure ? ex.Message : ex)}");
+            foreach (var window in session.Host.Windows)
+                Console.WriteLine($"       {window.Title}: active={window.IsActive}, focus={window.FocusManager?.GetFocusedElement()}");
             await session.ScreenshotAsync($"failed-{failed}");
         }
 

@@ -24,7 +24,8 @@ internal sealed class SettingsPanel : UserControl
         var content = new StackPanel { Spacing = 14, Width = 340 };
         if (coordinator.FindGroup(window.Id) is { } group)
             content.Children.Add(GroupSection(group));
-        content.Children.Add(PresetSection());
+        content.Children.Add(ButtonSection());
+        content.Children.Add(TitleBarSection());
         content.Children.Add(LookSection());
         content.Children.Add(Button("ManageHotkeysButton", host.SupportsWinE ? "Hotkeys, Win+E and start-up..." : "Hotkeys and start-up...", () =>
         {
@@ -48,7 +49,7 @@ internal sealed class SettingsPanel : UserControl
             }
 
             _window.HideSettings();
-            _window.SetStatus($"Saved preset '{preset.Name}'.");
+            _window.SetStatus($"'{preset.Name}' is now a button on the title bar.");
         });
         DockPanel.SetDock(save, Avalonia.Controls.Dock.Right);
 
@@ -85,44 +86,69 @@ internal sealed class SettingsPanel : UserControl
         }
     }
 
-    private Control PresetSection()
+    private Control ButtonSection()
     {
-        var rows = new StackPanel { Name = "PresetsList", Spacing = 2 };
-        foreach (var preset in _coordinator.SavedPresets)
+        var rows = new StackPanel { Name = "ButtonRows", Spacing = 4 };
+        foreach (var macro in _host.Buttons)
         {
-            var row = new DockPanel();
-            var delete = Icons.Button("DeletePresetButton", $"Delete '{preset.Name}'", Icons.Delete);
+            var row = new DockPanel { HorizontalSpacing = 2 };
+            var delete = Icons.Button("DeleteMacroButton", $"Delete '{macro.Name}'", Icons.Delete);
             delete.Click += (_, _) =>
             {
-                _host.DeletePreset(preset.Id);
+                _host.DeleteButton(macro.Id);
                 rows.Children.Remove(row);
             };
-            DockPanel.SetDock(delete, Avalonia.Controls.Dock.Right);
-
-            var open = Button("OpenPresetButton", "", () =>
+            var play = Icons.Button("PlayMacroButton", string.Join("\n", macro.Items.SelectMany(i => i.Directories)), Icons.Play);
+            play.Click += (_, _) =>
             {
                 _window.HideSettings();
-                _host.SummonPreset(preset);
-            });
-            open.Background = Brushes.Transparent;
-            open.HorizontalAlignment = HorizontalAlignment.Stretch;
-            open.HorizontalContentAlignment = HorizontalAlignment.Left;
-            open.Content = new StackPanel
-            {
-                Children =
-                {
-                    new TextBlock { Text = preset.Name, TextTrimming = TextTrimming.CharacterEllipsis },
-                    new TextBlock { Text = string.Join(", ", preset.Directories.Select(PathResolver.NameOf)), Classes = { "subtle" }, TextTrimming = TextTrimming.CharacterEllipsis }
-                }
+                _host.Play(macro.Id, _window.Id);
             };
-            row.Children.Add(delete);
-            row.Children.Add(open);
+            DockPanel.SetDock(delete, Avalonia.Controls.Dock.Right);
+            DockPanel.SetDock(play, Avalonia.Controls.Dock.Right);
+
+            var name = new TextBox { Name = "MacroNameBox", Text = macro.Name, Classes = { "field" } };
+            void Rename()
+            {
+                if (name.Text != macro.Name && _host.RenameButton(macro.Id, name.Text ?? string.Empty))
+                    macro.Name = name.Text!.Trim();
+                name.Text = macro.Name;
+            }
+
+            name.LostFocus += (_, _) => Rename();
+            name.KeyDown += (_, e) =>
+            {
+                if (e.Key == Avalonia.Input.Key.Enter)
+                    Rename();
+            };
+            row.Children.AddRange([delete, play, name]);
             rows.Children.Add(row);
         }
 
         if (rows.Children.Count == 0)
-            rows.Children.Add(new TextBlock { Text = "None yet. Bind some folders, then save the group here.", Classes = { "subtle" }, TextWrapping = TextWrapping.Wrap });
-        return Section("Saved presets", new ScrollViewer { MaxHeight = 170, Content = rows });
+        {
+            rows.Children.Add(new TextBlock
+            {
+                Text = "None yet. Press record on the title bar, arrange some folders and press it again, or save a group as a preset.",
+                Classes = { "subtle" },
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
+        return Section("My buttons", new ScrollViewer { MaxHeight = 170, Content = rows });
+    }
+
+    private Control TitleBarSection()
+    {
+        var checks = new WrapPanel();
+        foreach (var (name, text) in new[] { ("MyButtons", "My buttons"), ("NewWindowButton", "New window"), ("RecordButton", "Record"), ("BindButton", "Bind"), ("DetachAllButton", "Detach all") })
+        {
+            var check = new CheckBox { Name = $"Show{name}", Content = text, IsChecked = _host.IsToolShown(name), FontSize = 13, Width = 112 };
+            check.IsCheckedChanged += (_, _) => _host.ShowTool(name, check.IsChecked == true);
+            checks.Children.Add(check);
+        }
+
+        return Section("On the title bar", checks);
     }
 
     private Control LookSection()
