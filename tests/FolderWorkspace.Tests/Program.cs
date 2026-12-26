@@ -22,7 +22,14 @@ var tests = new (string Name, Func<Task> Run)[]
     ("FileOperationService skips directory junctions during recursive copy instead of looping", TestJunctionSkipDuringCopyAsync),
     ("WorkspaceStorage drops invalid 1-folder or duplicate-folder SavedPresets", Sync(TestPresetSanitization)),
     ("FolderWatcher concurrent Watch/Stop/file-write stress does not throw", TestFolderWatcherConcurrentStressAsync),
-    ("TrayIconHost escapes '&' and SingleInstanceGuard scopes pipe name by SessionId", Sync(TestTrayMenuEscapeAndSessionPipe))
+    ("TrayIconHost escapes '&' and SingleInstanceGuard scopes pipe name by SessionId", Sync(TestTrayMenuEscapeAndSessionPipe)),
+    ("WorkspaceStorage sets an unreadable state file aside instead of overwriting it", Sync(TestUnreadableStateIsBackedUp)),
+    ("WorkspaceStorage waits for a briefly locked state file", TestBrieflyLockedStateIsLoadedAsync),
+    ("Folder copy continues past a locked file and reports it", TestFolderCopyContinuesPastLockedFileAsync),
+    ("Cross-volume folder move removes read-only sources and keeps incomplete ones", Sync(TestMoveDirectoryByCopy)),
+    ("SummonGroup keeps an already open group and restores presets in place", Sync(TestSummonGroupKeepsOpenGroup)),
+    ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
+    ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors))
 };
 
 var passed = 0;
@@ -573,4 +580,196 @@ static void TestTrayMenuEscapeAndSessionPipe()
     AssertEqual("R&&D && Ops", TrayIconHost.EscapeMenuText("R&D & Ops"), "Ampersand escaped for Win32 menu");
     var expectedSuffix = $"_S{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
     AssertTrue(SingleInstanceGuard.DefaultPipeName.EndsWith(expectedSuffix, StringComparison.Ordinal), "Pipe name scoped by SessionId");
+}
+
+static void WithTempDirectory(Action<string> body)
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        body(root);
+    }
+    finally
+    {
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static WorkspacePersistedState StateWithOnePreset()
+{
+    var c = new WorkspaceCoordinator();
+    c.SavePreset("Work", WorkspaceLayoutKind.AutoGrid, new[] { @"C:\One", @"C:\Two" });
+    return c.ToPersistedState();
+}
+
+static void TestUnreadableStateIsBackedUp() => WithTempDirectory(root =>
+{
+    var path = Path.Combine(root, "state.json");
+    WorkspaceStorage.Save(StateWithOnePreset(), path);
+    var original = File.ReadAllText(path).Replace("AutoGrid", "SomeFutureLayout");
+    File.WriteAllText(path, original);
+
+    var loaded = WorkspaceStorage.Load(path);
+    AssertEqual(0, loaded.SavedPresets.Count, "Unreadable state falls back to empty");
+    WorkspaceStorage.Save(loaded, path);
+
+    var backups = Directory.GetFiles(root, "state.json.*.bak");
+    AssertEqual(1, backups.Length, "One backup created");
+    AssertEqual(original, File.ReadAllText(backups[0]), "Backup holds the original content");
+    AssertEqual(0, WorkspaceStorage.Load(path).SavedPresets.Count, "New state saved normally");
+    AssertEqual(1, Directory.GetFiles(root, "state.json.*.bak").Length, "Readable state creates no further backup");
+});
+
+static async Task TestBrieflyLockedStateIsLoadedAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var path = Path.Combine(root, "state.json");
+        WorkspaceStorage.Save(StateWithOnePreset(), path);
+
+        var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            locked.Dispose();
+        });
+        var loaded = WorkspaceStorage.Load(path);
+        await release;
+
+        AssertEqual(1, loaded.SavedPresets.Count, "Preset survives a brief lock");
+        AssertEqual(1, Directory.GetFiles(root).Length, "No backup needed");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderCopyContinuesPastLockedFileAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
+        var dst = Directory.CreateDirectory(Path.Combine(root, "dst")).FullName;
+        Directory.CreateDirectory(Path.Combine(src, "sub"));
+        foreach (var name in new[] { "a.txt", "locked.txt", "z.txt", Path.Combine("sub", "inner.txt") })
+            await File.WriteAllTextAsync(Path.Combine(src, name), name);
+
+        FileOperationResult result;
+        using (new FileStream(Path.Combine(src, "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            result = await FileOperationService.CopyItemsAsync(new[] { src }, dst, CancellationToken.None);
+
+        AssertEqual(3, Directory.GetFiles(dst, "*", SearchOption.AllDirectories).Length, "Every unlocked file copied");
+        AssertEqual(1, result.Errors.Count, "Exactly one error");
+        AssertTrue(result.Errors[0].StartsWith("locked.txt", StringComparison.Ordinal), "Error names the locked file");
+        AssertEqual(0, result.SucceededCount, "Incomplete folder is not counted as copied");
+        AssertEqual(1, result.CreatedPaths.Count, "Partially created folder is reported");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestMoveDirectoryByCopy() => WithTempDirectory(root =>
+{
+    string MakeSource(string name)
+    {
+        var dir = Path.Combine(root, name);
+        Directory.CreateDirectory(Path.Combine(dir, "objects"));
+        File.WriteAllText(Path.Combine(dir, "readme.txt"), "x");
+        File.WriteAllText(Path.Combine(dir, "objects", "blob"), "x");
+        File.SetAttributes(Path.Combine(dir, "objects", "blob"), FileAttributes.ReadOnly);
+        return dir;
+    }
+
+    var errors = new List<string>();
+    var repo = MakeSource("repo");
+    var repoDest = Path.Combine(root, "repo_moved");
+    AssertTrue(FileOperationService.MoveDirectoryByCopy(repo, repoDest, errors, CancellationToken.None), "Move succeeds");
+    AssertEqual(0, errors.Count, "No errors");
+    AssertTrue(!Directory.Exists(repo), "Source with read-only file fully removed");
+    AssertTrue(File.Exists(Path.Combine(repoDest, "objects", "blob")), "Read-only file copied");
+    AssertTrue((File.GetAttributes(Path.Combine(repoDest, "objects", "blob")) & FileAttributes.ReadOnly) != 0, "Read-only attribute kept");
+
+    var busy = MakeSource("busy");
+    using (new FileStream(Path.Combine(busy, "readme.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        AssertTrue(!FileOperationService.MoveDirectoryByCopy(busy, Path.Combine(root, "busy_moved"), errors, CancellationToken.None), "Incomplete move reports failure");
+    }
+    AssertEqual(2, Directory.GetFiles(busy, "*", SearchOption.AllDirectories).Length, "Incomplete move keeps the whole source");
+    AssertTrue(errors.Any(e => e.Contains("was not deleted", StringComparison.Ordinal)), "User is told the source was kept");
+});
+
+static void TestSummonGroupKeepsOpenGroup()
+{
+    var c = new WorkspaceCoordinator();
+    var dirs = new[] { @"C:\Work\A", @"C:\Work\B" };
+    var bounds = new WindowBounds(500, 300, 1000, 700);
+    var first = c.SummonGroup(dirs, WorkspaceLayoutKind.Horizontal, name: "Hotkey");
+    c.UpdateGroupBounds(first.Group.Id, bounds);
+    c.SetGroupLayout(first.Group.Id, WorkspaceLayoutKind.Vertical);
+    c.UpdateRowRatios(first.Group.Id, new[] { 1.6, 0.4 });
+
+    // An independent duplicate of a member folder must not pull the open group apart.
+    c.CreateWindow(@"C:\Work\A");
+
+    var again = c.SummonGroup(dirs.Reverse().ToList(), WorkspaceLayoutKind.Horizontal, name: "Hotkey");
+    AssertEqual(first.Group.Id, again.Group.Id, "Same group reused");
+    AssertEqual(1, c.ActiveGroups.Count, "No second group");
+    AssertEqual(0, again.DissolvedOtherGroupIds.Count, "Nothing dissolved");
+    AssertEqual(0, again.NewlyCreatedWindowIds.Count, "No window created");
+    AssertEqual(bounds, again.Group.GroupBounds, "Bounds kept");
+    AssertEqual(WorkspaceLayoutKind.Vertical, again.Group.Layout, "Current layout kept");
+    AssertEqual(1.6, again.Group.RowRatios[0], "Current ratios kept");
+    AssertTrue(!again.LayoutReapplied, "Hotkey does not re-apply layout");
+
+    var preset = c.SummonGroup(dirs, WorkspaceLayoutKind.Horizontal, name: "Preset", columnRatios: new[] { 0.5, 1.5 }, rowRatios: new[] { 1.0 });
+    AssertEqual(first.Group.Id, preset.Group.Id, "Preset restored into the same group");
+    AssertTrue(preset.LayoutReapplied, "Preset re-applies layout");
+    AssertEqual(WorkspaceLayoutKind.Horizontal, preset.Group.Layout, "Preset layout applied");
+    AssertEqual(1.5, preset.Group.ColumnRatios[1], "Preset ratios applied");
+    AssertEqual(bounds, preset.Group.GroupBounds, "Bounds still kept");
+}
+
+static void TestListReconciler()
+{
+    // One file at the front of a date-sorted list grows and moves to the end: only that row may be touched.
+    var items = Enumerable.Range(0, 50).Select(i => $"item{i}").ToList();
+    var bound = new System.Collections.ObjectModel.ObservableCollection<string>(items);
+    var changes = 0;
+    bound.CollectionChanged += (_, _) => changes++;
+    var desired = items.Skip(1).Append(items[0]).ToList();
+    ListReconciler.Reconcile(bound, desired);
+    AssertTrue(bound.SequenceEqual(desired), "Moved item ends up last");
+    AssertEqual(2, changes, "One removal and one insertion");
+
+    changes = 0;
+    ListReconciler.Reconcile(bound, desired);
+    AssertEqual(0, changes, "Unchanged list is left alone");
+
+    var random = new Random(1234);
+    var pool = Enumerable.Range(0, 40).Select(i => $"p{i}").ToArray();
+    for (var round = 0; round < 2000; round++)
+    {
+        random.Shuffle(pool);
+        var current = pool.Take(random.Next(41)).ToList();
+        random.Shuffle(pool);
+        var target = pool.Take(random.Next(41)).ToList();
+        ListReconciler.Reconcile(current, target);
+        AssertTrue(current.SequenceEqual(target), $"Random round {round}");
+    }
+}
+
+static void TestSummarizeErrors()
+{
+    var errors = Enumerable.Range(1, 8).Select(i => $"e{i}").ToList();
+    var lines = FileOperationService.SummarizeErrors(errors, maxLines: 5).Split(Environment.NewLine);
+    AssertEqual(6, lines.Length, "Five errors and a remainder line");
+    AssertEqual("...and 3 more.", lines[5], "Remainder count");
+    AssertEqual("e1", FileOperationService.SummarizeErrors(errors.Take(1).ToList()), "Single error unchanged");
 }

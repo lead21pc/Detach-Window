@@ -16,6 +16,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -107,9 +108,15 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Details Column Headers -->
+        <!-- Row 1: Errors stay here until dismissed, navigated away from, or replaced by the next file operation -->
+        <InfoBar x:Name="ErrorBar"
+                 Grid.Row="1"
+                 IsOpen="False"
+                 Severity="Error"/>
+
+        <!-- Row 2: Details Column Headers -->
         <Grid x:Name="DetailsHeaderRow"
-              Grid.Row="1"
+              Grid.Row="2"
               Padding="8,2"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
               BorderThickness="0,0,0,1"
@@ -135,8 +142,8 @@
                     Background="Transparent" BorderThickness="0" Padding="4,2" FontWeight="SemiBold" FontSize="12"/>
         </Grid>
 
-        <!-- Row 2: Virtualized Details ListView / Icons GridView -->
-        <Grid Grid.Row="2">
+        <!-- Row 3: Virtualized Details ListView / Icons GridView -->
+        <Grid Grid.Row="3">
             <ListView x:Name="DetailsListView"
                       SelectionMode="Extended"
                       IsDoubleTapEnabled="True"
@@ -166,9 +173,9 @@
                             </Grid.ColumnDefinitions>
                             <Image Grid.Column="0" Source="{x:Bind Icon, Mode=OneWay}" Width="18" Height="18" Stretch="Uniform"/>
                             <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13"/>
-                            <TextBlock Grid.Column="2" Text="{x:Bind FormattedDate}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" FontSize="12"/>
+                            <TextBlock Grid.Column="2" Text="{x:Bind FormattedDate, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" FontSize="12"/>
                             <TextBlock Grid.Column="3" Text="{x:Bind TypeLabel}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12"/>
-                            <TextBlock Grid.Column="4" Text="{x:Bind FormattedSize}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12"/>
+                            <TextBlock Grid.Column="4" Text="{x:Bind FormattedSize, Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12"/>
                         </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>

@@ -65,6 +65,8 @@ public sealed partial class FolderWindow : Window
         WindowSubtitleText.Text = $"Independent • {directory}";
     }
 
+    public void ShowError(string message, string title) => _pane?.ReportError(message, title);
+
     public void CloseWithoutRemovingState()
     {
         _suppressCloseRemoval = true;
