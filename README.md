@@ -44,7 +44,10 @@ It is not a new file manager to move into. There are no tabs, no tree and no clo
 
 ## Try it
 
-**[Download the latest version](https://github.com/lead21pc/Detach-Window/releases/latest)** for Windows, Linux or a Mac with Intel. Unpack it and start it, there is nothing else to install. A package for Macs with Apple silicon will follow; until then, build it yourself as shown below.
+- **[Windows, Linux, Mac with Intel](https://github.com/lead21pc/Detach-Window/releases/tag/v0.2.0)** (v0.2.0)
+- **[Mac with Apple silicon](https://github.com/lead21pc/Detach-Window/releases/tag/v0.2.1)**, M1 or newer (v0.2.1)
+
+Unpack it and start it, there is nothing else to install.
 
 The app is not signed with a paid certificate, so your system asks once whether you trust it. On Windows choose *More info*, then *Run anyway*. On a Mac go to *System Settings → Privacy & Security* and choose *Open Anyway*.
 
