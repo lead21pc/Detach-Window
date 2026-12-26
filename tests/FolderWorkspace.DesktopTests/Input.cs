@@ -191,4 +191,15 @@ internal static partial class Input
 
     [LibraryImport(Graphics)]
     private static partial void CFRelease(IntPtr reference);
+
+    public struct Rect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
 }
