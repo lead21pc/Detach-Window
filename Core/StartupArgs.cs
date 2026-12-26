@@ -4,7 +4,7 @@ public sealed record StartupCommand(bool StartInTray, string? TargetDirectory);
 
 public static class StartupArgs
 {
-    public static StartupCommand Parse(IReadOnlyList<string> args)
+    public static StartupCommand Parse(IReadOnlyList<string> args, string? currentDirectory = null)
     {
         var startInTray = false;
         string? targetDir = null;
@@ -25,7 +25,8 @@ public static class StartupArgs
             if (trimmed.StartsWith('-') || trimmed.StartsWith('/'))
                 continue;
 
-            targetDir ??= trimmed;
+            // Resolved here because a second instance forwards it to the primary, which has another current directory.
+            targetDir ??= PathResolver.ToAbsolute(trimmed, currentDirectory ?? Environment.CurrentDirectory);
         }
 
         return new StartupCommand(startInTray, targetDir);
