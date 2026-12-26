@@ -29,7 +29,16 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Cross-volume folder move removes read-only sources and keeps incomplete ones", Sync(TestMoveDirectoryByCopy)),
     ("SummonGroup keeps an already open group and restores presets in place", Sync(TestSummonGroupKeepsOpenGroup)),
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
-    ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors))
+    ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
+    ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
+    ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
+    ("FolderWatcher recovers after the watched folder is deleted and recreated", TestFolderWatcherRecoversAsync),
+    ("FolderWatcher ignores a cancelled Watch call", TestFolderWatcherCancelledWatchAsync),
+    ("PathResolver completes bare drives and resolves relative paths", Sync(TestPathResolver)),
+    ("Copying a folder into a link that leads back into it is refused", TestCopyIntoLinkBackIntoSourceAsync),
+    ("ShouldMoveOnDrop moves only within one drive and when the source allows it", Sync(TestShouldMoveOnDrop)),
+    ("KeepReachable restores visible windows exactly and rescues unreachable ones", Sync(TestKeepReachable)),
+    ("SingleInstanceGuard backs off while its pipe name is taken, then recovers", TestPipeBackoffAsync)
 };
 
 var passed = 0;
@@ -772,4 +781,244 @@ static void TestSummarizeErrors()
     AssertEqual(6, lines.Length, "Five errors and a remainder line");
     AssertEqual("...and 3 more.", lines[5], "Remainder count");
     AssertEqual("e1", FileOperationService.SummarizeErrors(errors.Take(1).ToList()), "Single error unchanged");
+}
+
+static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
+{
+    var deadline = Environment.TickCount64 + timeoutMs;
+    while (!condition())
+    {
+        if (Environment.TickCount64 > deadline)
+            return false;
+        await Task.Delay(20);
+    }
+    return true;
+}
+
+static async Task TestFolderWatcherMaxWaitAsync()
+{
+    var dir = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var count = 0;
+        using var watcher = new FolderWatcher(debounceMs: 200, maxWaitMs: 500);
+        watcher.DirectoryChanged += (_, _) => Interlocked.Increment(ref count);
+        watcher.Watch(dir);
+
+        var duringWrites = 0;
+        var end = Environment.TickCount64 + 2000;
+        while (Environment.TickCount64 < end)
+        {
+            await File.AppendAllTextAsync(Path.Combine(dir, "growing.log"), "x");
+            await Task.Delay(30);
+            duringWrites = Volatile.Read(ref count);
+        }
+
+        AssertTrue(duringWrites is >= 2 and <= 6, $"Regular notifications during continuous writes, got {duringWrites}");
+    }
+    finally
+    {
+        Directory.Delete(dir, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherMissingFolderAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var dir = Path.Combine(root, "later");
+        var count = 0;
+        using var watcher = new FolderWatcher(debounceMs: 50, retryMs: 100);
+        watcher.DirectoryChanged += (_, _) => Interlocked.Increment(ref count);
+        watcher.Watch(dir);
+
+        await Task.Delay(300);
+        AssertEqual(0, Volatile.Read(ref count), "Silent while the folder is missing");
+
+        Directory.CreateDirectory(dir);
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) == 1, 3000), "Notified when the folder appears");
+
+        await File.WriteAllTextAsync(Path.Combine(dir, "a.txt"), "x");
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) >= 2, 3000), "Changes are reported afterwards");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherRecoversAsync()
+{
+    // Only Windows reports the loss of the watched folder as an error.
+    if (!OperatingSystem.IsWindows())
+        return;
+
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(root, "watched")).FullName;
+        var count = 0;
+        using var watcher = new FolderWatcher(debounceMs: 50, retryMs: 100);
+        watcher.DirectoryChanged += (_, _) => Interlocked.Increment(ref count);
+        watcher.Watch(dir);
+
+        Directory.Delete(dir);
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) >= 1, 3000), "Loss of the folder is reported");
+        await Task.Delay(300);
+
+        var before = Volatile.Read(ref count);
+        Directory.CreateDirectory(dir);
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) > before, 3000), "Notified when the folder is back");
+        await Task.Delay(300);
+
+        before = Volatile.Read(ref count);
+        await File.WriteAllTextAsync(Path.Combine(dir, "a.txt"), "x");
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) > before, 3000), "Changes are reported again");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherCancelledWatchAsync()
+{
+    var current = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    var stale = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var reported = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var watcher = new FolderWatcher(debounceMs: 50);
+        watcher.DirectoryChanged += (_, dir) => reported.Enqueue(dir);
+        watcher.Watch(current);
+        watcher.Watch(stale, new CancellationToken(canceled: true));
+
+        await File.WriteAllTextAsync(Path.Combine(stale, "a.txt"), "x");
+        await File.WriteAllTextAsync(Path.Combine(current, "a.txt"), "x");
+        AssertTrue(await WaitUntilAsync(() => !reported.IsEmpty, 3000), "Current folder is still watched");
+        await Task.Delay(200);
+        AssertTrue(reported.All(d => d == current), "Stale folder is not watched");
+    }
+    finally
+    {
+        Directory.Delete(current, recursive: true);
+        Directory.Delete(stale, recursive: true);
+    }
+}
+
+static void TestPathResolver()
+{
+    var here = Path.GetFullPath(Path.GetTempPath());
+    AssertEqual(@"C:\", PathResolver.ToAbsolute("C:", here), "Bare drive means its root");
+    AssertEqual(@"C:\", PathResolver.ToAbsolute("C:\"", here), "What Windows passes for a quoted \"C:\\\"");
+    AssertEqual(@"\\server\share", PathResolver.ToAbsolute(@" ""\\server\share"" ", here), "UNC path kept, quotes removed");
+    AssertEqual(string.Empty, PathResolver.ToAbsolute("  ", here), "Blank input");
+    AssertEqual(Path.Combine(here, "docs"), PathResolver.ToAbsolute("docs", here), "Relative path uses the given base");
+
+    var dot = StartupArgs.Parse(new[] { "." }, here).TargetDirectory;
+    AssertTrue(WorkspaceCoordinator.PathsEqual(here, dot), "'.' resolves to the caller's folder");
+
+    if (OperatingSystem.IsWindows())
+        AssertEqual(@"C:\", WorkspaceCoordinator.NormalizeDirectory("C:"), "NormalizeDirectory treats a bare drive as its root");
+}
+
+static async Task TestCopyIntoLinkBackIntoSourceAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    var link = Path.Combine(root, "link");
+    try
+    {
+        var src = Path.Combine(root, "src");
+        var inner = Directory.CreateDirectory(Path.Combine(src, "inner")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(src, "a.txt"), "x");
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{inner}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            mklink!.WaitForExit(3000);
+        }
+        else
+        {
+            Directory.CreateSymbolicLink(link, inner);
+        }
+        AssertTrue(Directory.Exists(link), "Test link created");
+
+        var result = await FileOperationService.CopyItemsAsync(new[] { src }, link, CancellationToken.None);
+        AssertEqual(0, result.SucceededCount, "Copy refused");
+        AssertTrue(result.Errors.Single().Contains("into itself", StringComparison.Ordinal), "Reason given");
+        AssertTrue(!Directory.EnumerateFileSystemEntries(inner).Any(), "Nothing was created");
+
+        // A link that leads elsewhere is still a valid target.
+        var other = Directory.CreateDirectory(Path.Combine(root, "other")).FullName;
+        result = await FileOperationService.CopyItemsAsync(new[] { other }, link, CancellationToken.None);
+        AssertEqual(1, result.SucceededCount, "Unrelated folder can be copied through the link");
+    }
+    finally
+    {
+        if (Directory.Exists(link))
+            Directory.Delete(link);
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestShouldMoveOnDrop()
+{
+    var root = Path.GetPathRoot(Path.GetTempPath())!;
+    var source = new[] { Path.Combine(root, "a", "f.txt") };
+    var target = Path.Combine(root, "b");
+    AssertTrue(FileOperationService.ShouldMoveOnDrop(source, target, copyRequested: false, sourceAllowsMove: true), "Same drive moves");
+    AssertTrue(!FileOperationService.ShouldMoveOnDrop(source, target, copyRequested: true, sourceAllowsMove: true), "Ctrl copies");
+    AssertTrue(!FileOperationService.ShouldMoveOnDrop(source, target, copyRequested: false, sourceAllowsMove: false), "Copy-only source copies");
+
+    if (OperatingSystem.IsWindows())
+    {
+        AssertTrue(!FileOperationService.ShouldMoveOnDrop(new[] { @"D:\f.txt" }, @"C:\b", false, true), "Other drive copies");
+        AssertTrue(!FileOperationService.ShouldMoveOnDrop(new[] { @"C:\f.txt", @"D:\f.txt" }, @"C:\b", false, true), "Mixed drives copy");
+    }
+}
+
+static void TestKeepReachable()
+{
+    var primary = new WorkArea(0, 0, 1920, 1040);
+    var right = new WorkArea(1920, 0, 1920, 1040);
+    var both = new[] { primary, right };
+
+    void AssertKept(WindowBounds bounds, string context) =>
+        AssertEqual(bounds, BoundsClamper.KeepReachable(bounds, both, primary), context);
+
+    AssertKept(new WindowBounds(-7, 0, 974, 1047), "Snapped to the left edge");
+    AssertKept(new WindowBounds(1500, 100, 900, 620), "Spanning two monitors");
+    AssertKept(new WindowBounds(300, 900, 900, 620), "Partly below the screen");
+    AssertKept(new WindowBounds(-500, 50, 900, 620, IsMaximized: true), "Partly left of the screen");
+
+    var lost = new WindowBounds(4500, 100, 900, 620);
+    AssertEqual(new WindowBounds(1020, 100, 900, 620), BoundsClamper.KeepReachable(lost, both, primary), "Disconnected monitor");
+    var above = new WindowBounds(100, -400, 900, 620);
+    AssertEqual(new WindowBounds(100, 0, 900, 620), BoundsClamper.KeepReachable(above, both, primary), "Title bar above the screen");
+    var huge = new WindowBounds(0, 0, 3840, 1040);
+    AssertEqual(new WindowBounds(0, 0, 1920, 1040), BoundsClamper.KeepReachable(huge, new[] { primary }, primary), "Too large for the remaining monitor");
+}
+
+static async Task TestPipeBackoffAsync()
+{
+    var id = Guid.NewGuid().ToString("N");
+    var pipeName = $"FW_TestPipe_{id}";
+    using var guard = new SingleInstanceGuard($@"Local\FW_TestMutex_{id}", pipeName);
+    AssertTrue(guard.TryAcquirePrimary(), "Primary acquired");
+
+    var received = new TaskCompletionSource<StartupCommand>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using (new System.IO.Pipes.NamedPipeServerStream(pipeName, System.IO.Pipes.PipeDirection.In, 1))
+    {
+        guard.StartListening(cmd => received.TrySetResult(cmd));
+        await Task.Delay(1000);
+        AssertTrue(guard.FailedListenAttempts is >= 1 and <= 6, $"Few retries while blocked, got {guard.FailedListenAttempts}");
+    }
+
+    AssertTrue(await Task.Run(() => SingleInstanceGuard.SendActivationToPrimary(new StartupCommand(false, "x"), pipeName, timeoutMs: 5000)), "Reachable again");
+    AssertTrue(await Task.WhenAny(received.Task, Task.Delay(3000)) == received.Task, "Activation received");
 }

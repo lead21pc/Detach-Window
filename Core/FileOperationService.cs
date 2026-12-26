@@ -145,7 +145,7 @@ public static class FileOperationService
                             continue;
                         }
 
-                        if (IsSameOrDescendantDirectory(src, targetDirectory))
+                        if (IsInsideItself(src, targetDirectory))
                         {
                             errors.Add($"Cannot copy '{Path.GetFileName(src)}' into itself or a subfolder.");
                             continue;
@@ -225,7 +225,7 @@ public static class FileOperationService
                     }
                     else if (Directory.Exists(src))
                     {
-                        if (IsSameOrDescendantDirectory(src, normTarget))
+                        if (IsInsideItself(src, normTarget))
                         {
                             errors.Add($"Cannot move '{Path.GetFileName(src)}' into itself or a subfolder.");
                             continue;
@@ -383,6 +383,7 @@ public static class FileOperationService
             Process.Start(new ProcessStartInfo
             {
                 FileName = fullPath,
+                WorkingDirectory = Path.GetDirectoryName(fullPath) ?? string.Empty,
                 UseShellExecute = true
             });
             return true;
@@ -468,6 +469,29 @@ public static class FileOperationService
             ? src
             : src + Path.DirectorySeparatorChar;
         return dst.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Dropping within one drive moves, otherwise it copies; Ctrl always copies, and so does a source that only offers copies.
+    /// </summary>
+    public static bool ShouldMoveOnDrop(IEnumerable<string> sources, string targetDirectory, bool copyRequested, bool sourceAllowsMove)
+    {
+        if (copyRequested || !sourceAllowsMove)
+            return false;
+
+        var targetRoot = Path.GetPathRoot(targetDirectory);
+        return sources.All(s => string.Equals(Path.GetPathRoot(s), targetRoot, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Also catches a target that leads back into the source through a symlink or junction.</summary>
+    private static bool IsInsideItself(string sourceDirectory, string targetDirectory)
+    {
+        if (IsSameOrDescendantDirectory(sourceDirectory, targetDirectory))
+            return true;
+
+        // Moving a link moves only the link, wherever it points.
+        return !IsReparsePoint(sourceDirectory) &&
+               IsSameOrDescendantDirectory(PathResolver.ResolveLinks(sourceDirectory), PathResolver.ResolveLinks(targetDirectory));
     }
 
     private static bool IsReparsePoint(string path)

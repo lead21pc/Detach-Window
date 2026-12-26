@@ -77,6 +77,9 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
     private Guid? _hostedGroupId;
     private bool _statusShowsOperation;
     private bool _isUpdatingItems;
+    private bool _isLoading;
+    private bool _reloadRequested;
+    private int _navigationId;
     private bool _disposed;
 
     public FolderPaneControl(Guid windowId, WorkspaceCoordinator coordinator, WindowHostManager hostManager)
@@ -100,7 +103,11 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
                 if (state is null || !WorkspaceCoordinator.PathsEqual(state.Directory, changedDir))
                     return;
 
-                _ = LoadCurrentDirectoryAsync(preserveFilter: true, keepOperationStatus: true);
+                // Restarting a load on every change would keep a slow folder from ever finishing.
+                if (_isLoading)
+                    _reloadRequested = true;
+                else
+                    _ = LoadCurrentDirectoryAsync(preserveFilter: true, keepOperationStatus: true);
             });
         };
 
@@ -130,31 +137,78 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             SlotBadgeText.Text = $"#{slotNumber}";
     }
 
-    public void NavigateTo(string directory, bool recordHistory = true)
+    private enum HistoryStep
+    {
+        New,
+        Back,
+        Forward
+    }
+
+    private void NavigateTo(string directory, HistoryStep step = HistoryStep.New) =>
+        _ = RunSafeUiAsync(() => NavigateAsync(directory, step));
+
+    private async Task NavigateAsync(string directory, HistoryStep step)
     {
         var state = _coordinator.FindWindow(WindowId);
         if (state is null || string.IsNullOrWhiteSpace(directory))
             return;
 
         var normalized = WorkspaceCoordinator.NormalizeDirectory(directory);
-        if (!Directory.Exists(normalized))
+        var navigation = ++_navigationId;
+
+        // An unreachable network path can take many seconds to answer, so never ask on the UI thread.
+        var check = Task.Run(() => Directory.Exists(normalized));
+        if (await Task.WhenAny(check, Task.Delay(300)) != check && navigation == _navigationId && !_disposed)
+            ReportStatus($"Opening {normalized}...");
+        var exists = await check;
+
+        // The user went somewhere else, or closed the pane, while this was pending.
+        if (navigation != _navigationId || _disposed)
+            return;
+
+        if (!exists)
         {
-            ReportStatus($"Directory not found: {normalized}");
+            // Drop the dead entry, otherwise Back and Forward would stay stuck on it.
+            if (step == HistoryStep.Back)
+                _backStack.TryPop(out _);
+            else if (step == HistoryStep.Forward)
+                _forwardStack.TryPop(out _);
+
+            UpdateNavButtons(state.Directory);
             AddressBox.Text = state.Directory;
+            ReportError($"Directory not found: {normalized}");
             return;
         }
 
-        if (recordHistory && !WorkspaceCoordinator.PathsEqual(state.Directory, normalized))
-        {
-            if (!string.IsNullOrWhiteSpace(state.Directory))
-                _backStack.Push(state.Directory);
-            _forwardStack.Clear();
-        }
-
+        RecordHistory(state.Directory, normalized, step);
         ErrorBar.IsOpen = false;
         _coordinator.NavigateWindow(WindowId, normalized);
         _hostManager.OnWindowNavigated(WindowId);
-        _ = LoadCurrentDirectoryAsync(preserveFilter: false);
+        await LoadCurrentDirectoryAsync(preserveFilter: false);
+    }
+
+    private void RecordHistory(string current, string next, HistoryStep step)
+    {
+        switch (step)
+        {
+            case HistoryStep.Back:
+                _backStack.Pop();
+                _forwardStack.Push(current);
+                break;
+
+            case HistoryStep.Forward:
+                _forwardStack.Pop();
+                _backStack.Push(current);
+                break;
+
+            default:
+                if (WorkspaceCoordinator.PathsEqual(current, next))
+                    return;
+                if (!string.IsNullOrWhiteSpace(current))
+                    _backStack.Push(current);
+                _forwardStack.Clear();
+                break;
+        }
     }
 
     public async Task RefreshAsync() => await LoadCurrentDirectoryAsync(preserveFilter: true);
@@ -167,19 +221,27 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
 
         _loadCts?.Cancel();
         _loadCts?.Dispose();
-        _loadCts = new CancellationTokenSource();
-        var ct = _loadCts.Token;
+        var loadCts = new CancellationTokenSource();
+        _loadCts = loadCts;
+        var ct = loadCts.Token;
+        var directory = state.Directory;
+        _isLoading = true;
+        _reloadRequested = false;
 
-        AddressBox.Text = state.Directory;
+        AddressBox.Text = directory;
         if (!preserveFilter)
             FilterBox.Text = string.Empty;
 
-        UpdateNavButtons(state.Directory);
-        _watcher.Watch(state.Directory);
+        UpdateNavButtons(directory);
 
         try
         {
-            var result = await FileOperationService.EnumerateDirectoryAsync(state.Directory, ct);
+            var result = await Task.Run(() =>
+            {
+                // Watch first, so a change made during enumeration is not missed.
+                _watcher.Watch(directory, ct);
+                return FileOperationService.EnumerateDirectoryAsync(directory, ct);
+            }, ct);
             if (ct.IsCancellationRequested || _disposed)
                 return;
 
@@ -197,6 +259,16 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         catch (OperationCanceledException)
         {
+        }
+        finally
+        {
+            // A newer load has taken over if the token source was replaced.
+            if (ReferenceEquals(_loadCts, loadCts))
+            {
+                _isLoading = false;
+                if (_reloadRequested && !_disposed)
+                    _ = LoadCurrentDirectoryAsync(preserveFilter: true, keepOperationStatus: true);
+            }
         }
     }
 
@@ -328,24 +400,14 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
 
     private void Back_Click(object sender, RoutedEventArgs e)
     {
-        var state = _coordinator.FindWindow(WindowId);
-        if (state is null || _backStack.Count == 0)
-            return;
-
-        var prev = _backStack.Pop();
-        _forwardStack.Push(state.Directory);
-        NavigateTo(prev, recordHistory: false);
+        if (_backStack.TryPeek(out var previous))
+            NavigateTo(previous, HistoryStep.Back);
     }
 
     private void Forward_Click(object sender, RoutedEventArgs e)
     {
-        var state = _coordinator.FindWindow(WindowId);
-        if (state is null || _forwardStack.Count == 0)
-            return;
-
-        var next = _forwardStack.Pop();
-        _backStack.Push(state.Directory);
-        NavigateTo(next, recordHistory: false);
+        if (_forwardStack.TryPeek(out var next))
+            NavigateTo(next, HistoryStep.Forward);
     }
 
     private void Up_Click(object sender, RoutedEventArgs e)
@@ -365,7 +427,9 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
     {
         if (e.Key == VirtualKey.Enter)
         {
-            NavigateTo(AddressBox.Text);
+            var current = _coordinator.FindWindow(WindowId)?.Directory;
+            if (current is not null)
+                NavigateTo(PathResolver.ToAbsolute(AddressBox.Text, current));
             e.Handled = true;
         }
     }
@@ -413,22 +477,20 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         _hostManager.SaveState();
     }
 
-    private void OpenInExplorer_Click(object sender, RoutedEventArgs e)
+    private void OpenInExplorer_Click(object sender, RoutedEventArgs e) => _ = RunSafeUiAsync(OpenInExplorerAsync);
+
+    private async Task OpenInExplorerAsync()
     {
         var state = _coordinator.FindWindow(WindowId);
         if (state is null)
             return;
 
         var selected = GetSelectedModels();
-        if (selected.Count == 1)
-        {
-            if (!FileOperationService.OpenInExplorer(selected[0].FullPath, selectItem: true, out var err) && err is not null)
-                ReportError(err);
-        }
-        else if (!FileOperationService.OpenInExplorer(state.Directory, selectItem: false, out var err) && err is not null)
-        {
-            ReportError(err);
-        }
+        var selectItem = selected.Count == 1;
+        var path = selectItem ? selected[0].FullPath : state.Directory;
+        var error = await Task.Run(() => FileOperationService.OpenInExplorer(path, selectItem, out var err) ? null : err);
+        if (error is not null)
+            ReportError(error);
     }
 
     private void DetachPane_Click(object sender, RoutedEventArgs e)
@@ -491,13 +553,16 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
     private void OpenEntry(FileEntryViewModel vm)
     {
         if (vm.IsDirectory)
-        {
             NavigateTo(vm.FullPath);
-        }
-        else if (!FileOperationService.OpenDefault(vm.FullPath, out var err) && err is not null)
-        {
-            ReportError(err);
-        }
+        else
+            _ = RunSafeUiAsync(() => OpenFileAsync(vm.FullPath));
+    }
+
+    private async Task OpenFileAsync(string path)
+    {
+        var error = await Task.Run(() => FileOperationService.OpenDefault(path, out var err) ? null : err);
+        if (error is not null)
+            ReportError(error);
     }
 
     private async void Pane_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -757,14 +822,17 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         if (res != ContentDialogResult.Primary)
             return;
 
-        if (!FileOperationService.RenameItem(target.FullPath, box.Text, out _, out var error))
+        var newName = box.Text;
+        var (renamed, error) = await Task.Run(() =>
+            (FileOperationService.RenameItem(target.FullPath, newName, out _, out var err), err));
+        if (!renamed)
         {
             ReportError(error ?? "Rename failed.");
             return;
         }
 
         await RefreshAsync();
-        ReportStatus($"Renamed '{target.Name}' to '{box.Text.Trim()}'.");
+        ReportStatus($"Renamed '{target.Name}' to '{newName.Trim()}'.");
     }
 
     private async Task CreateNewFolderAsync()
@@ -773,7 +841,13 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         if (state is null)
             return;
 
-        if (!FileOperationService.CreateNewFolder(state.Directory, "New folder", out var createdPath, out var error))
+        var parent = state.Directory;
+        var (createdPath, error) = await Task.Run(() =>
+        {
+            FileOperationService.CreateNewFolder(parent, "New folder", out var path, out var err);
+            return (path, err);
+        });
+        if (createdPath is null)
         {
             ReportError(error ?? "Could not create folder.");
             return;
@@ -790,7 +864,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             return;
 
         var paths = selected.Select(s => s.FullPath).ToList();
-        if (paths.Any(p => !ShellInterop.SupportsLocalRecycleBin(p)))
+        if (await Task.Run(() => paths.Any(p => !ShellInterop.SupportsLocalRecycleBin(p))))
         {
             var confirmDialog = new ContentDialog
             {
@@ -829,6 +903,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             return;
         }
 
+        DragSources.BeginOwnDrag(models.Select(m => m.FullPath).ToList());
         e.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
         e.Data.SetDataProvider(StandardDataFormats.StorageItems, async request =>
         {
@@ -845,42 +920,87 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         });
     }
 
+    private void ItemsView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) => DragSources.EndOwnDrag();
+
     private void Pane_DragOver(object sender, DragEventArgs e)
-    {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-            return;
-
-        e.AcceptedOperation = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control)
-            ? DataPackageOperation.Copy
-            : DataPackageOperation.Move;
-        e.Handled = true;
-    }
-
-    private async void Pane_Drop(object sender, DragEventArgs e)
     {
         var state = _coordinator.FindWindow(WindowId);
         if (state is null || !e.DataView.Contains(StandardDataFormats.StorageItems))
             return;
 
         e.Handled = true;
+        ShowDropOperation(e, state.Directory);
+    }
+
+    private static async void ShowDropOperation(DragEventArgs e, string targetDirectory)
+    {
+        var copyRequested = IsCopyRequested(e);
+        var sourceAllowsMove = e.AllowedOperations.HasFlag(DataPackageOperation.Move);
+        DataPackageOperation OperationFor(IReadOnlyList<string> paths) =>
+            FileOperationService.ShouldMoveOnDrop(paths, targetDirectory, copyRequested, sourceAllowsMove)
+                ? DataPackageOperation.Move
+                : DataPackageOperation.Copy;
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        var paths = DragSources.GetPathsAsync(e.DataView);
+        if (paths.IsCompletedSuccessfully)
+        {
+            e.AcceptedOperation = OperationFor(paths.Result);
+            return;
+        }
+
         var deferral = e.GetDeferral();
         try
         {
-            var items = await e.DataView.GetStorageItemsAsync();
-            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+            e.AcceptedOperation = OperationFor(await paths);
+        }
+        catch
+        {
+            // The drop itself reports unreadable data; until then Copy is the harmless hint.
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    private static bool IsCopyRequested(DragEventArgs e) =>
+        e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control);
+
+    private void Pane_Drop(object sender, DragEventArgs e)
+    {
+        var state = _coordinator.FindWindow(WindowId);
+        if (state is null || !e.DataView.Contains(StandardDataFormats.StorageItems))
+            return;
+
+        e.Handled = true;
+        DropInto(e, state.Directory, string.Empty);
+    }
+
+    private async void DropInto(DragEventArgs e, string targetDirectory, string summarySuffix)
+    {
+        var copyRequested = IsCopyRequested(e);
+        var sourceAllowsMove = e.AllowedOperations.HasFlag(DataPackageOperation.Move);
+
+        // This app moves the files itself. Answering "Move" would tell the source to delete the originals,
+        // including any that could not be moved.
+        e.AcceptedOperation = DataPackageOperation.Copy;
+
+        var deferral = e.GetDeferral();
+        try
+        {
+            var paths = await DragSources.ReadPathsAsync(e.DataView);
             if (paths.Count == 0)
                 return;
 
-            var forceCopy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control) ||
-                            !SameDriveAsTarget(paths, state.Directory);
-
             ErrorBar.IsOpen = false;
-            var result = forceCopy
-                ? await FileOperationService.CopyItemsAsync(paths, state.Directory, CancellationToken.None)
-                : await FileOperationService.MoveItemsAsync(paths, state.Directory, CancellationToken.None);
+            var move = FileOperationService.ShouldMoveOnDrop(paths, targetDirectory, copyRequested, sourceAllowsMove);
+            var result = move
+                ? await FileOperationService.MoveItemsAsync(paths, targetDirectory, CancellationToken.None)
+                : await FileOperationService.CopyItemsAsync(paths, targetDirectory, CancellationToken.None);
 
             await RefreshAsync();
-            ReportFileOperation(result, $"{(forceCopy ? "Copied" : "Moved")} {result.SucceededCount} item(s)");
+            ReportFileOperation(result, $"{(move ? "Moved" : "Copied")} {result.SucceededCount} item(s){summarySuffix}");
         }
         catch (Exception ex)
         {
@@ -888,6 +1008,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         finally
         {
+            DragSources.EndExternalDrag();
             deferral.Complete();
         }
     }
@@ -897,14 +1018,12 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         if (sender is FrameworkElement fe && fe.DataContext is FileEntryViewModel vm && vm.IsDirectory &&
             e.DataView.Contains(StandardDataFormats.StorageItems))
         {
-            e.AcceptedOperation = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control)
-                ? DataPackageOperation.Copy
-                : DataPackageOperation.Move;
             e.Handled = true;
+            ShowDropOperation(e, vm.FullPath);
         }
     }
 
-    private async void ItemRow_Drop(object sender, DragEventArgs e)
+    private void ItemRow_Drop(object sender, DragEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.DataContext is not FileEntryViewModel vm || !vm.IsDirectory)
             return;
@@ -912,39 +1031,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             return;
 
         e.Handled = true;
-        var deferral = e.GetDeferral();
-        try
-        {
-            var items = await e.DataView.GetStorageItemsAsync();
-            var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
-            if (paths.Count == 0)
-                return;
-
-            var forceCopy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control) ||
-                            !SameDriveAsTarget(paths, vm.FullPath);
-
-            ErrorBar.IsOpen = false;
-            var result = forceCopy
-                ? await FileOperationService.CopyItemsAsync(paths, vm.FullPath, CancellationToken.None)
-                : await FileOperationService.MoveItemsAsync(paths, vm.FullPath, CancellationToken.None);
-
-            await RefreshAsync();
-            ReportFileOperation(result, $"{(forceCopy ? "Copied" : "Moved")} {result.SucceededCount} item(s) into '{vm.Name}'");
-        }
-        catch (Exception ex)
-        {
-            ReportError($"Drop failed: {ex.Message}");
-        }
-        finally
-        {
-            deferral.Complete();
-        }
-    }
-
-    private static bool SameDriveAsTarget(IEnumerable<string> sources, string targetDir)
-    {
-        var targetRoot = Path.GetPathRoot(targetDir);
-        return sources.All(s => string.Equals(Path.GetPathRoot(s), targetRoot, StringComparison.OrdinalIgnoreCase));
+        DropInto(e, vm.FullPath, $" into '{vm.Name}'");
     }
 
     private static async Task<List<IStorageItem>> ResolveStorageItemsAsync(IEnumerable<FileEntryViewModel> models)
