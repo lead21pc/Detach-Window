@@ -110,6 +110,14 @@ internal static partial class Input
         _ => throw new ArgumentOutOfRangeException(nameof(key))
     };
 
+    internal static void MoveTo(PixelPoint p) => Move(p, held: true);
+
+    internal static void Press(PixelPoint p, bool down)
+    {
+        Move(p, held: !down);
+        Button(p, down, 1);
+    }
+
     private static void Move(PixelPoint p, bool held)
     {
         if (OperatingSystem.IsWindows())
