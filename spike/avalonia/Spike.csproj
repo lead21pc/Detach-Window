@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FolderWorkspace.Spike</RootNamespace>
     <AssemblyName>FolderWorkspaceSpike</AssemblyName>
+    <!-- Avalonia marks app-drawn title bars on X11 as experimental. -->
+    <NoWarn>$(NoWarn);AVALONIA_X11_CSD</NoWarn>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
