@@ -21,6 +21,14 @@ public enum SortField
     Size
 }
 
+/// <summary>What shows through the window background.</summary>
+public enum GlassKind
+{
+    Blur,
+    Clear,
+    Solid
+}
+
 public enum HotkeyKind
 {
     SummonDirectory,
@@ -80,10 +88,19 @@ public sealed class HotkeyBinding
 public sealed class WorkspacePersistedState
 {
     public string Theme { get; set; } = "System";
+    public const double DefaultGlassOpacity = 0.6;
+
     public bool InterceptWinE { get; set; }
+    public GlassKind Glass { get; set; } = GlassKind.Blur;
+    public double GlassOpacity { get; set; } = DefaultGlassOpacity;
+    public bool ShowHiddenFiles { get; set; } = OperatingSystem.IsWindows();
     public List<FolderWindowState> Windows { get; set; } = new();
     public List<FolderGroupState> ActiveGroups { get; set; } = new();
     public List<SavedGroupPreset> SavedPresets { get; set; } = new();
+    public List<SavedMacro> Macros { get; set; } = new();
+
+    /// <summary>Names of title bar buttons that the user does not want to see.</summary>
+    public List<string> HiddenTools { get; set; } = new();
     public List<HotkeyBinding> Hotkeys { get; set; } = new();
 }
 
@@ -94,4 +111,5 @@ public sealed record FileEntry(
     long SizeBytes,
     DateTime ModifiedUtc,
     string TypeLabel,
-    string Extension);
+    string Extension,
+    bool IsHidden = false);

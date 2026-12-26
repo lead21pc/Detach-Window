@@ -15,7 +15,7 @@ public static class WorkspaceStorage
     private const int FileRetryDelayMs = 100;
 
     private static readonly object UnpreservedSync = new();
-    private static readonly HashSet<string> UnpreservedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> UnpreservedPaths = new(PathResolver.Comparer);
 
     /// <summary>
     /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
@@ -87,6 +87,29 @@ public static class WorkspaceStorage
         }
     }
 
+    private static List<SavedMacro> SanitizeMacros(List<SavedMacro> macros)
+    {
+        foreach (var macro in macros.Where(m => m is not null))
+        {
+            macro.Name = string.IsNullOrWhiteSpace(macro.Name) ? "Macro" : macro.Name.Trim();
+            macro.Items = (macro.Items ?? new()).Where(i => i?.Directories is not null).ToList();
+            foreach (var item in macro.Items)
+            {
+                item.Directories = item.Directories
+                    .Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Select(WorkspaceCoordinator.NormalizeDirectory)
+                    .Distinct(PathResolver.Comparer)
+                    .ToList();
+                item.ColumnRatios ??= new();
+                item.RowRatios ??= new();
+            }
+
+            macro.Items.RemoveAll(i => i.Directories.Count == 0);
+        }
+
+        return macros.Where(m => m is { Items.Count: > 0 }).DistinctBy(m => m.Id).ToList();
+    }
+
     private static string ReadAllTextWithRetry(string path)
     {
         for (var attempt = 1; ; attempt++)
@@ -155,9 +178,15 @@ public static class WorkspaceStorage
             return new WorkspacePersistedState();
 
         state.Theme = state.Theme is "Light" or "Dark" ? state.Theme : "System";
+        if (!Enum.IsDefined(state.Glass))
+            state.Glass = GlassKind.Blur;
+        if (state.GlassOpacity is not (>= 0 and <= 1))
+            state.GlassOpacity = WorkspacePersistedState.DefaultGlassOpacity;
         state.Windows ??= new();
         state.ActiveGroups ??= new();
         state.SavedPresets ??= new();
+        state.Macros = SanitizeMacros(state.Macros ?? new());
+        state.HiddenTools ??= new();
         state.Hotkeys ??= new();
 
         var validWindows = state.Windows
@@ -214,7 +243,7 @@ public static class WorkspaceStorage
                 p.Directories = p.Directories
                     .Where(d => !string.IsNullOrWhiteSpace(d))
                     .Select(WorkspaceCoordinator.NormalizeDirectory)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Distinct(PathResolver.Comparer)
                     .ToList();
                 p.ColumnRatios ??= new();
                 p.RowRatios ??= new();

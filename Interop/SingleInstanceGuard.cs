@@ -14,9 +14,18 @@ public sealed class SingleInstanceGuard : IDisposable
         ? "_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dir.ToUpperInvariant())))[..16]
         : string.Empty;
 
-    public static readonly string DefaultMutexName = $@"Local\FolderWorkspace_SingleInstance_v1{ProfileSuffix}";
-    public static readonly string DefaultPipeName =
-        $"FolderWorkspace_IPC_v1_S{Process.GetCurrentProcess().SessionId}{ProfileSuffix}";
+    // Outside Windows every terminal is a session of its own, so names are scoped by user instead. They are short
+    // because they become the path of a socket, which macOS limits to 104 characters.
+    private static readonly string UserScope =
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserName)))[..8];
+
+    public static readonly string DefaultMutexName = OperatingSystem.IsWindows()
+        ? $@"Local\FolderWorkspace_SingleInstance_v1{ProfileSuffix}"
+        : $@"Global\FolderWorkspace_{UserScope}{ProfileSuffix}";
+
+    public static readonly string DefaultPipeName = OperatingSystem.IsWindows()
+        ? $"FolderWorkspace_IPC_v1_S{Process.GetCurrentProcess().SessionId}{ProfileSuffix}"
+        : $"fw_{UserScope}{ProfileSuffix}";
 
     private readonly string _mutexName;
     private readonly string _pipeName;

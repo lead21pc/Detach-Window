@@ -40,7 +40,8 @@ public static class FileOperationService
                                 SizeBytes: 0,
                                 ModifiedUtc: dir.LastWriteTimeUtc,
                                 TypeLabel: "File folder",
-                                Extension: string.Empty));
+                                Extension: string.Empty,
+                                IsHidden: IsHidden(dir)));
                         }
                         else if (item is FileInfo file)
                         {
@@ -56,7 +57,8 @@ public static class FileOperationService
                                 SizeBytes: file.Length,
                                 ModifiedUtc: file.LastWriteTimeUtc,
                                 TypeLabel: typeLabel,
-                                Extension: ext));
+                                Extension: ext,
+                                IsHidden: IsHidden(file)));
                         }
                     }
                     catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
@@ -78,13 +80,16 @@ public static class FileOperationService
         }, ct);
     }
 
+    private static bool IsHidden(FileSystemInfo item) => (item.Attributes & FileAttributes.Hidden) != 0;
+
     public static List<FileEntry> FilterAndSort(
         IEnumerable<FileEntry> entries,
         string? filter,
         SortField sortField,
-        bool ascending)
+        bool ascending,
+        bool showHidden = true)
     {
-        var query = entries;
+        var query = showHidden ? entries : entries.Where(e => !e.IsHidden);
         if (!string.IsNullOrWhiteSpace(filter))
         {
             var term = filter.Trim();
@@ -125,7 +130,7 @@ public static class FileOperationService
                 return new FileOperationResult(0, errors, created);
             }
 
-            foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (var src in sources.Distinct(PathResolver.Comparer))
             {
                 ct.ThrowIfCancellationRequested();
                 try
@@ -141,7 +146,7 @@ public static class FileOperationService
                     {
                         if (IsReparsePoint(src))
                         {
-                            errors.Add($"Skipped symlink/junction '{Path.GetFileName(src.TrimEnd('\\', '/'))}'.");
+                            errors.Add($"Skipped symlink/junction '{PathResolver.NameOf(src)}'.");
                             continue;
                         }
 
@@ -151,7 +156,7 @@ public static class FileOperationService
                             continue;
                         }
 
-                        var dest = GetUniqueDestinationPath(targetDirectory, Path.GetFileName(src.TrimEnd('\\', '/')), isDirectory: true);
+                        var dest = GetUniqueDestinationPath(targetDirectory, PathResolver.NameOf(src), isDirectory: true);
                         var outcome = new DirectoryCopyOutcome();
                         try
                         {
@@ -204,12 +209,12 @@ public static class FileOperationService
 
             var normTarget = WorkspaceCoordinator.NormalizeDirectory(targetDirectory);
 
-            foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (var src in sources.Distinct(PathResolver.Comparer))
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var parent = Path.GetDirectoryName(src.TrimEnd('\\', '/'));
+                    var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(src));
                     if (WorkspaceCoordinator.PathsEqual(parent, normTarget))
                     {
                         // Moving onto the same folder is a no-op.
@@ -231,7 +236,7 @@ public static class FileOperationService
                             continue;
                         }
 
-                        var dest = GetUniqueDestinationPath(normTarget, Path.GetFileName(src.TrimEnd('\\', '/')), isDirectory: true);
+                        var dest = GetUniqueDestinationPath(normTarget, PathResolver.NameOf(src), isDirectory: true);
                         var moved = false;
                         try
                         {
@@ -277,7 +282,7 @@ public static class FileOperationService
             return false;
         }
 
-        var parent = Path.GetDirectoryName(fullPath.TrimEnd('\\', '/'));
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(fullPath));
         if (string.IsNullOrEmpty(parent))
         {
             error = "Cannot rename a root drive.";
@@ -291,8 +296,8 @@ public static class FileOperationService
             return true;
         }
 
-        // Allow case-only rename on Windows via intermediate temp name when needed.
-        var caseOnly = string.Equals(fullPath, candidate, StringComparison.OrdinalIgnoreCase);
+        // Allow case-only rename where names ignore case (Windows, macOS) via intermediate temp name when needed.
+        var caseOnly = string.Equals(fullPath, candidate, PathResolver.Comparison);
         if (!caseOnly && (File.Exists(candidate) || Directory.Exists(candidate)))
         {
             error = $"An item named '{trimmed}' already exists.";
@@ -377,37 +382,48 @@ public static class FileOperationService
 
     public static bool OpenDefault(string fullPath, out string? error)
     {
-        error = null;
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = fullPath,
-                WorkingDirectory = Path.GetDirectoryName(fullPath) ?? string.Empty,
-                UseShellExecute = true
-            });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-            return false;
-        }
+        // Elsewhere, .NET would run any file marked as executable; a double click should only open it.
+        var info = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo(fullPath) { UseShellExecute = true }
+            : new ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : "xdg-open", [fullPath]);
+        info.WorkingDirectory = Path.GetDirectoryName(fullPath) ?? string.Empty;
+        return TryStart(info, out error);
     }
 
+    /// <summary>Shows the item in the file manager of the system: Explorer, Finder, or the Linux desktop's own.</summary>
     public static bool OpenInExplorer(string path, bool selectItem, out string? error)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var args = selectItem ? $"/select,\"{path}\"" : $"\"{path}\"";
+            return TryStart(new ProcessStartInfo("explorer.exe", args) { UseShellExecute = true }, out error);
+        }
+
+        if (OperatingSystem.IsMacOS())
+            return TryStart(new ProcessStartInfo("open", selectItem ? ["-R", path] : [path]), out error);
+
+        if (selectItem &&
+            TryStart(new ProcessStartInfo("dbus-send",
+            [
+                "--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems", $"array:string:{new Uri(path).AbsoluteUri}", "string:"
+            ]) { RedirectStandardOutput = true, RedirectStandardError = true }, out _, waitForSuccess: true))
+        {
+            error = null;
+            return true;
+        }
+
+        var directory = selectItem ? Path.GetDirectoryName(path) ?? path : path;
+        return TryStart(new ProcessStartInfo("xdg-open", [directory]), out error);
+    }
+
+    private static bool TryStart(ProcessStartInfo info, out string? error, bool waitForSuccess = false)
     {
         error = null;
         try
         {
-            var args = selectItem ? $"/select,\"{path}\"" : $"\"{path}\"";
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = "explorer.exe",
-                Arguments = args,
-                UseShellExecute = true
-            });
-            return true;
+            using var process = Process.Start(info);
+            return !waitForSuccess || (process is not null && process.WaitForExit(5000) && process.ExitCode == 0);
         }
         catch (Exception ex)
         {
@@ -462,13 +478,13 @@ public static class FileOperationService
     {
         var src = WorkspaceCoordinator.NormalizeDirectory(sourceDirectory);
         var dst = WorkspaceCoordinator.NormalizeDirectory(candidateTarget);
-        if (string.Equals(src, dst, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(src, dst, PathResolver.Comparison))
             return true;
 
         var prefix = src.EndsWith(Path.DirectorySeparatorChar)
             ? src
             : src + Path.DirectorySeparatorChar;
-        return dst.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        return dst.StartsWith(prefix, PathResolver.Comparison);
     }
 
     /// <summary>
@@ -479,8 +495,7 @@ public static class FileOperationService
         if (copyRequested || !sourceAllowsMove)
             return false;
 
-        var targetRoot = Path.GetPathRoot(targetDirectory);
-        return sources.All(s => string.Equals(Path.GetPathRoot(s), targetRoot, StringComparison.OrdinalIgnoreCase));
+        return PathResolver.VolumesOf(sources.Append(targetDirectory)).Distinct(PathResolver.Comparer).Count() <= 1;
     }
 
     /// <summary>Also catches a target that leads back into the source through a symlink or junction.</summary>
@@ -580,9 +595,7 @@ public static class FileOperationService
 
     private static void MoveFileCrossVolumeSafe(string src, string dest)
     {
-        var srcRoot = Path.GetPathRoot(src);
-        var dstRoot = Path.GetPathRoot(dest);
-        if (string.Equals(srcRoot, dstRoot, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(PathResolver.VolumeOf(src), PathResolver.VolumeOf(dest), PathResolver.Comparison))
         {
             File.Move(src, dest);
             return;
@@ -601,9 +614,7 @@ public static class FileOperationService
 
     private static bool MoveDirectoryCrossVolumeSafe(string src, string dest, List<string> errors, CancellationToken ct)
     {
-        var srcRoot = Path.GetPathRoot(src);
-        var dstRoot = Path.GetPathRoot(dest);
-        if (string.Equals(srcRoot, dstRoot, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(PathResolver.VolumeOf(src), PathResolver.VolumeOf(dest), PathResolver.Comparison))
         {
             Directory.Move(src, dest);
             return true;
@@ -611,7 +622,7 @@ public static class FileOperationService
 
         if (IsReparsePoint(src))
         {
-            errors.Add($"Cannot move symlink/junction '{Path.GetFileName(src.TrimEnd('\\', '/'))}' across volumes.");
+            errors.Add($"Cannot move symlink/junction '{PathResolver.NameOf(src)}' across volumes.");
             return false;
         }
 
@@ -624,7 +635,7 @@ public static class FileOperationService
     /// </summary>
     internal static bool MoveDirectoryByCopy(string src, string dest, List<string> errors, CancellationToken ct)
     {
-        var name = Path.GetFileName(src.TrimEnd('\\', '/'));
+        var name = PathResolver.NameOf(src);
         var outcome = new DirectoryCopyOutcome();
         CopyDirectoryRecursive(src, dest, outcome, errors, ct);
         if (outcome.FailedCount > 0 || outcome.SkippedLinkCount > 0)
