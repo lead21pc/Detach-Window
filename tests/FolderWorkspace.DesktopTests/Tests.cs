@@ -66,7 +66,7 @@ internal static class Tests
         {
             await app.OpenAsync(app.Folder("bind/one", "a.txt"), 60, 60),
             await app.OpenAsync(app.Folder("bind/two", "b.txt"), 420, 130),
-            await app.OpenAsync(app.Folder("bind/three", "c.txt"), 640, 300)
+            await app.OpenAsync(app.Folder("bind/three", "c.txt"), 480, 300)
         };
         var ids = windows.Select(w => w.Id).ToList();
         var homes = windows.Select(w => w.ReadBounds()).ToList();
@@ -102,7 +102,7 @@ internal static class Tests
     private static async Task EscapeStopsBinding(Session app)
     {
         var one = await app.OpenAsync(app.Folder("escape/one", "a.txt"), 60, 60);
-        var two = await app.OpenAsync(app.Folder("escape/two", "b.txt"), 620, 60);
+        var two = await app.OpenAsync(app.Folder("escape/two", "b.txt"), 540, 60, 460);
         await ClickAsync(two, "BindButton");
         await WaitAsync(() => app.Host.IsBinding, "binding to start");
         await Input.PressAsync(Key.Escape);
@@ -129,7 +129,7 @@ internal static class Tests
         var start = app.Folder("survives/start");
         app.Folder("survives/start/inner", "x.txt", "y.txt", "z.txt");
         var one = await app.OpenAsync(start, 60, 60);
-        var two = await app.OpenAsync(app.Folder("survives/other", "b.txt"), 620, 60);
+        var two = await app.OpenAsync(app.Folder("survives/other", "b.txt"), 540, 60, 460);
         var pane = one.Pane;
         await ClickRowAsync(pane, "inner", count: 2);
         await WaitAsync(() => Names(pane).Contains("y.txt"), "the inner folder");
@@ -519,7 +519,7 @@ internal static class Tests
         await SettleAsync();
         var home = start.ReadBounds();
         await ClickAsync(start, "RecordButton");
-        Check(app.Host.IsRecording, "Not recording.");
+        await WaitAsync(() => app.Host.IsRecording, "recording to start");
         await app.OpenAsync(alone, 560, 420, 420, 300);
         await app.OpenAsync(app.Folder("macro/other", "2"), 480, 60, 460, 340);
         var group = await BindAsync(app, app.Folders.Single(f => f.IsActive), start);

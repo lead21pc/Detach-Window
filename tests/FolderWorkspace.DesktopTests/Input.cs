@@ -62,6 +62,9 @@ internal static partial class Input
         {
             var held = Modifiers(modifiers).ToList();
             var flags = held.Aggregate(0UL, (all, m) => all | m.MacFlag);
+            // Function keys of a real Mac keyboard always carry this flag.
+            if (key is >= Key.F1 and <= Key.F12)
+                flags |= 0x800000;
             foreach (var modifier in held)
                 PostKey(modifier.Mac, true, flags);
             PostKey(KeyOf(key).Mac, true, flags);

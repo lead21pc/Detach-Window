@@ -42,7 +42,7 @@ internal sealed partial class MacHotkeyHost : IHotkeyHost
     {
         _current = this;
         var type = new EventType { Class = KeyboardClass, Kind = HotKeyPressed };
-        var status = InstallEventHandler(GetApplicationEventTarget(), &OnEvent, 1, type, IntPtr.Zero, out _handler);
+        var status = InstallEventHandler(GetEventDispatcherTarget(), &OnEvent, 1, type, IntPtr.Zero, out _handler);
         if (status != 0)
             throw new InvalidOperationException($"macOS error {status}");
     }
@@ -59,7 +59,7 @@ internal sealed partial class MacHotkeyHost : IHotkeyHost
             return false;
         }
 
-        var status = RegisterEventHotKey(keyCode, ToCarbon(modifiers), new HotKeyId { Signature = Signature, Id = id }, GetApplicationEventTarget(), 0, out var reference);
+        var status = RegisterEventHotKey(keyCode, ToCarbon(modifiers), new HotKeyId { Signature = Signature, Id = id }, GetEventDispatcherTarget(), 0, out var reference);
         if (status != 0)
         {
             error = status == AlreadyExists
@@ -115,7 +115,7 @@ internal sealed partial class MacHotkeyHost : IHotkeyHost
     private const string Carbon = "/System/Library/Frameworks/Carbon.framework/Carbon";
 
     [LibraryImport(Carbon)]
-    private static partial IntPtr GetApplicationEventTarget();
+    private static partial IntPtr GetEventDispatcherTarget();
 
     [LibraryImport(Carbon)]
     private static unsafe partial int InstallEventHandler(
