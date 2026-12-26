@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FolderWorkspace.Core;
@@ -8,9 +9,14 @@ namespace FolderWorkspace.Interop;
 
 public sealed class SingleInstanceGuard : IDisposable
 {
-    public const string DefaultMutexName = @"Local\FolderWorkspace_SingleInstance_v1";
+    // An instance with its own data folder must not hand its activation to the user's running app, or the reverse.
+    private static readonly string ProfileSuffix = WorkspaceStorage.DataDirectoryOverride is { } dir
+        ? "_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dir.ToUpperInvariant())))[..16]
+        : string.Empty;
+
+    public static readonly string DefaultMutexName = $@"Local\FolderWorkspace_SingleInstance_v1{ProfileSuffix}";
     public static readonly string DefaultPipeName =
-        $"FolderWorkspace_IPC_v1_S{Process.GetCurrentProcess().SessionId}";
+        $"FolderWorkspace_IPC_v1_S{Process.GetCurrentProcess().SessionId}{ProfileSuffix}";
 
     private readonly string _mutexName;
     private readonly string _pipeName;

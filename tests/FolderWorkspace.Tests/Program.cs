@@ -38,7 +38,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Copying a folder into a link that leads back into it is refused", TestCopyIntoLinkBackIntoSourceAsync),
     ("ShouldMoveOnDrop moves only within one drive and when the source allows it", Sync(TestShouldMoveOnDrop)),
     ("KeepReachable restores visible windows exactly and rescues unreachable ones", Sync(TestKeepReachable)),
-    ("SingleInstanceGuard backs off while its pipe name is taken, then recovers", TestPipeBackoffAsync)
+    ("SingleInstanceGuard backs off while its pipe name is taken, then recovers", TestPipeBackoffAsync),
+    ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync)
 };
 
 var passed = 0;
@@ -1021,4 +1022,31 @@ static async Task TestPipeBackoffAsync()
 
     AssertTrue(await Task.Run(() => SingleInstanceGuard.SendActivationToPrimary(new StartupCommand(false, "x"), pipeName, timeoutMs: 5000)), "Reachable again");
     AssertTrue(await Task.WhenAny(received.Task, Task.Delay(3000)) == received.Task, "Activation received");
+}
+
+static async Task TestSaveWhileFileIsHeldAsync()
+{
+    var dir = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var path = Path.Combine(dir, "state.json");
+        WorkspaceStorage.Save(new WorkspacePersistedState { Theme = "Light" }, path);
+
+        // Antivirus and backup tools read a file right after it changes, and Windows then refuses to replace it.
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            reader.Dispose();
+        });
+
+        WorkspaceStorage.Save(new WorkspacePersistedState { Theme = "Dark" }, path);
+        await release;
+        AssertEqual("Dark", WorkspaceStorage.Load(path).Theme, "Newer state is on disk");
+        AssertEqual(1, Directory.GetFiles(dir).Length, "No temporary files are left");
+    }
+    finally
+    {
+        Directory.Delete(dir, recursive: true);
+    }
 }

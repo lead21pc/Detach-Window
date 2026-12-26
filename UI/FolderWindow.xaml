@@ -98,7 +98,7 @@
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        Visibility="Collapsed"/>
 
-                            <Button Content="Manage Hotkeys..." HorizontalAlignment="Stretch" Click="ManageHotkeys_Click"/>
+                            <Button x:Name="ManageHotkeysButton" Content="Manage Hotkeys..." HorizontalAlignment="Stretch" Click="ManageHotkeys_Click"/>
                         </StackPanel>
                     </Flyout>
                 </Button.Flyout>

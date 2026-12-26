@@ -63,7 +63,7 @@
                 </Button.Flyout>
             </Button>
 
-            <Button Grid.Column="1" Click="DetachAll_Click" Style="{StaticResource AccentButtonStyle}">
+            <Button x:Name="DetachAllButton" Grid.Column="1" Click="DetachAll_Click" Style="{StaticResource AccentButtonStyle}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <FontIcon Glyph="&#xE8A7;" FontSize="13"/>
                     <TextBlock Text="Detach All"/>
