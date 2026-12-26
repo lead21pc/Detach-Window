@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 /// <summary>On many European keyboards Ctrl+Alt is the same as AltGr, so Ctrl+Alt+E may be how the user types a euro sign.</summary>
 [SupportedOSPlatform("windows")]

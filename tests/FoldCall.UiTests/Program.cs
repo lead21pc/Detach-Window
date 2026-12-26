@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Windows.Automation;
-using FolderWorkspace.UiTests;
+using FoldCall.UiTests;
 
 // Drives the real app with real mouse and keyboard input. Usage:
-//   dotnet run --project tests\FolderWorkspace.UiTests -- [--exe <FolderWorkspace.exe>] [--only <text>] [--no-countdown]
+//   dotnet run --project tests\FoldCall.UiTests -- [--exe <FoldCall.exe>] [--only <text>] [--no-countdown]
 
 const uint TestModifiers = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_SHIFT;
 
@@ -33,7 +33,7 @@ Native.EnableDpiAwareness();
 var exe = Option("--exe") ?? FindBuiltApp();
 if (exe is null || !File.Exists(exe))
 {
-    Console.WriteLine("FolderWorkspace.exe not found. Build it first: dotnet build desktop");
+    Console.WriteLine("FoldCall.exe not found. Build it first: dotnet build desktop");
     return 2;
 }
 
@@ -101,7 +101,7 @@ static string? FindBuiltApp()
     {
         var output = Path.Combine(dir.FullName, "desktop", "bin");
         if (Directory.Exists(output))
-            return Directory.EnumerateFiles(output, "FolderWorkspace.exe", SearchOption.AllDirectories)
+            return Directory.EnumerateFiles(output, "FoldCall.exe", SearchOption.AllDirectories)
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .FirstOrDefault();
     }
@@ -239,7 +239,7 @@ static void PresetKeyCallsAndSendsHome(AppSession app)
     PressGroupHotkey();
     Wait.Until(() => app.Windows().All(h => h != group.Hwnd), "the group to go home");
     Wait.Until(() => Native.IsInFront(other.Hwnd), "the window used before to be in front again");
-    var left = app.Windows().Count(h => Native.Title(h).EndsWith("FolderWorkspace", StringComparison.Ordinal));
+    var left = app.Windows().Count(h => Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal));
     Check(left == 1, $"{left} windows are left instead of 1.");
 }
 
@@ -256,7 +256,7 @@ static void WindowsComeBackAfterRestart(AppSession app)
     app.WaitForWindow("second");
     Thread.Sleep(1000);
     Check(again.Bounds == bounds, $"It was at {bounds} and came back at {again.Bounds}.");
-    var count = app.Windows().Count(h => Native.Title(h).EndsWith("FolderWorkspace", StringComparison.Ordinal));
+    var count = app.Windows().Count(h => Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal));
     Check(count == 2, $"There are {count} windows instead of 2.");
 }
 

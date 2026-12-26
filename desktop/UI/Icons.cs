@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Line icons on a 24 by 24 grid.</summary>
 public static class Icons

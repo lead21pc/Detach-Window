@@ -3,10 +3,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using FolderWorkspace.Core;
-using FolderWorkspace.UI;
+using FoldCall.Core;
+using FoldCall.UI;
 
-namespace FolderWorkspace.DesktopTests;
+namespace FoldCall.DesktopTests;
 
 public sealed class TestFailure(string message) : Exception(message);
 

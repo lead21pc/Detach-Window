@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Input;
 
-namespace FolderWorkspace.DesktopTests;
+namespace FoldCall.DesktopTests;
 
 /// <summary>Real mouse and keyboard input, so it travels through the desktop like a user's.</summary>
 internal static partial class Input

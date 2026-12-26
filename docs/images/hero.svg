@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" role="img" aria-labelledby="t d" font-family="Inter, 'Segoe UI', -apple-system, system-ui, sans-serif">
-<title id="t">FolderWorkspace: folders that come when you call, and go home when you are done</title>
+<title id="t">FoldCall: folders that come when you call, and go home when you are done</title>
 <desc id="d">Four folder windows are clicked one after another and gather into one window. Then each returns to the dashed outline where it came from.</desc>
 <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4c6da3"/><stop offset=".6" stop-color="#a596ae"/><stop offset="1" stop-color="#ecbb9f"/></linearGradient><clipPath id="r"><rect width="1200" height="420" rx="20"/></clipPath><filter id="s" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#1b2440" flood-opacity=".28"/></filter></defs>
 <style>
@@ -22,7 +22,7 @@
 </style>
 <g clip-path="url(#r)"><rect width="1200" height="420" fill="url(#sky)"/><circle cx="1010" cy="120" r="105" fill="#fff" fill-opacity=".14"/>
 <path d="M0 300 C280 215 480 350 760 282 S1110 240 1200 285 V420 H0z" fill="#33507d" fill-opacity=".35"/><path d="M0 362 C260 310 540 412 850 350 S1140 335 1200 356 V420 H0z" fill="#22365a" fill-opacity=".45"/></g>
-<text x="56" y="112" font-size="21" font-weight="600" fill="#fff" fill-opacity=".9">FolderWorkspace</text>
+<text x="56" y="112" font-size="21" font-weight="600" fill="#fff" fill-opacity=".9">FoldCall</text>
 <text font-size="44" font-weight="700" fill="#fff" letter-spacing="-.8"><tspan x="54" y="172">Folders that come</tspan><tspan x="54" y="224">when you call, and</tspan><tspan x="54" y="276">go home when</tspan><tspan x="54" y="328">you’re done.</tspan></text>
 <g fill="#fff" fill-opacity=".07" stroke="#fff" stroke-opacity=".75" stroke-width="1.6" stroke-dasharray="6 6"><rect x="606" y="58" width="196" height="122" rx="10"/><rect x="944" y="34" width="196" height="122" rx="10"/><rect x="570" y="262" width="196" height="122" rx="10"/><rect x="960" y="254" width="196" height="122" rx="10"/></g>
 <g filter="url(#s)"><g class="frame"><rect x="656" y="70" width="412" height="290" rx="13" fill="#fff" fill-opacity=".55" stroke="#fff"/><text x="672" y="92" font-size="13" font-weight="700" fill="#1f2937">Road trip</text><g transform="translate(1014 87)" fill="none" stroke="#1f2937" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M-1 -5 h-4 v10 h10 v-4 M1.5 -5.5 h4 v4 M5 -5 l-5.5 5.5"/></g><path d="M1043 83 l9 9 m0 -9 l-9 9" stroke="#1f2937" stroke-width="1.5" stroke-linecap="round"/></g></g>

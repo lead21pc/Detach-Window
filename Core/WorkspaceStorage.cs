@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 public static class WorkspaceStorage
 {
@@ -21,7 +21,7 @@ public static class WorkspaceStorage
     /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
     /// UI tests run next to the real app without touching its presets or hotkeys.
     /// </summary>
-    public const string DataDirectoryVariable = "FOLDERWORKSPACE_DATA_DIR";
+    public const string DataDirectoryVariable = "FOLDCALL_DATA_DIR";
 
     public static string? DataDirectoryOverride =>
         Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
@@ -29,8 +29,35 @@ public static class WorkspaceStorage
     public static string DefaultStatePath => Path.Combine(
         DataDirectoryOverride ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "FolderWorkspace"),
+            "FoldCall"),
         "state.json");
+
+    /// <summary>
+    /// Until version 0.3 the app was called FolderWorkspace. Copies the settings it left, once, and leaves the originals alone.
+    /// </summary>
+    /// <returns>True if the user comes from that version.</returns>
+    public static bool TakeOverOldSettings(string? newPath = null, string? oldPath = null)
+    {
+        // A separate data folder has nothing to do with the user's own settings.
+        if (newPath is null && DataDirectoryOverride is not null)
+            return false;
+
+        newPath ??= DefaultStatePath;
+        oldPath ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FolderWorkspace", "state.json");
+        if (File.Exists(newPath) || !File.Exists(oldPath))
+            return false;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(newPath)!);
+            File.Copy(oldPath, newPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     public static WorkspacePersistedState Load(string? filePath = null)
     {

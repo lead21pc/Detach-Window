@@ -1,4 +1,4 @@
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 /// <summary>
 /// Folders that one press calls and the next press sends home. It holds how they shall end up, not the way there, so it

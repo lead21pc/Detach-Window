@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>
 /// A title followed by a row of buttons. When room gets short, the title gives way first, and after that the last buttons

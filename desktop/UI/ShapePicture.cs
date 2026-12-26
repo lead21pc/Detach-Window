@@ -1,9 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>A small drawing of how a window is divided.</summary>
 internal sealed class ShapePicture : Control

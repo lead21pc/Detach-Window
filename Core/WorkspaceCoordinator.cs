@@ -1,4 +1,4 @@
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 /// <summary>Where folders join: beside one pane, beside the whole window if no pane is given, or wherever it fits best.</summary>
 public readonly record struct DropPlace(Side Side, Guid? Beside = null);

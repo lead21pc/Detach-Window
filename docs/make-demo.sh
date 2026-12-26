@@ -28,8 +28,8 @@ convert -size 1280x800 'gradient:#5b7db1-#e9b9a0' -fill '#ffffff2e' -draw 'circl
   -fill '#3f5f8a55' -draw 'path "M 0,560 C 300,430 520,650 800,540 S 1180,470 1280,540 L 1280,800 L 0,800 Z"' \
   -fill '#2c426655' -draw 'path "M 0,680 C 260,600 560,760 860,660 S 1200,640 1280,670 L 1280,800 L 0,800 Z"' "$home/wallpaper.png"
 
-dotnet build tests/FolderWorkspace.DesktopTests -c Release -v q --nologo
-export app=$PWD/tests/FolderWorkspace.DesktopTests/bin/Release/net10.0/FolderWorkspace.DesktopTests home out
+dotnet build tests/FoldCall.DesktopTests -c Release -v q --nologo
+export app=$PWD/tests/FoldCall.DesktopTests/bin/Release/net10.0/FoldCall.DesktopTests home out
 unset WAYLAND_DISPLAY
 xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   xfwm4 --compositor=off >/dev/null 2>&1 & sleep 1

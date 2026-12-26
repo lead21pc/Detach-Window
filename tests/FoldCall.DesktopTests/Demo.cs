@@ -3,11 +3,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using FolderWorkspace.Core;
-using FolderWorkspace.UI;
-using static FolderWorkspace.DesktopTests.Session;
+using FoldCall.Core;
+using FoldCall.UI;
+using static FoldCall.DesktopTests.Session;
 
-namespace FolderWorkspace.DesktopTests;
+namespace FoldCall.DesktopTests;
 
 /// <summary>
 /// Plays the scenes shown in the README with the real app and mouse, and films them. Linux only, needs ffmpeg.
@@ -96,7 +96,7 @@ internal sealed class Demo(Session app, string folder)
         await SettleAsync();
         foreach (var other in app.Folders.Where(f => f.Id != home.Id).ToList())
             other.Close();
-        home.Activate();
+        await Input.ClickAsync(home.PointToScreen(new Point(200, 170)));
         await Input.PressAsync(Key.F5); // Clears the message about the new button
         await PlaceMouseAsync(new PixelPoint(760, 380));
 

@@ -3,9 +3,9 @@ using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 public sealed class SingleInstanceGuard : IDisposable
 {
@@ -20,11 +20,11 @@ public sealed class SingleInstanceGuard : IDisposable
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserName)))[..8];
 
     public static readonly string DefaultMutexName = OperatingSystem.IsWindows()
-        ? $@"Local\FolderWorkspace_SingleInstance_v1{ProfileSuffix}"
-        : $@"Global\FolderWorkspace_{UserScope}{ProfileSuffix}";
+        ? $@"Local\FoldCall_SingleInstance_v1{ProfileSuffix}"
+        : $@"Global\FoldCall_{UserScope}{ProfileSuffix}";
 
     public static readonly string DefaultPipeName = OperatingSystem.IsWindows()
-        ? $"FolderWorkspace_IPC_v1_S{Process.GetCurrentProcess().SessionId}{ProfileSuffix}"
+        ? $"FoldCall_IPC_v1_S{Process.GetCurrentProcess().SessionId}{ProfileSuffix}"
         : $"fw_{UserScope}{ProfileSuffix}";
 
     private readonly string _mutexName;

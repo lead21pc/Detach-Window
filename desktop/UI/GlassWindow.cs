@@ -7,10 +7,10 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using FolderWorkspace.Core;
-using FolderWorkspace.Platform;
+using FoldCall.Core;
+using FoldCall.Platform;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>
 /// A translucent window. The app draws the title bar itself, so it can hold the tools of the workspace and the window
@@ -18,7 +18,7 @@ namespace FolderWorkspace.UI;
 /// </summary>
 public abstract class GlassWindow : Window
 {
-    public static readonly WindowIcon AppIcon = new(AssetLoader.Open(new Uri("avares://FolderWorkspace/Assets/FolderWorkspace.ico")));
+    public static readonly WindowIcon AppIcon = new(AssetLoader.Open(new Uri("avares://FoldCall/Assets/FoldCall.ico")));
 
     private readonly Border _surface = new() { ClipToBounds = true };
     private readonly TextBlock _title = new()

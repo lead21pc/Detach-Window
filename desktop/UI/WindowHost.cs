@@ -3,11 +3,11 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
 using Avalonia.Threading;
-using FolderWorkspace.Core;
-using FolderWorkspace.Interop;
-using FolderWorkspace.Platform;
+using FoldCall.Core;
+using FoldCall.Interop;
+using FoldCall.Platform;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Keeps the windows on screen in step with the workspace: one per free folder and one per group.</summary>
 public sealed class WindowHost

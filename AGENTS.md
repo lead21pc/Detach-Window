@@ -1,8 +1,10 @@
-# FolderWorkspace (Detach-Window)
+# FoldCall
+
+Called FolderWorkspace (repository Detach-Window) until version 0.3.
 
 ## Purpose
 
-FolderWorkspace is a single-user, local desktop utility for managing independent app-owned folder windows that can be temporarily attached into a unified workspace group and detached back to their original desktop geometry.
+FoldCall is a single-user, local desktop utility for managing independent app-owned folder windows that can be temporarily attached into a unified workspace group and detached back to their original desktop geometry.
 
 It is not:
 - a SaaS product

@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 public sealed class WinEHookHost : IDisposable
 {
@@ -166,7 +166,7 @@ public sealed class WinEHookHost : IDisposable
         // Windows sends every keystroke through the thread that installed the hook. On a thread of its own, a busy
         // UI thread can neither delay typing in other applications nor make Windows drop the hook.
         var started = new TaskCompletionSource<int>();
-        var thread = new Thread(() => RunHookThread(started)) { IsBackground = true, Name = "FolderWorkspace Win+E hook" };
+        var thread = new Thread(() => RunHookThread(started)) { IsBackground = true, Name = "FoldCall Win+E hook" };
         thread.Start();
 
         var errorCode = started.Task.GetAwaiter().GetResult();

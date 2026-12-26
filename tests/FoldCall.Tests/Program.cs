@@ -1,5 +1,5 @@
-using FolderWorkspace.Core;
-using FolderWorkspace.Interop;
+using FoldCall.Core;
+using FoldCall.Interop;
 
 var tests = new (string Name, Func<Task> Run)[]
 {
@@ -11,6 +11,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A preset gathers folders and sends every one back to its place and its group", Sync(TestCallGathersAndSendsHome)),
     ("PaneLayout divides, grows and shrinks without holes", Sync(TestPaneLayout)),
     ("Folders join on the side they are put to", Sync(TestJoin)),
+    ("Settings from before the app was called FoldCall are copied once", Sync(TestTakeOver)),
     ("A shortcut that programs or Windows need is pointed out", Sync(TestShortcuts)),
     ("WorkspaceStorage round-trip JSON and recovers from corrupted or invalid state", Sync(TestStorageRoundTripAndSanitize)),
     ("WorkspaceSnapshot notes only what changed and knows the way back", Sync(TestSnapshot)),
@@ -269,6 +270,20 @@ static void TestPaneLayout()
     var damaged = new PaneLayout { Size = double.NaN, Parts = [new PaneLayout { Size = -4 }, null!, new PaneLayout { Parts = null! }] };
     AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.For(2, damaged)), "Repaired");
 }
+
+static void TestTakeOver() => WithTempDirectory(root =>
+{
+    var (oldPath, newPath) = (Path.Combine(root, "FolderWorkspace", "state.json"), Path.Combine(root, "FoldCall", "state.json"));
+    AssertTrue(!WorkspaceStorage.TakeOverOldSettings(newPath, oldPath), "A new user has nothing to take over");
+    Directory.CreateDirectory(Path.GetDirectoryName(oldPath)!);
+    File.WriteAllText(oldPath, """{ "Theme": "Dark" }""");
+    AssertTrue(WorkspaceStorage.TakeOverOldSettings(newPath, oldPath), "Taken over");
+    AssertEqual("Dark", WorkspaceStorage.Load(newPath).Theme, "The settings are there");
+    AssertTrue(File.Exists(oldPath), "The old ones are left alone");
+    File.WriteAllText(newPath, """{ "Theme": "Light" }""");
+    AssertTrue(!WorkspaceStorage.TakeOverOldSettings(newPath, oldPath), "Only once");
+    AssertEqual("Light", WorkspaceStorage.Load(newPath).Theme, "New settings are never replaced");
+});
 
 static void TestShortcuts()
 {
@@ -573,7 +588,7 @@ static void TestStartupShortcutService()
     Directory.CreateDirectory(tempDir);
     try
     {
-        var fakeExe = Path.Combine(tempDir, "FolderWorkspace.exe");
+        var fakeExe = Path.Combine(tempDir, "FoldCall.exe");
         File.WriteAllText(fakeExe, "stub");
 
         AssertTrue(!StartupShortcutService.IsEnabled(tempDir), "Disabled initially");
@@ -583,6 +598,13 @@ static void TestStartupShortcutService()
 
         AssertTrue(StartupShortcutService.TrySetEnabled(false, out err, fakeExe, tempDir), $"Remove shortcut failed: {err}");
         AssertTrue(!StartupShortcutService.IsEnabled(tempDir), "Shortcut removed after disable");
+
+        StartupShortcutService.TakeOverOldShortcut(fakeExe, tempDir);
+        AssertTrue(!StartupShortcutService.IsEnabled(tempDir), "Nothing to take over");
+        var old = Path.Combine(tempDir, "FolderWorkspace.lnk");
+        File.WriteAllText(old, "old");
+        StartupShortcutService.TakeOverOldShortcut(fakeExe, tempDir);
+        AssertTrue(StartupShortcutService.IsEnabled(tempDir) && !File.Exists(old), "The shortcut has the new name now");
     }
     finally
     {

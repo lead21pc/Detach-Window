@@ -3,10 +3,10 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using FolderWorkspace.Core;
-using FolderWorkspace.Platform;
+using FoldCall.Core;
+using FoldCall.Platform;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>What the settings button on the title bar opens. Built anew each time, so it always shows the current state.</summary>
 internal sealed class SettingsPanel : UserControl
@@ -187,7 +187,7 @@ internal sealed class SettingsPanel : UserControl
         var section = Section("System", remember, Switch("StartupCheck", "Start in the tray when signing in", StartupLauncher.IsEnabled(), StartupLauncher.TrySetEnabled, error));
         if (_host.SupportsWinE)
         {
-            var winE = Switch("WinECheck", "Win+E opens FolderWorkspace", _host.IsWinEActive, _host.TrySetWinE, error);
+            var winE = Switch("WinECheck", "Win+E opens FoldCall", _host.IsWinEActive, _host.TrySetWinE, error);
             ToolTip.SetTip(winE, "Works while the app is running. Nothing is changed in the Windows Registry, and Win+E is back to normal on exit.");
             section.Children.Add(winE);
         }

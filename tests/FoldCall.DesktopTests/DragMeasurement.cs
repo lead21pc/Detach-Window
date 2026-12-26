@@ -3,11 +3,11 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using FolderWorkspace.Core;
-using FolderWorkspace.UI;
-using static FolderWorkspace.DesktopTests.Session;
+using FoldCall.Core;
+using FoldCall.UI;
+using static FoldCall.DesktopTests.Session;
 
-namespace FolderWorkspace.DesktopTests;
+namespace FoldCall.DesktopTests;
 
 /// <summary>
 /// Drags a window by its title bar in circles, once for each background, and reports how closely it follows the mouse.
