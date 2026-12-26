@@ -17,12 +17,11 @@ It also fixes a number of bugs of v0.1.0, among them cases where a failed copy o
 | Your computer | File | Then |
 |---|---|---|
 | Windows 10 or 11 | `win-x64.zip` | Unpack, start `FolderWorkspace.exe` |
+| Mac with Apple silicon (M1 or newer) | `osx-arm64.zip` | Unpack, move the app to Applications |
 | Mac with Intel | `osx-x64.zip` | Unpack, move the app to Applications |
 | Linux with X11 or XWayland | `linux-x64.tar.gz` | Unpack, start `FolderWorkspace/FolderWorkspace` |
 
 Nothing else to install. Macs need macOS 14 or newer.
-
-A package for Macs with Apple silicon (M1 or newer) will follow. Until then you can [build it yourself](https://github.com/lead21pc/Detach-Window/blob/v0.2.0/docs/development.md) there.
 
 **The first start asks for your trust**, because the app is not signed with a paid certificate:
 - Windows: choose *More info*, then *Run anyway*.
