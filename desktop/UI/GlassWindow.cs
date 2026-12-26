@@ -295,7 +295,9 @@ public abstract class GlassWindow : Window
         if (!IsVisible)
             Show();
         // Some window managers choose their own place for a new window, and only now is the scaling of its screen known.
-        Place(target);
+        // Otherwise leave it alone: somebody may already be moving it.
+        if (ReadBounds() != target with { IsMaximized = false })
+            Place(target);
         if (target.IsMaximized)
             WindowState = WindowState.Maximized;
     }
