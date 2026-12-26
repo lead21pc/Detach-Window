@@ -22,6 +22,7 @@ public sealed class WindowHost
     private IReadOnlyDictionary<Guid, string> _hotkeyErrors = new Dictionary<Guid, string>();
     private readonly Dictionary<Guid, IntPtr> _calledFrom = new();
     private WorkspaceSnapshot? _recording;
+    private DragHintWindow? _dragHint;
     private Guid? _bindSource;
     private bool _exiting;
 
@@ -175,16 +176,43 @@ public sealed class WindowHost
             return;
 
         RecordFreePlaces();
-        var group = _coordinator.Join(source, picked.Id, place, () => DefaultGroupBounds(picked));
+        SetBindSource(Join(source, picked, place));
+    }
+
+    private Guid Join(Guid source, GlassWindow target, DropPlace place)
+    {
+        var group = _coordinator.Join(source, target.Id, place, () => DefaultGroupBounds(target));
         Sync();
         Summon(group.Id);
         SaveState();
-        SetBindSource(group.Id);
+        return group.Id;
     }
 
     /// <summary>The part of this window that the joining folders would get.</summary>
     public PaneRect? PreviewPick(GlassWindow window, DropPlace place) =>
-        _bindSource is { } source && CanBePicked(window) ? _coordinator.PreviewJoin(source, window.Id, place) : null;
+        _bindSource is { } source && CanBePicked(window) ? PreviewJoin(source, window, place) : null;
+
+    internal PaneRect PreviewJoin(Guid source, GlassWindow target, DropPlace place) => _coordinator.PreviewJoin(source, target.Id, place);
+
+    internal DragHintWindow DragHint => _dragHint ??= new DragHintWindow();
+
+    /// <summary>The place that this window returns to.</summary>
+    internal WindowBounds PlaceOf(Guid windowId) =>
+        _coordinator.FindGroup(windowId)?.GroupBounds ?? _coordinator.FindWindow(windowId)?.DetachedBounds ?? default;
+
+    /// <summary>A window was dragged onto another one to join it.</summary>
+    /// <param name="home">Where it was before. Being dragged here does not change where it returns to.</param>
+    internal void Drop(GlassWindow dragged, WindowBounds home, GlassWindow target, DropPlace place)
+    {
+        if (_exiting || !_windows.ContainsKey(dragged.Id) || !_windows.ContainsKey(target.Id))
+            return;
+
+        RecordFreePlaces();
+        _coordinator.UpdateDetachedBounds(dragged.Id, home);
+        Join(dragged.Id, target, place);
+        if (_windows.ContainsKey(dragged.Id))
+            dragged.ShowAt(home);
+    }
 
     public void AddFolderToGroup(Guid groupId, string directory)
     {

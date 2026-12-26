@@ -29,8 +29,15 @@ internal static partial class Input
         Thread.Sleep(200);
     });
 
-    public static Task DragAsync(PixelPoint from, PixelPoint to) => Task.Run(() =>
+    public static Task DragAsync(PixelPoint from, PixelPoint to, bool withControl = false, Action? beforeDrop = null) => Task.Run(() =>
     {
+        // Pressed only on the way, as a click with Ctrl means something else.
+        void Control(bool down)
+        {
+            if (withControl)
+                keybd_event(0x11, 0, down ? 0 : 2, 0);
+        }
+
         Move(from, false);
         Thread.Sleep(150);
         Button(from, true, 1);
@@ -40,11 +47,16 @@ internal static partial class Input
         {
             Move(new PixelPoint(from.X + (to.X - from.X) * i / steps, from.Y + (to.Y - from.Y) * i / steps), true);
             Thread.Sleep(25);
+            if (i == 5)
+                Control(true);
         }
 
         // The target answers once more after the pointer has come to rest.
         Thread.Sleep(300);
+        beforeDrop?.Invoke();
         Button(to, false, 1);
+        Thread.Sleep(50);
+        Control(false);
         Thread.Sleep(300);
     });
 

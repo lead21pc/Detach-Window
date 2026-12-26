@@ -62,7 +62,7 @@ public abstract class GlassWindow : Window
         // Subpixel text needs an opaque background, otherwise letters get coloured edges.
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
 
-        _bindButton = Icons.Button("BindButton", "Bind: press, then click another folder window where this one shall go (Esc to stop)", Icons.Bind);
+        _bindButton = Icons.Button("BindButton", "Bind: press, then click another folder window where this one shall go (Esc to stop)" + (OperatingSystem.IsWindows() ? "\nOr hold Ctrl and drag this window onto another" : ""), Icons.Bind);
         _bindButton.Click += (_, _) => Host.ToggleBind(Id);
         _recordButton = Icons.Button("RecordButton", "Record: arrange folders, press again, and it becomes a preset", Icons.Record);
         _recordButton.Click += (_, _) => Host.ToggleRecording(this);
@@ -86,7 +86,11 @@ public abstract class GlassWindow : Window
         Host.ButtonsChanged += UpdateButtons;
         PositionChanged += (_, _) => QueueRecordBounds();
         if (OperatingSystem.IsWindows())
+        {
             ResizeGuard.Attach(this);
+            WindowDrag.Attach(this, Host);
+        }
+
         Resized += (_, _) => QueueRecordBounds();
     }
 
@@ -232,6 +236,11 @@ public abstract class GlassWindow : Window
     // Where the folders of the other window would go.
 
     private Rect BodyArea => new(_body.TranslatePoint(default, this) ?? default, _body.Bounds.Size);
+
+    internal (PixelPoint Corner, Size Size) BodyOnScreen => (this.PointToScreen(BodyArea.Position), BodyArea.Size);
+
+    /// <summary>The side that is meant by a point on the screen.</summary>
+    public DropPlace PlaceAt(PixelPoint point) => PlaceAt(this.PointToClient(point), BodyArea);
 
     /// <summary>The side that is meant by a point in this window.</summary>
     protected virtual DropPlace PlaceAt(Point point, Rect body) => new(SideAt(point, body));
