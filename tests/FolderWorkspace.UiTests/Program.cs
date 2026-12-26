@@ -52,6 +52,7 @@ if (!args.Contains("--no-countdown"))
 }
 
 var failed = 0;
+var skipped = 0;
 foreach (var (name, run) in selected)
 {
     using var app = new AppSession(Path.GetFullPath(exe));
@@ -60,6 +61,12 @@ foreach (var (name, run) in selected)
     {
         run(app);
         Console.WriteLine($"[PASS] {name} ({watch.Elapsed.TotalSeconds:F1}s)");
+    }
+    catch (TestSkipped ex)
+    {
+        skipped++;
+        Console.WriteLine($"[SKIP] {name}");
+        Console.WriteLine($"       {ex.Message}");
     }
     catch (Exception ex)
     {
@@ -78,7 +85,7 @@ foreach (var (name, run) in selected)
 }
 
 Console.WriteLine();
-Console.WriteLine($"Summary: {selected.Count - failed} passed, {failed} failed.");
+Console.WriteLine($"Summary: {selected.Count - failed - skipped} passed, {failed} failed, {skipped} skipped.");
 return failed == 0 && selected.Count > 0 ? 0 : 1;
 
 string? Option(string name)
@@ -327,9 +334,9 @@ static void DragBetweenAppWindows(AppSession app)
     var from = app.Folder("drag from", "moved", "stays");
     var to = app.Folder("drag to");
     var source = app.OpenFolder(from);
-    source.Bounds = new Bounds(0, 0, 500, 600);
+    source.Bounds = Native.LeftHalf;
     var target = app.OpenFolder(to);
-    target.Bounds = new Bounds(510, 0, 500, 600);
+    target.Bounds = Native.RightHalf;
 
     Native.Activate(source.Hwnd);
     var start = AppWindow.CenterOf(source.Item("moved"));
@@ -375,8 +382,12 @@ static void DragFromExplorerOtherDriveCopies(AppSession app)
 
 static AppWindow DragFromExplorer(AppSession app, string from, string item, string to)
 {
+    // Even a WinUI app that is nothing but a drop target gets no drag events from Explorer when it runs elevated.
+    if (Environment.IsPrivilegedProcess)
+        throw new TestSkipped("WinUI ignores drags from Explorer in an app that runs as administrator. Run the tests as a normal user.");
+
     var target = app.OpenFolder(to);
-    target.Bounds = new Bounds(510, 0, 500, 600);
+    target.Bounds = Native.RightHalf;
 
     var existing = Native.TopLevelWindows("CabinetWClass").ToHashSet();
     Run("explorer.exe", from);
@@ -386,7 +397,7 @@ static AppWindow DragFromExplorer(AppSession app, string from, string item, stri
         "an Explorer window",
         timeoutMs: 20000);
     app.OnCleanup(() => Native.CloseWindow(explorer));
-    Native.SetBounds(explorer, new Bounds(0, 0, 500, 600));
+    Native.SetBounds(explorer, Native.LeftHalf);
 
     var element = Wait.For(
         () => AutomationElement.FromHandle(explorer).FindFirst(TreeScope.Descendants, new AndCondition(

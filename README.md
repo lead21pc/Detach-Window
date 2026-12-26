@@ -31,6 +31,10 @@ dotnet build FolderWorkspace.csproj -p:Platform=x64
 # Run Core & Interop unit tests
 dotnet run --project tests\FolderWorkspace.Tests\FolderWorkspace.Tests.csproj -p:Platform=x64
 
+# Run UI tests against the app you built last. They take over the mouse, keyboard and clipboard for about a minute.
+# Use a normal terminal: the Explorer drag tests are skipped in one that runs as administrator.
+dotnet run --project tests\FolderWorkspace.UiTests -- [--only <text>] [--exe <path>]
+
 # Publish unpackaged self-contained x64 binary
 dotnet publish FolderWorkspace.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
