@@ -22,19 +22,17 @@ public sealed class FileEntryViewModel : INotifyPropertyChanged
     public FileEntryViewModel(FileEntry entry)
     {
         Entry = entry;
-        FormattedDate = entry.ModifiedUtc == DateTime.MinValue
-            ? string.Empty
-            : entry.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-        FormattedSize = FileOperationService.FormatSize(entry);
     }
 
-    public FileEntry Entry { get; }
+    public FileEntry Entry { get; private set; }
     public string FullPath => Entry.FullPath;
     public string Name => Entry.Name;
     public bool IsDirectory => Entry.IsDirectory;
     public string TypeLabel => Entry.TypeLabel;
-    public string FormattedDate { get; }
-    public string FormattedSize { get; }
+    public string FormattedDate => Entry.ModifiedUtc == DateTime.MinValue
+        ? string.Empty
+        : Entry.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    public string FormattedSize => FileOperationService.FormatSize(Entry);
 
     public ImageSource? Icon
     {
@@ -49,6 +47,17 @@ public sealed class FileEntryViewModel : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>Takes over newer metadata for the same path, so the row (and its selection) survives a refresh.</summary>
+    public void Update(FileEntry entry)
+    {
+        if (Entry == entry)
+            return;
+
+        Entry = entry;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FormattedDate)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FormattedSize)));
+    }
 }
 
 public sealed partial class FolderPaneControl : UserControl, IDisposable
@@ -66,6 +75,8 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
     private Func<IntPtr>? _hwndProvider;
     private Action<string>? _statusCallback;
     private Guid? _hostedGroupId;
+    private bool _statusShowsOperation;
+    private bool _isUpdatingItems;
     private bool _disposed;
 
     public FolderPaneControl(Guid windowId, WorkspaceCoordinator coordinator, WindowHostManager hostManager)
@@ -89,7 +100,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
                 if (state is null || !WorkspaceCoordinator.PathsEqual(state.Directory, changedDir))
                     return;
 
-                _ = LoadCurrentDirectoryAsync(preserveFilter: true);
+                _ = LoadCurrentDirectoryAsync(preserveFilter: true, keepOperationStatus: true);
             });
         };
 
@@ -140,6 +151,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             _forwardStack.Clear();
         }
 
+        ErrorBar.IsOpen = false;
         _coordinator.NavigateWindow(WindowId, normalized);
         _hostManager.OnWindowNavigated(WindowId);
         _ = LoadCurrentDirectoryAsync(preserveFilter: false);
@@ -147,7 +159,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
 
     public async Task RefreshAsync() => await LoadCurrentDirectoryAsync(preserveFilter: true);
 
-    private async Task LoadCurrentDirectoryAsync(bool preserveFilter)
+    private async Task LoadCurrentDirectoryAsync(bool preserveFilter, bool keepOperationStatus = false)
     {
         var state = _coordinator.FindWindow(WindowId);
         if (state is null || _disposed)
@@ -177,27 +189,25 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
                 _visibleItems.Clear();
                 EmptyStateText.Text = result.ErrorMessage;
                 EmptyStateText.Visibility = Visibility.Visible;
-                ReportStatus(result.ErrorMessage);
+                SetStatus(result.ErrorMessage, isOperation: false);
                 return;
             }
 
-            ApplyFilterAndSort();
+            ApplyFilterAndSort(keepOperationStatus);
         }
         catch (OperationCanceledException)
         {
         }
     }
 
-    private void ApplyFilterAndSort()
+    private void ApplyFilterAndSort(bool keepOperationStatus = false)
     {
         var state = _coordinator.FindWindow(WindowId);
         if (state is null)
             return;
 
         var sorted = FileOperationService.FilterAndSort(_allEntries, FilterBox.Text, state.SortField, state.SortAscending);
-        _visibleItems.Clear();
-        foreach (var entry in sorted)
-            _visibleItems.Add(new FileEntryViewModel(entry));
+        UpdateVisibleItems(sorted);
 
         if (_visibleItems.Count == 0)
         {
@@ -209,8 +219,48 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             EmptyStateText.Visibility = Visibility.Collapsed;
         }
 
-        ReportSelectionStatus();
+        if (!(keepOperationStatus && _statusShowsOperation))
+            ReportSelectionStatus();
         _ = LoadIconsAsync(state.ViewMode);
+    }
+
+    private void UpdateVisibleItems(IReadOnlyList<FileEntry> entries)
+    {
+        var reusable = new Dictionary<string, FileEntryViewModel>(StringComparer.Ordinal);
+        foreach (var vm in _visibleItems)
+            reusable[vm.FullPath] = vm;
+
+        var desired = new List<FileEntryViewModel>(entries.Count);
+        foreach (var entry in entries)
+        {
+            if (reusable.Remove(entry.FullPath, out var vm) && vm.IsDirectory == entry.IsDirectory)
+                vm.Update(entry);
+            else
+                vm = new FileEntryViewModel(entry);
+            desired.Add(vm);
+        }
+
+        var view = ActiveView;
+        var selected = view.SelectedItems.OfType<FileEntryViewModel>().ToList();
+
+        _isUpdatingItems = true;
+        try
+        {
+            ListReconciler.Reconcile(_visibleItems, desired);
+
+            // Rows that had to move were removed and re-inserted, which drops their selection.
+            if (selected.Count > 0)
+            {
+                var present = desired.ToHashSet();
+                var stillSelected = view.SelectedItems.OfType<FileEntryViewModel>().ToHashSet();
+                foreach (var vm in selected.Where(vm => present.Contains(vm) && !stillSelected.Contains(vm)))
+                    view.SelectedItems.Add(vm);
+            }
+        }
+        finally
+        {
+            _isUpdatingItems = false;
+        }
     }
 
     private async Task LoadIconsAsync(PaneViewMode viewMode)
@@ -345,7 +395,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            ReportStatus($"Folder picker failed: {ex.Message}");
+            ReportError($"Folder picker failed: {ex.Message}");
         }
     }
 
@@ -373,11 +423,11 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         if (selected.Count == 1)
         {
             if (!FileOperationService.OpenInExplorer(selected[0].FullPath, selectItem: true, out var err) && err is not null)
-                ReportStatus(err);
+                ReportError(err);
         }
         else if (!FileOperationService.OpenInExplorer(state.Directory, selectItem: false, out var err) && err is not null)
         {
-            ReportStatus(err);
+            ReportError(err);
         }
     }
 
@@ -432,7 +482,11 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
     }
 
-    private void ItemsView_SelectionChanged(object sender, SelectionChangedEventArgs e) => ReportSelectionStatus();
+    private void ItemsView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isUpdatingItems)
+            ReportSelectionStatus();
+    }
 
     private void OpenEntry(FileEntryViewModel vm)
     {
@@ -442,7 +496,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         else if (!FileOperationService.OpenDefault(vm.FullPath, out var err) && err is not null)
         {
-            ReportStatus(err);
+            ReportError(err);
         }
     }
 
@@ -511,7 +565,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            ReportStatus(ex.Message);
+            ReportError(ex.Message);
         }
     }
 
@@ -589,7 +643,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    ReportStatus($"Clipboard error: {ex.Message}");
+                    ReportError($"Clipboard error: {ex.Message}");
                 }
             };
             flyout.Items.Add(copyPathItem);
@@ -612,7 +666,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            ReportStatus(ex.Message);
+            ReportError(ex.Message);
         }
     }
 
@@ -638,7 +692,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            ReportStatus($"Clipboard error: {ex.Message}");
+            ReportError($"Clipboard error: {ex.Message}");
         }
     }
 
@@ -655,7 +709,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            ReportStatus($"Clipboard unavailable: {ex.Message}");
+            ReportError($"Clipboard unavailable: {ex.Message}");
             return;
         }
 
@@ -670,14 +724,13 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         var isMove = view.RequestedOperation.HasFlag(DataPackageOperation.Move) &&
                      !view.RequestedOperation.HasFlag(DataPackageOperation.Copy);
 
+        ErrorBar.IsOpen = false;
         var result = isMove
             ? await FileOperationService.MoveItemsAsync(paths, state.Directory, CancellationToken.None)
             : await FileOperationService.CopyItemsAsync(paths, state.Directory, CancellationToken.None);
 
         await RefreshAsync();
-        ReportStatus(result.Errors.Count == 0
-            ? $"{(isMove ? "Moved" : "Copied")} {result.SucceededCount} item(s)."
-            : $"Completed {result.SucceededCount} item(s) with errors: {string.Join("; ", result.Errors)}");
+        ReportFileOperation(result, $"{(isMove ? "Moved" : "Copied")} {result.SucceededCount} item(s)");
     }
 
     private async Task PromptRenameSelectedAsync()
@@ -706,7 +759,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
 
         if (!FileOperationService.RenameItem(target.FullPath, box.Text, out _, out var error))
         {
-            ReportStatus(error ?? "Rename failed.");
+            ReportError(error ?? "Rename failed.");
             return;
         }
 
@@ -722,7 +775,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
 
         if (!FileOperationService.CreateNewFolder(state.Directory, "New folder", out var createdPath, out var error))
         {
-            ReportStatus(error ?? "Could not create folder.");
+            ReportError(error ?? "Could not create folder.");
             return;
         }
 
@@ -752,6 +805,7 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
                 return;
         }
 
+        ErrorBar.IsOpen = false;
         var ownerHwnd = _hwndProvider?.Invoke() ?? IntPtr.Zero;
         var ok = await Task.Run(() =>
         {
@@ -760,9 +814,10 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         });
 
         await RefreshAsync();
-        ReportStatus(ok.result
-            ? $"Deleted {paths.Count} item(s)."
-            : (ok.err ?? "Failed to delete items."));
+        if (ok.result)
+            ReportStatus($"Deleted {paths.Count} item(s).");
+        else
+            ReportError(ok.err ?? "Failed to delete items.");
     }
 
     private void ItemsView_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
@@ -819,18 +874,17 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             var forceCopy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control) ||
                             !SameDriveAsTarget(paths, state.Directory);
 
+            ErrorBar.IsOpen = false;
             var result = forceCopy
                 ? await FileOperationService.CopyItemsAsync(paths, state.Directory, CancellationToken.None)
                 : await FileOperationService.MoveItemsAsync(paths, state.Directory, CancellationToken.None);
 
             await RefreshAsync();
-            ReportStatus(result.Errors.Count == 0
-                ? $"{(forceCopy ? "Copied" : "Moved")} {result.SucceededCount} item(s)."
-                : $"Dropped with errors: {string.Join("; ", result.Errors)}");
+            ReportFileOperation(result, $"{(forceCopy ? "Copied" : "Moved")} {result.SucceededCount} item(s)");
         }
         catch (Exception ex)
         {
-            ReportStatus($"Drop failed: {ex.Message}");
+            ReportError($"Drop failed: {ex.Message}");
         }
         finally
         {
@@ -869,18 +923,17 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
             var forceCopy = e.Modifiers.HasFlag(Windows.ApplicationModel.DataTransfer.DragDrop.DragDropModifiers.Control) ||
                             !SameDriveAsTarget(paths, vm.FullPath);
 
+            ErrorBar.IsOpen = false;
             var result = forceCopy
                 ? await FileOperationService.CopyItemsAsync(paths, vm.FullPath, CancellationToken.None)
                 : await FileOperationService.MoveItemsAsync(paths, vm.FullPath, CancellationToken.None);
 
             await RefreshAsync();
-            ReportStatus(result.Errors.Count == 0
-                ? $"{(forceCopy ? "Copied" : "Moved")} {result.SucceededCount} item(s) into '{vm.Name}'."
-                : $"Dropped into '{vm.Name}' with errors: {string.Join("; ", result.Errors)}");
+            ReportFileOperation(result, $"{(forceCopy ? "Copied" : "Moved")} {result.SucceededCount} item(s) into '{vm.Name}'");
         }
         catch (Exception ex)
         {
-            ReportStatus($"Drop failed: {ex.Message}");
+            ReportError($"Drop failed: {ex.Message}");
         }
         finally
         {
@@ -920,10 +973,38 @@ public sealed partial class FolderPaneControl : UserControl, IDisposable
         var msg = selectedCount > 0
             ? $"{_visibleItems.Count} item(s) | {selectedCount} selected"
             : $"{_visibleItems.Count} item(s)";
-        ReportStatus(msg);
+        SetStatus(msg, isOperation: false);
     }
 
-    private void ReportStatus(string message) => _statusCallback?.Invoke(message);
+    private void ReportStatus(string message) => SetStatus(message, isOperation: true);
+
+    private void SetStatus(string message, bool isOperation)
+    {
+        _statusShowsOperation = isOperation;
+        _statusCallback?.Invoke(message);
+    }
+
+    private void ReportFileOperation(FileOperationResult result, string summary)
+    {
+        if (result.Errors.Count == 0)
+            ReportStatus($"{summary}.");
+        else
+            ReportError(FileOperationService.SummarizeErrors(result.Errors), $"{summary}, with {result.Errors.Count} problem(s)");
+    }
+
+    /// <summary>
+    /// Shows a failure in the pane itself: the status bar is shared by all panes of a group and is rewritten by refreshes.
+    /// </summary>
+    public void ReportError(string message, string title = "")
+    {
+        if (_disposed)
+            return;
+
+        ErrorBar.Title = title;
+        ErrorBar.Message = message;
+        ErrorBar.IsOpen = true;
+        ReportStatus(title.Length > 0 ? $"{title}." : message);
+    }
 
     public void Dispose()
     {

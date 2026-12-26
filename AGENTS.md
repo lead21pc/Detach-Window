@@ -47,6 +47,7 @@ Do not design for those use cases unless explicitly requested.
 - Milestone 2 adds opt-in `Win+E` interception via user-mode `WH_KEYBOARD_LL` (default OFF, toggled in the Hotkeys dialog, unhooked immediately on disable or app exit, with zero Registry or Windows Shell edits).
 - Milestone 3 adds System Tray resident lifecycle, single-instance named-pipe activation (`--tray` and optional target directory), and opt-in Startup-folder `.lnk` creation (zero Registry edits).
 - Summoning a directory or group uses `Reuse & Gather`: existing open `FolderWindowState` items matching the target directory are reused (preserving `DetachedBounds`, detaching cleanly from another group if needed) rather than duplicating.
+- Summoning a group whose exact folders are already attached together focuses that group and keeps its bounds, layout and ratios; restoring a saved preset re-applies the preset's layout and ratios in place.
 
 ### Threading & Responsiveness
 
