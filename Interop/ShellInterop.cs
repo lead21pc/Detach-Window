@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class ShellInterop

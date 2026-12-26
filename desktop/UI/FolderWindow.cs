@@ -1,7 +1,7 @@
 using Avalonia.Controls;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>One folder in a window of its own.</summary>
 public sealed class FolderWindow : GlassWindow
@@ -31,7 +31,7 @@ public sealed class FolderWindow : GlassWindow
         if (Coordinator.FindWindow(Id) is not { } state)
             return;
         var name = PathResolver.NameOf(state.Directory);
-        SetTitle(name, $"{name} — FolderWorkspace", state.Directory);
+        SetTitle(name, $"{name} — FoldCall", state.Directory);
     }
 
     /// <summary>Gives the pane up, because a control can only live in one window at a time.</summary>

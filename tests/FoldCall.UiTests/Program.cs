@@ -1,0 +1,452 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Windows.Automation;
+using FoldCall.UiTests;
+
+// Drives the real app with real mouse and keyboard input. Usage:
+//   dotnet run --project tests\FoldCall.UiTests -- [--exe <FoldCall.exe>] [--only <text>] [--no-countdown]
+
+const uint TestModifiers = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_SHIFT;
+
+var tests = new (string Name, Action<AppSession> Run)[]
+{
+    ("Opens the folder given on the command line", OpensFolder),
+    ("Copy error stays visible and the other files are copied", CopyErrorStaysVisible),
+    ("Selection survives while a file keeps growing", SelectionSurvivesGrowingFile),
+    ("List recovers after the folder is deleted and recreated", ListRecoversAfterRecreate),
+    ("Back to a deleted folder reports it and keeps the current one", BackToDeletedFolder),
+    ("'C:' in the address bar opens the root of the drive", BareDriveOpensRoot),
+    ("A second start with '.' opens the caller's folder", SecondInstanceResolvesDot),
+    ("The key of a preset calls its folders, and sends them home when they are in use", PresetKeyCallsAndSendsHome),
+    ("Detach All restores exact bounds, also at the screen edge", DetachRestoresExactBounds),
+    ("Scripts run in their own folder", ScriptRunsInItsFolder),
+    ("The windows come back after a restart", WindowsComeBackAfterRestart),
+    ("A key taken by another program is reported and can be replaced", TakenKeyIsReported),
+    ("Unreadable state.json is kept as a backup", UnreadableStateIsKept),
+    ("Drag between two app windows moves the file", DragBetweenAppWindows),
+    ("Drag from Explorer on the same drive never deletes a file that failed to move", DragFromExplorerKeepsFailedFile),
+    ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies)
+};
+
+Native.EnableDpiAwareness();
+
+var exe = Option("--exe") ?? FindBuiltApp();
+if (exe is null || !File.Exists(exe))
+{
+    Console.WriteLine("FoldCall.exe not found. Build it first: dotnet build desktop");
+    return 2;
+}
+
+var only = Option("--only");
+var selected = tests.Where(t => only is null || t.Name.Contains(only, StringComparison.OrdinalIgnoreCase)).ToList();
+
+Console.WriteLine($"App: {exe}");
+Console.WriteLine("These tests move the mouse, type, and replace the clipboard. Do not touch the computer until they finish.");
+Console.WriteLine("Your own presets and windows are not used or changed.");
+if (!args.Contains("--no-countdown"))
+{
+    for (var i = 5; i > 0; i--)
+    {
+        Console.WriteLine($"Starting in {i}...");
+        Thread.Sleep(1000);
+    }
+}
+
+var failed = 0;
+var skipped = 0;
+foreach (var (name, run) in selected)
+{
+    using var app = new AppSession(Path.GetFullPath(exe));
+    var watch = Stopwatch.StartNew();
+    try
+    {
+        run(app);
+        Console.WriteLine($"[PASS] {name} ({watch.Elapsed.TotalSeconds:F1}s)");
+    }
+    catch (TestSkipped ex)
+    {
+        skipped++;
+        Console.WriteLine($"[SKIP] {name}");
+        Console.WriteLine($"       {ex.Message}");
+    }
+    catch (Exception ex)
+    {
+        failed++;
+        Console.WriteLine($"[FAIL] {name}");
+        Console.WriteLine($"       {(ex is TestFailure ? ex.Message : ex)}");
+        try
+        {
+            Console.WriteLine(app.Describe());
+        }
+        catch (Exception describeError)
+        {
+            Console.WriteLine($"(could not describe the app: {describeError.Message})");
+        }
+    }
+}
+
+Console.WriteLine();
+Console.WriteLine($"Summary: {selected.Count - failed - skipped} passed, {failed} failed, {skipped} skipped.");
+return failed == 0 && selected.Count > 0 ? 0 : 1;
+
+string? Option(string name)
+{
+    var i = Array.IndexOf(args, name);
+    return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+}
+
+static string? FindBuiltApp()
+{
+    for (var dir = new DirectoryInfo(Environment.CurrentDirectory); dir is not null; dir = dir.Parent)
+    {
+        var output = Path.Combine(dir.FullName, "desktop", "bin");
+        if (Directory.Exists(output))
+            return Directory.EnumerateFiles(output, "FoldCall.exe", SearchOption.AllDirectories)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+    }
+
+    return null;
+}
+
+static void Check(bool condition, string message)
+{
+    if (!condition)
+        throw new TestFailure(message);
+}
+
+static void OpensFolder(AppSession app)
+{
+    var window = app.OpenFolder(app.Folder("open me", "one.txt", "two.txt"));
+    Wait.Until(() => window.ItemNames.SequenceEqual(new[] { "one.txt", "two.txt" }), "both files to be listed");
+    Check(window.ErrorBarText.Length == 0, $"Unexpected error: {window.ErrorBarText}");
+}
+
+static void CopyErrorStaysVisible(AppSession app)
+{
+    var parent = app.Folder("copy source");
+    var source = app.Folder(@"copy source\stuff", "a.txt", "locked.txt", "z.txt");
+    var target = app.Folder("copy target", "existing.txt");
+
+    var window = app.OpenFolder(parent);
+    window.Select("stuff");
+    window.Press(Native.VK_CONTROL, 'C');
+    Wait.Until(() => window.Status.Contains("clipboard", StringComparison.Ordinal), "the copy to reach the clipboard");
+
+    window.NavigateAndWait(target);
+    window.Select("existing.txt");
+    using (new FileStream(Path.Combine(source, "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        window.Press(Native.VK_CONTROL, 'V');
+        Wait.Until(() => window.ErrorBarText.Contains("locked.txt", StringComparison.Ordinal), "the error bar to name the locked file");
+    }
+
+    // The folder watcher refreshes the list about 0.2 s after the copy; the error has to outlive that.
+    Thread.Sleep(2500);
+    Check(window.ErrorBarText.Contains("locked.txt", StringComparison.Ordinal), "The error disappeared by itself.");
+    Check(window.ItemNames.Contains("stuff"), "The copied folder is not listed.");
+    var copied = Directory.GetFiles(Path.Combine(target, "stuff")).Select(Path.GetFileName).Order().ToList();
+    Check(copied.SequenceEqual(new[] { "a.txt", "z.txt" }), $"Copied files: {string.Join(", ", copied)}");
+}
+
+static void SelectionSurvivesGrowingFile(AppSession app)
+{
+    var dir = app.Folder("downloads", "a.txt", "b.txt", "c.txt", "growing.log");
+    var window = app.OpenFolder(dir);
+    window.Select("a.txt", "c.txt");
+    var before = window.RowTexts("growing.log");
+
+    var end = Environment.TickCount64 + 3500;
+    while (Environment.TickCount64 < end)
+    {
+        File.AppendAllText(Path.Combine(dir, "growing.log"), new string('x', 500));
+        Thread.Sleep(50);
+    }
+
+    Wait.Until(() => !window.RowTexts("growing.log").SequenceEqual(before), "the size of the growing file to be updated");
+    var selected = window.SelectedNames;
+    Check(selected.ToHashSet().SetEquals(new[] { "a.txt", "c.txt" }), $"Selection is now: {string.Join(", ", selected)}");
+}
+
+static void ListRecoversAfterRecreate(AppSession app)
+{
+    var dir = app.Folder("comes and goes", "old.txt");
+    var window = app.OpenFolder(dir);
+    window.Item("old.txt");
+
+    Directory.Delete(dir, recursive: true);
+    Wait.Until(() => window.ItemNames.Count == 0, "the list to become empty");
+    Thread.Sleep(1000);
+
+    app.Folder("comes and goes", "new.txt");
+    Wait.Until(() => window.ItemNames.SequenceEqual(new[] { "new.txt" }), "the recreated folder to be listed", timeoutMs: 20000);
+    File.WriteAllText(Path.Combine(dir, "newer.txt"), "x");
+    Wait.Until(() => window.ItemNames.Contains("newer.txt"), "later changes to be listed");
+}
+
+static void BackToDeletedFolder(AppSession app)
+{
+    var first = app.Folder("first");
+    var second = app.Folder("second");
+    var window = app.OpenFolder(first);
+    window.NavigateAndWait(second);
+    Directory.Delete(first);
+
+    window.Click("BackButton");
+    Wait.Until(() => window.ErrorBarText.Contains("not found", StringComparison.Ordinal), "the missing folder to be reported");
+    Check(window.Address == second, $"Address is now {window.Address}");
+    Check(!window.IsEnabled("BackButton"), "The missing folder is still in the Back history.");
+    Check(!window.IsEnabled("ForwardButton"), "The current folder was added to the Forward history.");
+}
+
+static void BareDriveOpensRoot(AppSession app)
+{
+    var window = app.OpenFolder(app.Folder("somewhere"));
+    window.Navigate("C:");
+    Wait.Until(() => window.Address == @"C:\", "the address to become C:\\");
+    // The list only exposes the rows on screen, so compare with the first one.
+    Wait.Until(() => window.ItemNames is [var first, ..] && Path.Exists(@"C:\" + first), "the root of drive C to be listed");
+}
+
+static void SecondInstanceResolvesDot(AppSession app)
+{
+    app.OpenFolder(app.Folder("primary"));
+    app.StartSecond(app.Folder("the caller", "inside.txt"), ".");
+    var window = app.WaitForWindow("the caller");
+    window.Item("inside.txt");
+}
+
+static void PresetKeyCallsAndSendsHome(AppSession app)
+{
+    app.SeedGroupHotkey(TestModifiers, Native.VK_F9, app.Folder("left"), app.Folder("right"));
+    var other = app.OpenFolder(app.Folder("other"));
+
+    PressGroupHotkey();
+    var group = app.WaitForWindow("Test group");
+    var moved = new Bounds(140, 90, 860, 560);
+    group.Bounds = moved;
+
+    // Behind another window it only comes to the front.
+    Native.Activate(other.Hwnd);
+    PressGroupHotkey();
+    Wait.Until(() => Native.IsInFront(group.Hwnd), "the group to come to the front");
+    Thread.Sleep(1000);
+    var groups = app.Windows().Where(h => Native.Title(h).StartsWith("Test group", StringComparison.Ordinal)).ToList();
+    Check(groups.Count == 1 && groups[0] == group.Hwnd, $"There are {groups.Count} group windows.");
+    Check(group.Bounds == moved, $"The group window moved to {group.Bounds}.");
+
+    // In use, it goes home, and the user is back where they came from.
+    PressGroupHotkey();
+    Wait.Until(() => app.Windows().All(h => h != group.Hwnd), "the group to go home");
+    Wait.Until(() => Native.IsInFront(other.Hwnd), "the window used before to be in front again");
+    var left = app.Windows().Count(h => Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal));
+    Check(left == 1, $"{left} windows are left instead of 1.");
+}
+
+static void WindowsComeBackAfterRestart(AppSession app)
+{
+    var folder = app.Folder("still here");
+    var bounds = new Bounds(170, 110, 720, 540);
+    app.OpenFolder(folder).Bounds = bounds;
+    app.OpenFolder(app.Folder("second")).Bounds = new Bounds(300, 200, 700, 500);
+    Thread.Sleep(1500);
+
+    app.Restart(folder);
+    var again = app.WaitForWindow("still here");
+    app.WaitForWindow("second");
+    Thread.Sleep(1000);
+    Check(again.Bounds == bounds, $"It was at {bounds} and came back at {again.Bounds}.");
+    var count = app.Windows().Count(h => Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal));
+    Check(count == 2, $"There are {count} windows instead of 2.");
+}
+
+static void DetachRestoresExactBounds(AppSession app)
+{
+    var left = app.Folder("left");
+    var right = app.Folder("right");
+    app.SeedGroupHotkey(TestModifiers, Native.VK_F9, left, right);
+
+    // A window snapped to the left has its invisible border off screen.
+    var leftBounds = new Bounds(-7, 0, 700, 600);
+    var rightBounds = new Bounds(210, 120, 720, 540);
+    app.OpenFolder(left).Bounds = leftBounds;
+    app.OpenFolder(right).Bounds = rightBounds;
+
+    PressGroupHotkey();
+    app.WaitForWindow("Test group").Click("DetachAllButton");
+
+    var restoredLeft = app.WaitForWindow("left");
+    var restoredRight = app.WaitForWindow("right");
+    Thread.Sleep(1000);
+    Check(restoredLeft.Bounds == leftBounds, $"Left window: expected {leftBounds}, got {restoredLeft.Bounds}");
+    Check(restoredRight.Bounds == rightBounds, $"Right window: expected {rightBounds}, got {restoredRight.Bounds}");
+}
+
+static void PressGroupHotkey() => Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F9);
+
+static void ScriptRunsInItsFolder(AppSession app)
+{
+    var dir = app.Folder("scripts");
+    File.WriteAllText(Path.Combine(dir, "where.cmd"), "@cd > \"%~dp0result.txt\"\r\n");
+    var window = app.OpenFolder(dir);
+    window.Select("where.cmd");
+    window.Press(Native.VK_RETURN);
+
+    var result = Path.Combine(dir, "result.txt");
+    var cwd = Wait.For(
+        () =>
+        {
+            try
+            {
+                return File.Exists(result) ? File.ReadAllText(result).Trim() : string.Empty;
+            }
+            catch (IOException)
+            {
+                return string.Empty;
+            }
+        },
+        text => text.Length > 0,
+        "the script to write its result");
+    Check(string.Equals(cwd, dir, StringComparison.OrdinalIgnoreCase), $"The script ran in {cwd}");
+}
+
+static void TakenKeyIsReported(AppSession app)
+{
+    app.SeedGroupHotkey(TestModifiers, Native.VK_F7, app.Folder("left"), app.Folder("right"));
+    using var taken = Native.OccupyHotkey(TestModifiers, Native.VK_F7);
+
+    var window = app.OpenFolder(app.Folder("target"));
+    Wait.Until(() => window.ErrorBarText.Contains("already using it", StringComparison.Ordinal), "the inactive key to be reported");
+
+    window.Click("SettingsButton");
+    Check(window.TextOf("KeyFeedback").Contains("does not work now", StringComparison.Ordinal), "The preset does not say that its key is inactive.");
+
+    // Keys that somebody else has registered never reach the app, which has to say so.
+    window.Click("KeyBox");
+    Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F7);
+    Wait.Until(() => window.TextOf("KeyFeedback").Contains("already uses these keys", StringComparison.Ordinal), "the taken keys to be explained");
+
+    Native.Press(Native.VK_CONTROL, 'C');
+    Wait.Until(() => window.TextOf("KeyFeedback").Contains("copies", StringComparison.Ordinal), "the warning about Ctrl+C");
+    Check(PresetKey(app.StatePath) == Native.VK_F7, "Ctrl+C was taken without asking.");
+
+    window.Click("KeyBox");
+    Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F8);
+    Wait.Until(() => PresetKey(app.StatePath) == Native.VK_F8, "the new key to be saved");
+}
+
+static uint PresetKey(string statePath)
+{
+    try
+    {
+        using var json = JsonDocument.Parse(File.ReadAllText(statePath));
+        return json.RootElement.GetProperty("Presets")[0].GetProperty("Key").GetProperty("VirtualKey").GetUInt32();
+    }
+    catch (IOException)
+    {
+        return 0;
+    }
+}
+
+static void UnreadableStateIsKept(AppSession app)
+{
+    const string content = "{ \"SavedPresets\": [ this is not json";
+    File.WriteAllText(app.StatePath, content);
+    app.OpenFolder(app.Folder("any"));
+
+    var backups = Directory.GetFiles(app.ProfileDirectory, "*.bak");
+    Check(backups.Length == 1, $"Found {backups.Length} backups.");
+    Check(File.ReadAllText(backups[0]) == content, "The backup differs from the original.");
+}
+
+static void DragBetweenAppWindows(AppSession app)
+{
+    var from = app.Folder("drag from", "moved", "stays");
+    var to = app.Folder("drag to");
+    var source = app.OpenFolder(from);
+    source.Bounds = Native.LeftHalf;
+    var target = app.OpenFolder(to);
+    target.Bounds = Native.RightHalf;
+
+    Native.Activate(source.Hwnd);
+    var start = AppWindow.CenterOf(source.Item("moved"));
+    var end = target.Center("DetailsListView");
+    Native.Drag(start.X, start.Y, end.X, end.Y);
+
+    Wait.Until(() => File.Exists(Path.Combine(to, "moved")), "the file to arrive");
+    Check(!File.Exists(Path.Combine(from, "moved")), "The file was copied instead of moved.");
+    Wait.Until(() => source.ItemNames.SequenceEqual(new[] { "stays" }), "the source list to update");
+}
+
+static void DragFromExplorerKeepsFailedFile(AppSession app)
+{
+    // The folder cannot be moved while one of its files is open. If the app answered "moved", Explorer would delete it.
+    var from = app.Folder("explorer same drive");
+    var folder = app.Folder(@"explorer same drive\busy folder", "open", "other");
+    var to = app.Folder("drop target");
+
+    using (new FileStream(Path.Combine(folder, "open"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        var target = DragFromExplorer(app, from, "busy folder", to);
+        Wait.Until(() => target.ErrorBarText.Length > 0, "the failed move to be reported");
+        Thread.Sleep(2000);
+        Check(File.Exists(Path.Combine(folder, "open")), "The open file is gone.");
+        Check(File.Exists(Path.Combine(folder, "other")), "The other file in the folder was deleted.");
+    }
+}
+
+static void DragFromExplorerOtherDriveCopies(AppSession app)
+{
+    var backing = app.Folder("explorer other drive", "document");
+    var to = app.Folder("drop target");
+    var letter = Enumerable.Range('G', 'Z' - 'G' + 1).Select(c => (char)c)
+        .First(c => DriveInfo.GetDrives().All(d => char.ToUpperInvariant(d.Name[0]) != c));
+    Run("subst.exe", $"{letter}:", backing);
+    app.OnCleanup(() => Run("subst.exe", $"{letter}:", "/D"));
+
+    DragFromExplorer(app, $@"{letter}:\", "document", to);
+    Wait.Until(() => File.Exists(Path.Combine(to, "document")), "the file to arrive");
+    Thread.Sleep(2000);
+    Check(File.Exists(Path.Combine(backing, "document")), "The original was deleted although the file came from another drive.");
+}
+
+static AppWindow DragFromExplorer(AppSession app, string from, string item, string to)
+{
+    // An app that runs elevated gets no drag events from Explorer, whichever toolkit it uses.
+    if (Environment.IsPrivilegedProcess && Environment.GetEnvironmentVariable("FW_TRY_ELEVATED_DRAG") is null)
+        throw new TestSkipped("Windows keeps drags from Explorer away from an app that runs as administrator. Run the tests as a normal user.");
+
+    var target = app.OpenFolder(to);
+    target.Bounds = Native.RightHalf;
+
+    var existing = Native.TopLevelWindows("CabinetWClass").ToHashSet();
+    Run("explorer.exe", from);
+    var explorer = Wait.For(
+        () => Native.TopLevelWindows("CabinetWClass").FirstOrDefault(h => !existing.Contains(h)),
+        h => h != IntPtr.Zero,
+        "an Explorer window",
+        timeoutMs: 20000);
+    app.OnCleanup(() => Native.CloseWindow(explorer));
+    Native.SetBounds(explorer, Native.LeftHalf);
+
+    var element = Wait.For(
+        () => AutomationElement.FromHandle(explorer).FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+            new PropertyCondition(AutomationElement.NameProperty, item))),
+        e => e is not null,
+        $"'{item}' in Explorer",
+        timeoutMs: 20000)!;
+    Thread.Sleep(1000); // Explorer still lays out its columns after the first items appear.
+
+    Native.Activate(explorer);
+    var box = element.Current.BoundingRectangle;
+    var end = target.Center("DetailsListView");
+    Native.Drag((int)box.X + 40, (int)(box.Y + box.Height / 2), end.X, end.Y);
+    return target;
+}
+
+static void Run(string file, params string[] arguments)
+{
+    using var process = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true })!;
+    process.WaitForExit(10000);
+}

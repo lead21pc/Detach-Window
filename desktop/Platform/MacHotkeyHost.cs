@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using FolderWorkspace.Interop;
+using FoldCall.Interop;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>Carbon hotkeys: old, but still the only way on macOS that needs no accessibility permission.</summary>
 internal sealed partial class MacHotkeyHost : IHotkeyHost

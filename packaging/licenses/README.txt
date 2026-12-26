@@ -1,4 +1,4 @@
-FolderWorkspace is under the MIT License, see LICENSE. It contains these works of others:
+FoldCall is under the MIT License, see LICENSE. It contains these works of others:
 
   .NET                  Copyright (c) .NET Foundation and Contributors     MIT, see dotnet-*.txt
   Avalonia              Copyright 2013-2026 (c) The AvaloniaUI Project     MIT, text below

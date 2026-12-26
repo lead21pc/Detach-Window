@@ -7,10 +7,10 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using FolderWorkspace.Core;
-using FolderWorkspace.Platform;
+using FoldCall.Core;
+using FoldCall.Platform;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>
 /// A translucent window. The app draws the title bar itself, so it can hold the tools of the workspace and the window
@@ -18,7 +18,7 @@ namespace FolderWorkspace.UI;
 /// </summary>
 public abstract class GlassWindow : Window
 {
-    public static readonly WindowIcon AppIcon = new(AssetLoader.Open(new Uri("avares://FolderWorkspace/Assets/FolderWorkspace.ico")));
+    public static readonly WindowIcon AppIcon = new(AssetLoader.Open(new Uri("avares://FoldCall/Assets/FoldCall.ico")));
 
     private readonly Border _surface = new() { ClipToBounds = true };
     private readonly TextBlock _title = new()
@@ -41,6 +41,8 @@ public abstract class GlassWindow : Window
     private readonly OverflowPanel _buttons = new();
     private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(6, 0) };
     private readonly Flyout _settingsFlyout;
+    private readonly DropHint _hint = new();
+    private DropPlace? _place;
     private bool _recordingBounds;
     private bool _closeQuietly;
 
@@ -60,19 +62,21 @@ public abstract class GlassWindow : Window
         // Subpixel text needs an opaque background, otherwise letters get coloured edges.
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
 
-        _bindButton = Icons.Button("BindButton", "Bind: press, then click the folder windows to join (Esc to stop)", Icons.Bind);
+        _bindButton = Icons.Button("BindButton", "Bind: press, then click another folder window where this one shall go (Esc to stop)" + (OperatingSystem.IsWindows() ? "\nOr hold Ctrl and drag this window onto another" : ""), Icons.Bind);
         _bindButton.Click += (_, _) => Host.ToggleBind(Id);
-        _recordButton = Icons.Button("RecordButton", "Record: arrange folders, press again, and it becomes a button", Icons.Record);
+        _recordButton = Icons.Button("RecordButton", "Record: arrange folders, press again, and it becomes a preset", Icons.Record);
         _recordButton.Click += (_, _) => Host.ToggleRecording(this);
         _settingsFlyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         _settingsFlyout.FlyoutPresenterClasses.Add("panel");
         _settingsFlyout.Opening += (_, _) => _settingsFlyout.Content = new SettingsPanel(this, Coordinator, Host);
 
         _status.Classes.Add("subtle");
-        _surface.Child = new DockPanel { Children = { BuildTitleBar(), Dock(_status, Avalonia.Controls.Dock.Bottom), _body } };
+        _surface.Child = new Panel { Children = { new DockPanel { Children = { BuildTitleBar(), Dock(_status, Avalonia.Controls.Dock.Bottom), _body } }, _hint } };
         Content = _surface;
 
         AddHandler(PointerPressedEvent, OnPreviewPressed, RoutingStrategies.Tunnel);
+        AddHandler(PointerMovedEvent, (_, e) => ShowPlace(Host.CanBePicked(this) ? PlaceAt(e.GetPosition(this), BodyArea) : null), RoutingStrategies.Tunnel);
+        PointerExited += (_, _) => ShowPlace(null);
         Opened += (_, _) =>
         {
             ApplyLook();
@@ -82,7 +86,11 @@ public abstract class GlassWindow : Window
         Host.ButtonsChanged += UpdateButtons;
         PositionChanged += (_, _) => QueueRecordBounds();
         if (OperatingSystem.IsWindows())
+        {
             ResizeGuard.Attach(this);
+            WindowDrag.Attach(this, Host);
+        }
+
         Resized += (_, _) => QueueRecordBounds();
     }
 
@@ -101,6 +109,8 @@ public abstract class GlassWindow : Window
     }
 
     public void SetStatus(string message) => _status.Text = message;
+
+    public void ShowSettings() => _settingsFlyout.ShowAt(_tools.Children.First(t => t.Name == "SettingsButton"));
 
     public void HideSettings() => _settingsFlyout.Hide();
 
@@ -208,6 +218,8 @@ public abstract class GlassWindow : Window
         Cursor = canBePicked ? new Cursor(StandardCursorType.Cross) : null;
         // The group window may cover folders the user still wants to pick.
         Topmost = canBePicked;
+        if (!canBePicked)
+            ShowPlace(null);
         UpdateSurface();
     }
 
@@ -218,7 +230,45 @@ public abstract class GlassWindow : Window
             return;
 
         e.Handled = true;
-        Host.Pick(this);
+        Host.Pick(this, PlaceAt(e.GetPosition(this), BodyArea));
+    }
+
+    // Where the folders of the other window would go.
+
+    private Rect BodyArea => new(_body.TranslatePoint(default, this) ?? default, _body.Bounds.Size);
+
+    internal (PixelPoint Corner, Size Size) BodyOnScreen => (this.PointToScreen(BodyArea.Position), BodyArea.Size);
+
+    /// <summary>The side that is meant by a point on the screen.</summary>
+    public DropPlace PlaceAt(PixelPoint point) => PlaceAt(this.PointToClient(point), BodyArea);
+
+    /// <summary>The side that is meant by a point in this window.</summary>
+    protected virtual DropPlace PlaceAt(Point point, Rect body) => new(SideAt(point, body));
+
+    /// <summary>The nearest side, or the app's choice in the middle.</summary>
+    protected static Side SideAt(Point point, Rect area)
+    {
+        var x = Math.Clamp((point.X - area.X) / area.Width, 0, 1);
+        var y = Math.Clamp((point.Y - area.Y) / area.Height, 0, 1);
+        if (x is > 0.33 and < 0.67 && y is > 0.33 and < 0.67)
+            return Side.Auto;
+        return new[] { (Side.Left, x), (Side.Right, 1 - x), (Side.Top, y), (Side.Bottom, 1 - y) }.MinBy(s => s.Item2).Item1;
+    }
+
+    private void ShowPlace(DropPlace? place)
+    {
+        if (_place == place)
+            return;
+        _place = place;
+        if (place is { } to && Host.PreviewPick(this, to) is { } preview && _body.TranslatePoint(default, _hint) is { } corner)
+        {
+            var (width, height) = (_body.Bounds.Width, _body.Bounds.Height);
+            _hint.ShowAt(new Rect(corner.X + preview.X * width, corner.Y + preview.Y * height, preview.Width * width, preview.Height * height), to.Side == Side.Auto);
+        }
+        else
+        {
+            _hint.Hide();
+        }
     }
 
     private DockPanel BuildTitleBar()
@@ -252,7 +302,7 @@ public abstract class GlassWindow : Window
         return bar;
     }
 
-    /// <summary>Shows a button for every preset and macro, and leaves out what the user has hidden.</summary>
+    /// <summary>Shows a button for every preset, and leaves out what the user has hidden.</summary>
     private void UpdateButtons()
     {
         _recordButton.Classes.Set("recording", Host.IsRecording);
@@ -261,13 +311,16 @@ public abstract class GlassWindow : Window
 
         _buttons.Children.Clear();
         _buttons.Children.Add(_title);
-        foreach (var macro in Host.IsToolShown("MyButtons") ? Host.Buttons : [])
+        foreach (var preset in Host.IsToolShown("MyButtons") ? Coordinator.Presets.Where(p => p.OnTitleBar) : [])
         {
-            var button = new Button { Name = "MacroButton", Tag = macro.Id, Content = new TextBlock { Text = macro.Name, TextTrimming = TextTrimming.CharacterEllipsis } };
-            button.Classes.Add("macro");
-            button.Classes.Set("on", Host.IsPlayed(macro.Id));
-            ToolTip.SetTip(button, string.Join("\n", macro.Items.SelectMany(i => i.Directories)));
-            button.Click += (_, _) => Host.Play(macro.Id, Id);
+            var button = new Button { Name = "PresetButton", Tag = preset.Id, Content = new TextBlock { Text = preset.Name, TextTrimming = TextTrimming.CharacterEllipsis } };
+            button.Classes.Add("preset");
+            button.Classes.Set("on", Host.IsCalled(preset.Id));
+            ToolTip.SetTip(button, PresetRow.Describe(preset) + "\nRight click: name, key, delete");
+            button.Click += (_, _) => Host.Press(preset.Id, Id);
+            var options = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterClasses = { "panel" } };
+            options.Opening += (_, _) => options.Content = new PresetRow(preset, this, Host) { Width = 340 };
+            button.ContextFlyout = options;
             WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
             _buttons.Children.Add(button);
         }

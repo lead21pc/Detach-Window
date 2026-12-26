@@ -2,10 +2,10 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 using System.Text;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Files on the clipboard and in drags, in the forms that each system's own file manager understands.</summary>
 public static class FileTransfer
@@ -14,7 +14,7 @@ public static class FileTransfer
     private static readonly DataFormat<byte[]> DropEffect = DataFormat.CreateBytesPlatformFormat("Preferred DropEffect");
     private static readonly DataFormat<byte[]> GnomeFiles = DataFormat.CreateBytesPlatformFormat("x-special/gnome-copied-files");
     private static readonly DataFormat<byte[]> KdeCut = DataFormat.CreateBytesPlatformFormat("application/x-kde-cutselection");
-    private static readonly DataFormat<byte[]> OwnCut = DataFormat.CreateBytesApplicationFormat("folderworkspace-cut");
+    private static readonly DataFormat<byte[]> OwnCut = DataFormat.CreateBytesApplicationFormat("foldcall-cut");
 
     private static IReadOnlyList<string>? _ownDrag;
     private static (IDataTransfer Transfer, IReadOnlyList<string> Paths)? _seenDrag;

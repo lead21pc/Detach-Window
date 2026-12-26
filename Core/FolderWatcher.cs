@@ -1,4 +1,4 @@
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 /// <summary>
 /// Watches one folder at a time and reports bursts of changes as a single notification. If the folder is missing or the

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using FolderWorkspace.Interop;
+using FoldCall.Interop;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>Grabs keys on the X11 root window, over a connection of its own so Avalonia's event queue is left alone.</summary>
 internal sealed partial class X11HotkeyHost : IHotkeyHost
@@ -35,7 +35,7 @@ internal sealed partial class X11HotkeyHost : IHotkeyHost
         _root = XDefaultRootWindow(_display);
         // Holding a key down then sends repeated presses without releases in between, so repeats can be told apart.
         XkbSetDetectableAutoRepeat(_display, 1, IntPtr.Zero);
-        new Thread(ReadEvents) { IsBackground = true, Name = "FolderWorkspace X11 hotkeys" }.Start();
+        new Thread(ReadEvents) { IsBackground = true, Name = "FoldCall X11 hotkeys" }.Start();
     }
 
     public event EventHandler<Guid>? HotkeyPressed;

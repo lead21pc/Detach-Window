@@ -1,6 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="FolderWorkspace.App">
+             x:Class="FoldCall.App">
   <Application.Resources>
     <ResourceDictionary>
       <!-- The theme paints its own title bar behind ours, which would hide the translucent background. -->
@@ -94,7 +94,7 @@
       <Setter Property="Fill" Value="{StaticResource ErrorBrush}"/>
     </Style>
 
-    <Style Selector="Button.macro">
+    <Style Selector="Button.preset">
       <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="Padding" Value="10,4"/>
@@ -105,12 +105,27 @@
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Focusable" Value="False"/>
     </Style>
-    <Style Selector="Button.macro.on">
+    <Style Selector="Button.preset.on">
       <Setter Property="Foreground" Value="White"/>
     </Style>
-    <Style Selector="Button.macro.on /template/ ContentPresenter#PART_ContentPresenter, Button.macro.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.preset.on /template/ ContentPresenter#PART_ContentPresenter, Button.preset.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SystemAccentColor}"/>
       <Setter Property="Foreground" Value="White"/>
+    </Style>
+
+    <Style Selector="Border.drop-hint">
+      <Setter Property="Background" Value="#59F08A24"/>
+      <Setter Property="BorderBrush" Value="{StaticResource BindBrush}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Canvas.Left" Duration="0:0:0.09"/>
+          <DoubleTransition Property="Canvas.Top" Duration="0:0:0.09"/>
+          <DoubleTransition Property="Width" Duration="0:0:0.09"/>
+          <DoubleTransition Property="Height" Duration="0:0:0.09"/>
+        </Transitions>
+      </Setter>
     </Style>
 
     <Style Selector="TextBox.field">

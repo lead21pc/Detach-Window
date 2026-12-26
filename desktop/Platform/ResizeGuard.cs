@@ -3,7 +3,7 @@ using System.Runtime.Versioning;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>
 /// Keeps a size that Windows or another program gave to a window (Win+Arrow, FancyZones).
