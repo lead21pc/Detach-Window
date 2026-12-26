@@ -55,9 +55,11 @@ internal sealed class Demo(Session app, string folder)
             await Task.Delay(700);
             await PressAsync(footage, "BindButton");
             await Task.Delay(500);
-            foreach (var (other, left) in new[] { (music, 2), (script, 1), (export, 0) })
+            // Left of the music, above the script, left of the export.
+            foreach (var (other, side, left) in new[] { (music, new Point(100, 135), 2), (script, new Point(235, 75), 1), (export, new Point(95, 125), 0) })
             {
-                await GlideAsync(other.PointToScreen(new Point(300, 175)));
+                await GlideAsync(other.PointToScreen(side));
+                await Task.Delay(450);
                 await Input.ClickAsync(_mouse);
                 await WaitAsync(() => app.Group is not null && app.Folders.Count() == left, "the folder to join");
                 await Task.Delay(500);
