@@ -28,6 +28,8 @@ public static class Native
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const int SM_CXSCREEN = 0;
+    private const int SM_CYSCREEN = 1;
     private const int SM_XVIRTUALSCREEN = 76;
     private const int SM_YVIRTUALSCREEN = 77;
     private const int SM_CXVIRTUALSCREEN = 78;
@@ -73,6 +75,10 @@ public static class Native
     [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+
+    /// <summary>Two areas side by side on the main monitor, so windows fit whatever its size and scaling.</summary>
+    public static Bounds LeftHalf => new(0, 0, GetSystemMetrics(SM_CXSCREEN) / 2, GetSystemMetrics(SM_CYSCREEN) * 3 / 4);
+    public static Bounds RightHalf => LeftHalf with { X = LeftHalf.Width };
 
     public static void EnableDpiAwareness() => SetProcessDpiAwarenessContext(PerMonitorAwareV2);
 
@@ -142,18 +148,7 @@ public static class Native
             Key(key, down: false);
     }
 
-    public static void DoubleClick(int x, int y)
-    {
-        MoveMouse(x, y);
-        Thread.Sleep(100);
-        for (var i = 0; i < 2; i++)
-        {
-            Mouse(MOUSEEVENTF_LEFTDOWN);
-            Mouse(MOUSEEVENTF_LEFTUP);
-        }
-    }
-
-    public static void Drag(int fromX, int fromY, int toX, int toY, Action? beforeDrop = null)
+    public static void Drag(int fromX, int fromY, int toX, int toY)
     {
         MoveMouse(fromX, fromY);
         Thread.Sleep(150);
@@ -168,7 +163,6 @@ public static class Native
         }
 
         Thread.Sleep(700);
-        beforeDrop?.Invoke();
         Mouse(MOUSEEVENTF_LEFTUP);
     }
 
@@ -217,3 +211,5 @@ public sealed class Cleanup(Action action) : IDisposable
 }
 
 public sealed class TestFailure(string message) : Exception(message);
+
+public sealed class TestSkipped(string reason) : Exception(reason);
