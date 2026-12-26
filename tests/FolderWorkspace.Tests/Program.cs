@@ -400,6 +400,7 @@ static void TestSnapshot()
     c.HiddenTools.Add("RecordButton");
     AssertTrue(c.RenamePreset(preset.Id, " Render ") && !c.RenamePreset(preset.Id, "  "), "Renames, but not to nothing");
     AssertEqual("Render (2)", c.UnusedName("Render"), "A name that is still free");
+    c.NoteCalled(new CalledPreset { Groups = [null!, new FolderGroupState { MemberIds = null! }] });
     c.SavePreset("Empty", [new PresetItem { Directories = null! }, null!]);
 
     var path = Path.Combine(Path.GetTempPath(), $"fw_presets_{Guid.NewGuid():N}.json");
@@ -408,6 +409,7 @@ static void TestSnapshot()
         WorkspaceStorage.Save(c.ToPersistedState(), path);
         var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
         AssertEqual(1, loaded.Presets.Count, "The preset without folders is dropped");
+        AssertEqual(0, loaded.ToPersistedState().Called.Sum(called => called.Groups.Count), "Damaged groups are dropped");
         AssertEqual("Render", loaded.Presets[0].Name, "Name persisted");
         AssertEqual(place, loaded.Presets[0].Items[1].Bounds, "Place persisted");
         AssertTrue(loaded.HiddenTools.Contains("RecordButton"), "Hidden buttons persisted");

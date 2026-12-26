@@ -196,6 +196,8 @@ public static class WorkspaceStorage
         state.Called = (state.Called ?? new())
             .Where(c => c is { Windows: not null, Opened: not null, Homes: not null, Groups: not null, Minimised: not null })
             .ToList();
+        foreach (var called in state.Called)
+            called.Groups.RemoveAll(g => g?.MemberIds is null);
         foreach (var group in state.Called.SelectMany(c => c.Groups))
             group.Shape = PaneLayout.For(group.MemberIds.Count, group.Shape);
 
