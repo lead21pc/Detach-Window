@@ -21,7 +21,17 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet run --project spike/avalonia/Spike.csproj -- --selftest out
+      - run: dotnet build spike/avalonia/Spike.csproj
+      - shell: bash
+        run: |
+          status=0
+          for glass in acrylic transparent; do
+            for chrome in extend none; do
+              echo "## $glass $chrome"
+              dotnet run --no-build --project spike/avalonia/Spike.csproj -- --selftest "out/$glass-$chrome" --glass=$glass --chrome=$chrome || status=1
+            done
+          done
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:
