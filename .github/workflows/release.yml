@@ -1,0 +1,96 @@
+# Push a branch named release/v<version> to get a draft release: packages for every system, each one unpacked and
+# started before it is attached. Nothing is public, and no tag exists, until somebody presses Publish.
+name: Release
+
+on:
+  push:
+    branches: ['release/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-latest }
+          - { rid: linux-x64, os: ubuntu-latest }
+          # Left out of v0.2.0 because GitHub had no machine for it for hours. Put it back for the next version:
+          # - { rid: osx-arm64, os: macos-latest }
+          - { rid: osx-x64, os: macos-15-intel }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: packaging/package.sh ${{ matrix.rid }}
+
+      - name: Run the UI tests against the unpacked package
+        if: runner.os == 'Windows'
+        run: |
+          7z x -bso0 -ounpacked dist/*.zip
+          dotnet run --project tests/FolderWorkspace.UiTests -c Release -- --no-countdown --exe unpacked/FolderWorkspace/FolderWorkspace.exe
+      - name: Start the unpacked package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xfwm4 xdotool imagemagick dbus-x11
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c '
+            xfwm4 --compositor=on & sleep 2
+            packaging/smoke-test.sh dist/*.tar.gz screenshots/smoke.png'
+      - name: Start the unpacked package
+        if: runner.os == 'macOS'
+        run: packaging/smoke-test.sh dist/*.zip screenshots/smoke.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.rid }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os != 'Windows'
+        with:
+          name: screenshot-${{ matrix.rid }}
+          path: screenshots
+
+  draft:
+    name: Draft release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: package-*
+          path: assets
+          merge-multiple: true
+      - run: |
+          version=v$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' desktop/FolderWorkspace.Desktop.csproj)
+          [ "release/$version" = "$GITHUB_REF_NAME" ] || { echo "This branch is $GITHUB_REF_NAME but the project says $version."; exit 1; }
+          cd assets && sha256sum FolderWorkspace-* >SHA256SUMS.txt && cat SHA256SUMS.txt
+          # A draft from an earlier push is replaced. A published release is never touched.
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$version\") | .id"); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "FolderWorkspace $version" --notes-file ../packaging/release-notes.md *

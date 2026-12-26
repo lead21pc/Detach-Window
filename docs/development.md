@@ -13,9 +13,11 @@ dotnet run --project desktop/FolderWorkspace.Desktop.csproj -- [folder]
 # Tests with the real mouse and keyboard. Do not touch the computer for about two minutes.
 dotnet run --project tests/FolderWorkspace.DesktopTests
 
-# One folder that runs without .NET installed (or linux-x64, osx-arm64)
-dotnet publish desktop/FolderWorkspace.Desktop.csproj -c Release -r win-x64 --self-contained -o publish
+# A package that runs without .NET installed (or win-x64, osx-arm64, osx-x64), written to dist/
+packaging/package.sh linux-x64
 ```
+
+To release a version, set `<Version>` in `desktop/FolderWorkspace.Desktop.csproj`, write `packaging/release-notes.md`, and push a branch named `release/v<version>`. GitHub builds the packages, starts each one, and attaches them to a draft release. Publishing the draft creates the tag.
 
 On Linux the tests need `xdotool` and ImageMagick.
 
