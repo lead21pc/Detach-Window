@@ -27,7 +27,13 @@ public partial class App : Application
         var guard = new SingleInstanceGuard();
         if (!guard.TryAcquirePrimary())
         {
-            SingleInstanceGuard.SendActivationToPrimary(cmd);
+            if (!SingleInstanceGuard.SendActivationToPrimary(cmd) && !cmd.StartInTray)
+            {
+                ShellInterop.ShowMessage(
+                    "FolderWorkspace is already running but could not be reached. If it was started as administrator, " +
+                    "exit it from the system tray first, or start this one as administrator too.",
+                    "FolderWorkspace");
+            }
             guard.Dispose();
             Exit();
             return;

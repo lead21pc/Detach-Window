@@ -15,14 +15,21 @@ public static class WindowGeometryHelper
             if (display is null)
                 return bounds;
 
-            var wa = display.WorkArea;
-            return BoundsClamper.ClampToWorkArea(bounds, wa.X, wa.Y, wa.Width, wa.Height);
+            // Index the result: enumerating it with foreach or LINQ throws an InvalidCastException in some SDK versions.
+            var displays = DisplayArea.FindAll();
+            var workAreas = new List<WorkArea>();
+            for (var i = 0; i < displays.Count; i++)
+                workAreas.Add(ToWorkArea(displays[i].WorkArea));
+
+            return BoundsClamper.KeepReachable(bounds, workAreas, ToWorkArea(display.WorkArea));
         }
         catch
         {
             return bounds;
         }
     }
+
+    private static WorkArea ToWorkArea(RectInt32 rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 
     public static void TryApplyAppIcon(AppWindow appWindow)
     {
