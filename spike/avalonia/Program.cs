@@ -10,13 +10,13 @@ internal static class Program
     /// <summary>
     /// FolderWorkspaceSpike [folder...]              opens the folders as separate windows
     /// FolderWorkspaceSpike --selftest &lt;output dir&gt;   runs the checks and writes report.txt
-    /// Add --wayland to use the native Wayland backend instead of X11, and --glass=acrylic|transparent
-    /// or --chrome=extend|none to compare ways of drawing the window.
+    /// Add --wayland to use the native Wayland backend instead of X11, --blur for a blurred background,
+    /// and --no-mouse to keep the self test from moving the mouse.
     /// </summary>
     [STAThread]
     public static int Main(string[] args)
     {
-        GlassWindow.ReadOptions(args);
+        GlassWindow.Blur = args.Contains("--blur");
         var builder = AppBuilder.Configure<SpikeApp>().UsePlatformDetect().WithInterFont()
             // Off by default: without it X11 keeps the window manager's own title bar above ours.
             .With(new X11PlatformOptions { EnableDrawnDecorations = true });
@@ -45,7 +45,7 @@ internal sealed class SpikeApp : Application
             if (test >= 0)
             {
                 desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                _ = SelfTest.RunAsync(desktop, workspace, args[test + 1]);
+                _ = SelfTest.RunAsync(desktop, workspace, args[test + 1], !args.Contains("--no-mouse"));
             }
             else
             {
