@@ -29,7 +29,7 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 
 - Each `FolderWindowState` owns an `Id`, `Directory`, and `DetachedBounds`.
 - `DetachedBounds` is updated only while the window is independent (`GroupId == null`).
-- Attaching, resizing, splitting, or changing layout inside a `FolderGroupWindow` must never overwrite any member's `DetachedBounds`.
+- Attaching, resizing, splitting, or changing the shape inside a `FolderGroupWindow` must never overwrite any member's `DetachedBounds`.
 
 ### Attach & Detach
 
@@ -37,18 +37,26 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - `Detach` (individual pane or `Detach All`) returns each detached window to its exact pre-attach `DetachedBounds`.
 - Detaching or closing a member that leaves fewer than 2 remaining members in a group dissolves the group and restores the last remaining window to its `DetachedBounds`.
 
-### Layout & Splitters
+### Shape of a group
 
-- Supported layouts: `AutoGrid`, `Horizontal`, `Vertical`.
-- `PaneSplitter` ratios are clamped (`>= 0.15`) and persisted per group/preset; `Reset Ratios` restores equal division.
+- `PaneLayout` is a tree: every part is a pane or is divided into columns or rows of parts. Its panes, depth first, are `FolderGroupState.MemberIds` in order. There are never holes.
+- A pane never gets less than `PaneLayout.MinSize` (15 %) of the part it is in. A `PaneSplitter` moves only the two parts beside it.
+- Binding goes by direction: the half of the window or pane under the mouse lights up, and a click puts the folders there. The middle leaves it to the app. No zone editor.
 
-### Hotkeys & Reuse Semantics
+### Presets
+
+- Recorded arrangements, saved groups and saved folders are all a `Preset`. It stores the result (folders, shape, places), never the clicks. A key belongs to a preset.
+- Calling reuses open windows (`Reuse & Gather`), keeping `DetachedBounds`. `CalledPreset` remembers the way home: what was opened closes, the rest returns to its place, its group and its minimised state.
+- Pressed while its folders are in use, a preset sends them home and the focus returns to the program used before (Windows only). While they are covered, it only brings them to the front as they are. The first press after recording or saving sends home.
+- `Shortcut.Judge` decides whether a key is fine, doubtful (the user must insist) or impossible. Windows refuses only keys that another program has registered, never those that programs use by themselves, such as Ctrl+C.
+- Settings of versions before 0.3 are converted by `OldSettings`, once.
+
+### System
 
 - Global hotkeys use `RegisterHotKey` on Windows, `XGrabKey` on X11 and Carbon hotkeys on macOS. A native Wayland session has none, and the app says so.
-- Milestone 2 adds opt-in `Win+E` interception via user-mode `WH_KEYBOARD_LL` (default OFF, toggled in the Hotkeys dialog, unhooked immediately on disable or app exit, with zero Registry or Windows Shell edits).
-- Milestone 3 adds System Tray resident lifecycle, single-instance named-pipe activation (`--tray` and optional target directory), and opt-in Startup-folder `.lnk` creation (zero Registry edits).
-- Summoning a directory or group uses `Reuse & Gather`: existing open `FolderWindowState` items matching the target directory are reused (preserving `DetachedBounds`, detaching cleanly from another group if needed) rather than duplicating.
-- Summoning a group whose exact folders are already attached together focuses that group and keeps its bounds, layout and ratios; restoring a saved preset re-applies the preset's layout and ratios in place.
+- `Win+E` interception (`WH_KEYBOARD_LL`) and starting at sign-in (a `.lnk` in the Startup folder) are opt-in, without Registry edits. The hook is removed when switched off and on exit.
+- One instance runs per user and lives in the tray; later starts hand their folder over through a named pipe.
+- The windows are remembered for the next start (`RememberWindows`, on by default). Started with `--tray`, they stay asleep in the coordinator until somebody asks for a window, and are saved all the same.
 
 ### Threading & Responsiveness
 
@@ -58,8 +66,7 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 
 - `WindowHost.Sync()` makes the open windows match the coordinator. A `FolderPane` belongs to a folder and moves between windows, so history, selection and scroll position survive binding.
 - Everything the user needs is on the title bar. Do not add function buttons inside the window.
-- One click binds: after the bind button, a click anywhere on another folder window joins it. Escape stops.
-- A macro stores the result of what was done while recording (folders, layout, places), not the clicks. Playing it again from one of its own windows closes what it opened and returns the rest to where it was.
+- One click binds: after the bind button, a click on another folder window puts the folders there. Escape stops.
 - Keyboard focus must follow the selected row when the list refreshes.
 - Drops are copied or moved by the app itself, which always answers "copied" to the source, so no other program deletes a file that failed to arrive.
 
@@ -82,6 +89,6 @@ Expected ignored paths include:
 1. Independent `FolderWindow` creation and `DetachedBounds` tracking.
 2. `Attach` preserves every member's `DetachedBounds` and hosts all panes in one `FolderGroupWindow`.
 3. `DetachMember` and `DetachGroup` restore exact pre-attach `DetachedBounds` (and dissolve when `< 2` remain).
-4. `SummonDirectory` and `SummonGroup` enforce `Reuse & Gather` without losing `DetachedBounds`.
-5. Layout dimensions, splitter ratio clamping/reset, and atomic JSON state persistence/recovery.
+4. `SummonDirectory` and `Call` reuse open windows, and `TakeBack` restores every place and group.
+5. `PaneLayout` without holes, and atomic JSON state persistence/recovery including the conversion of old settings.
 6. Async directory enumeration, filtering/sorting, copy/move/rename/new-folder/cycle-guard, and debounced watching.

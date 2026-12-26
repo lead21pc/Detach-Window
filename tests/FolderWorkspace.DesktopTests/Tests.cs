@@ -19,6 +19,7 @@ internal static class Tests
     [
         ("One click on a window binds it, and detaching returns every window exactly", BindAndReturn),
         ("Escape stops binding", EscapeStopsBinding),
+        ("Folders join on the side that lights up, and every bar moves on its own", BindOnSides),
         ("Binding two groups makes one", BindGroups),
         ("History and selection survive binding and detaching", PaneSurvives),
         ("A maximized window returns maximized, and to its old size after that", MaximizedReturns),
@@ -38,9 +39,11 @@ internal static class Tests
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
-        ("What is done while recording becomes a button that calls it and sends it back", RecordMacro),
-        ("A button copes with deleted folders and with folders bound elsewhere", MacroAfterChanges),
-        ("Layout, presets and background can be set from the title bar", Settings),
+        ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
+        ("A preset copes with deleted folders and with folders bound elsewhere", PresetAfterChanges),
+        ("Shape, presets and background can be set from the title bar", Settings),
+        ("The key of a preset calls its folders and sends them home", PresetKeys),
+        ("The windows are remembered for the next start", Remember),
         ("A global hotkey calls its group from another window", GlobalHotkey),
         ("Starting at sign-in can be switched on and off", StartAtSignIn)
     ];
@@ -114,9 +117,8 @@ internal static class Tests
 
     private static async Task BindGroups(Session app)
     {
-        app.Host.SummonGroup([app.Folder("groups/a"), app.Folder("groups/b")], WorkspaceLayoutKind.Horizontal);
-        app.Host.SummonGroup([app.Folder("groups/c"), app.Folder("groups/d")], WorkspaceLayoutKind.Horizontal);
-        await SettleAsync();
+        await app.GatherAsync(PaneLayout.Columns(2), app.Folder("groups/a"), app.Folder("groups/b"));
+        await app.GatherAsync(PaneLayout.Columns(2), app.Folder("groups/c"), app.Folder("groups/d"));
         var groups = app.Host.Windows.OfType<GroupWindow>().ToList();
         Check(groups.Count == 2, $"There are {groups.Count} groups.");
         app.Host.ToggleBind(groups[0].Id);
@@ -155,8 +157,7 @@ internal static class Tests
         one.WindowState = WindowState.Maximized;
         await SettleAsync();
         await SettleAsync();
-        app.Host.SummonGroup([app.Folder("maximized/one"), app.Folder("maximized/two")], WorkspaceLayoutKind.Horizontal);
-        await SettleAsync();
+        await app.GatherAsync(PaneLayout.Columns(2), app.Folder("maximized/one"), app.Folder("maximized/two"));
         app.Host.DetachGroup(app.Group!.Id);
         await SettleAsync();
         await SettleAsync();
@@ -499,8 +500,7 @@ internal static class Tests
 
     private static async Task DragSplitter(Session app)
     {
-        app.Host.SummonGroup([app.Folder("split/a"), app.Folder("split/b")], WorkspaceLayoutKind.Horizontal);
-        await SettleAsync();
+        await app.GatherAsync(PaneLayout.Columns(2), app.Folder("split/a"), app.Folder("split/b"));
         var splitter = app.Group!.GetVisualDescendants().OfType<PaneSplitter>().Single();
         var at = CenterOf(splitter);
         var pane = app.Group!.GetVisualDescendants().OfType<FolderPane>().First();
@@ -513,10 +513,10 @@ internal static class Tests
         Check(Math.Abs(pane.Bounds.Width - after) < 2, $"Built again, the pane is {pane.Bounds.Width:F0} wide instead of {after:F0}.");
     }
 
-    private static async Task RecordMacro(Session app)
+    private static async Task RecordPreset(Session app)
     {
-        var alone = app.Folder("macro/alone", "0");
-        var start = await app.OpenAsync(app.Folder("macro/start", "1"), 40, 40, 460);
+        var alone = app.Folder("preset/alone", "0");
+        var start = await app.OpenAsync(app.Folder("preset/start", "1"), 40, 40, 460);
         // Wide enough for the new button at any scaling; it hides when the title bar is full.
         start.ShowAt(start.ReadBounds() with { Width = (int)(460 * start.DesktopScaling) });
         await SettleAsync();
@@ -524,37 +524,37 @@ internal static class Tests
         await ClickAsync(start, "RecordButton");
         await WaitAsync(() => app.Host.IsRecording, "recording to start");
         await app.OpenAsync(alone, 560, 420, 420, 300);
-        await app.OpenAsync(app.Folder("macro/other", "2"), 480, 60, 460, 340);
+        await app.OpenAsync(app.Folder("preset/other", "2"), 480, 60, 460, 340);
         var group = await BindAsync(app, app.Folders.Single(f => f.IsActive), start);
         app.Host.CancelBind();
         group.ShowAt(new WindowBounds(60, 230, 700, 420));
         await SettleAsync();
         var place = group.ReadBounds();
         await ClickAsync(group, "RecordButton");
-        Check(app.Host.Buttons is [{ Items.Count: 2 }], $"Recorded {app.Host.Buttons.Sum(b => b.Items.Count)} windows.");
-        await app.ScreenshotAsync("macro");
+        Check(app.Host.Presets is [{ Items.Count: 2 }], $"Recorded {app.Host.Presets.Sum(b => b.Items.Count)} windows.");
+        await app.ScreenshotAsync("preset");
 
-        // Back to one window, then call everything with one click.
-        app.Host.DetachGroup(group.Id);
+        // The first press takes back what was just done.
+        await ClickAsync(group, "PresetButton");
+        await WaitAsync(() => app.Group is null && app.Folders.Count() == 1, "only the first window to remain");
         await SettleAsync();
-        foreach (var extra in app.Folders.Where(f => f.Id != start.Id).ToList())
-            extra.Close();
-        await SettleAsync();
-        var only = app.Folders.Single();
-        await ClickAsync(only, "MacroButton");
+        CheckHome();
+
+        await ClickAsync(app.Folders.Single(), "PresetButton");
         await WaitAsync(() => app.Group is not null && app.Folders.Count() == 1, "the group and the folder beside it");
         await SettleAsync();
         Check(app.Group!.ReadBounds() == place, $"The group was at {place} and came to {app.Group.ReadBounds()}.");
 
-        await app.Host.Windows.OfType<GroupWindow>().Single().ActivateAsync();
-        await ClickAsync(app.Group!, "MacroButton");
-        await WaitAsync(() => app.Group is null && app.Folders.Count() == 1, "only the first window to remain");
+        await app.Group!.ActivateAsync();
+        await ClickAsync(app.Group!, "PresetButton");
+        await WaitAsync(() => app.Group is null && app.Folders.Count() == 1, "only the first window to remain again");
         await SettleAsync();
-        Check(app.Folders.Single().Id == start.Id && app.Folders.Single().ReadBounds() == home, $"It was at {home} and is now at {app.Folders.Single().ReadBounds()}.");
-        app.Host.DeleteButton(app.Host.Buttons[0].Id);
+        CheckHome();
+
+        void CheckHome() => Check(app.Folders.Single().Id == start.Id && app.Folders.Single().ReadBounds() == home, $"It was at {home} and is now at {app.Folders.Single().ReadBounds()}.");
     }
 
-    private static async Task MacroAfterChanges(Session app)
+    private static async Task PresetAfterChanges(Session app)
     {
         var (a, b, gone) = (app.Folder("odd/a"), app.Folder("odd/b"), app.Folder("odd/gone"));
         var stranger = await app.OpenAsync(app.Folder("odd/stranger"), 540, 60, 460);
@@ -565,7 +565,7 @@ internal static class Tests
         app.Host.CancelBind();
         await app.OpenAsync(gone, 500, 420, 420, 300);
         app.Host.ToggleRecording(stranger);
-        var macro = app.Host.Buttons.Single().Id;
+        var preset = app.Host.Presets.Single().Id;
 
         // Take one folder into another group, and delete one.
         app.Host.DetachGroup(app.Group!.Id);
@@ -576,15 +576,16 @@ internal static class Tests
         await BindAsync(app, app.Folders.Single(f => f.Id == first.Id), app.Folders.Single(f => f.Id == stranger.Id));
         app.Host.CancelBind();
 
-        app.Host.Play(macro);
+        app.Host.Press(preset);
         await WaitAsync(() => app.Group is { } g && Shows(g, a, b), "the group of the button");
         await SettleAsync();
         Check(app.Folders.Any(f => f.Id == stranger.Id), "The folder that lost its partner is gone.");
-        app.Host.Play(macro, app.Group!.Id);
-        await WaitAsync(() => app.Group is null, "the group to be sent back");
+        app.Host.Press(preset, app.Group!.Id);
+        // The group that had to give a folder away gets it back.
+        await WaitAsync(() => app.Group is { } g && Shows(g, a, DirectoryOf(stranger.Pane)), "the other group to be whole again");
         await SettleAsync();
         var left = string.Join(", ", app.Folders.Select(f => PathResolver.NameOf(DirectoryOf(f.Pane))).Order());
-        Check(left == "a, b, stranger", $"Left open: {left}.");
+        Check(left == "b", $"Left open: {left}.");
 
         static bool Shows(GroupWindow group, params string[] directories) =>
             group.GetVisualDescendants().OfType<FolderPane>().Select(DirectoryOf).ToHashSet().SetEquals(directories);
@@ -599,12 +600,11 @@ internal static class Tests
     private static async Task Settings(Session app)
     {
         var dirs = new[] { app.Folder("settings/a", "1"), app.Folder("settings/b", "2") };
-        app.Host.SummonGroup(dirs, WorkspaceLayoutKind.Horizontal);
-        await SettleAsync();
+        await app.GatherAsync(PaneLayout.Columns(2), dirs);
         var panel = await OpenSettingsAsync(app.Group!);
         await app.ScreenshotAsync("settings");
-        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "LayoutStacked")));
-        await WaitAsync(() => app.Group!.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "PaneGrid").RowDefinitions.Count == 3, "the panes to be stacked");
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "ShapeStacked")));
+        await WaitAsync(() => PlaceOf(app.Group!, dirs[1]) is { X: 0, Y: > 0.4 }, "the panes to be stacked");
 
         await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "BackgroundSolid")));
         Check(!Find<Slider>(panel, "OpacitySlider").IsEnabled, "The slider still works for a solid background.");
@@ -613,26 +613,173 @@ internal static class Tests
         await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "ThemeSystem")));
         await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "BackgroundBlur")));
 
-        Find<TextBox>(panel, "PresetNameBox").Text = "Pair";
+        Find<TextBox>(panel, "NewPresetNameBox").Text = "Pair";
         await Input.ClickAsync(CenterOf(Find<Button>(panel, "SavePresetButton")));
         await SettleAsync();
         Check(app.Group!.Title!.StartsWith("Pair (2 panes)", StringComparison.Ordinal), $"The title is '{app.Group.Title}'.");
 
-        app.Host.DetachGroup(app.Group.Id);
+        // The first press after saving already sends the folders home, the next one calls them.
+        await ClickAsync(app.Group!, "PresetButton");
+        await WaitAsync(() => app.Group is null && app.Folders.Count() == 2, "the folders to go home");
         await SettleAsync();
-        await ClickAsync(app.Folders.Single(f => f.IsActive), "MacroButton");
+        await ClickAsync(app.Folders.Single(f => f.IsActive), "PresetButton");
         await WaitAsync(() => app.Group is { IsVisible: true } && !app.Folders.Any(), "the preset to gather its folders");
         panel = await OpenSettingsAsync(app.Group!);
-        await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeleteMacroButton")));
-        await WaitAsync(() => app.Host.Buttons.Count == 0, "the preset to be deleted");
+        await app.ScreenshotAsync("settings-preset");
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeletePresetButton")));
+        await WaitAsync(() => app.Host.Presets.Count == 0, "the preset to be deleted");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
         await WaitAsync(() => !Find<Button>(app.Group!, "RecordButton").IsVisible, "the record button to leave the title bar");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
-        await Input.ClickAsync(CenterOf(Find<Button>(panel, "ManageHotkeysButton")));
-        await WaitAsync(() => app.Group!.OwnedWindows.OfType<HotkeyWindow>().Any(), "the hotkey window");
+    }
+
+    /// <summary>Where a folder is inside the group, from 0 to 1.</summary>
+    private static PaneRect? PlaceOf(GroupWindow group, string directory)
+    {
+        var body = Find<Panel>(group, "Panes");
+        var pane = body.GetVisualDescendants().OfType<FolderPane>().FirstOrDefault(p => DirectoryOf(p) == directory);
+        return pane?.TranslatePoint(default, body) is { } corner
+            ? new PaneRect(corner.X / body.Bounds.Width, corner.Y / body.Bounds.Height, pane.Bounds.Width / body.Bounds.Width, pane.Bounds.Height / body.Bounds.Height)
+            : null;
+    }
+
+    private static bool IsNear(PaneRect? actual, double x, double y, double width, double height) =>
+        actual is { } a && Math.Abs(a.X - x) < 0.03 && Math.Abs(a.Y - y) < 0.03 && Math.Abs(a.Width - width) < 0.03 && Math.Abs(a.Height - height) < 0.03;
+
+    private static PixelPoint At(Window window, double x, double y) => window.PointToScreen(new Point(window.ClientSize.Width * x, window.ClientSize.Height * y));
+
+    private static async Task BindOnSides(Session app)
+    {
+        var dirs = new[] { "wide", "narrow", "below", "over" }.Select(n => app.Folder($"sides/{n}", n)).ToArray();
+        var wide = await app.OpenAsync(dirs[0], 40, 40, 560, 420);
+        var narrow = await app.OpenAsync(dirs[1], 640, 40, 420, 420);
+        await ClickAsync(narrow, "BindButton");
+        await WaitAsync(() => app.Host.IsBinding, "binding to start");
+
+        // The part that the folder would get lights up under the mouse, before anything is clicked.
+        await Input.HoverAsync(At(wide, 0.85, 0.5));
+        var hint = Find<Border>(wide, "DropHintArea");
+        await WaitAsync(() => hint.IsEffectivelyVisible && hint.Width < wide.ClientSize.Width * 0.55 && Canvas.GetLeft(hint) > wide.ClientSize.Width * 0.4, "the right half to light up");
+        await app.ScreenshotAsync("hint-right");
+        await Input.HoverAsync(At(wide, 0.5, 0.92));
+        await WaitAsync(() => Canvas.GetTop(hint) > wide.ClientSize.Height * 0.4 && hint.Width > wide.ClientSize.Width * 0.9, "the lower half to light up");
+        await Input.HoverAsync(At(wide, 0.5, 0.52));
+        await WaitAsync(() => hint.Height > wide.ClientSize.Height * 0.7 && hint.Width > wide.ClientSize.Width * 0.9, "the whole window to light up");
+        await Input.ClickAsync(At(wide, 0.85, 0.5));
+        await WaitAsync(() => app.Group is { IsVisible: true }, "the group");
+        app.Host.CancelBind();
         await SettleAsync();
-        await app.ScreenshotAsync("hotkeys");
-        app.Group!.OwnedWindows.Single().Close();
+        Check(IsNear(PlaceOf(app.Group!, dirs[1]), 0.5, 0, 0.5, 1), $"The folder is at {PlaceOf(app.Group!, dirs[1])} instead of on the right.");
+
+        // Beside one pane of the group, then beside all of them.
+        foreach (var (dir, x, y) in new[] { (dirs[2], 0.75, 0.85), (dirs[3], 0.5, 0.1) })
+        {
+            var next = await app.OpenAsync(dir, 900, 480, 460, 320);
+            await ClickAsync(next, "BindButton");
+            await WaitAsync(() => app.Host.CanBePicked(app.Group!), "binding to start");
+            var target = dir == dirs[3] ? Find<Panel>(app.Group!, "Panes").PointToScreen(new Point(200, 8)) : At(app.Group!, x, y);
+            await Input.HoverAsync(target);
+            await app.ScreenshotAsync($"hint-{PathResolver.NameOf(dir)}");
+            await Input.ClickAsync(target);
+            await WaitAsync(() => !app.Folders.Any(), "the folder to join");
+            app.Host.CancelBind();
+            await SettleAsync();
+        }
+
+        await app.ScreenshotAsync("shape");
+        Check(IsNear(PlaceOf(app.Group!, dirs[3]), 0, 0, 1, 0.5) && IsNear(PlaceOf(app.Group!, dirs[0]), 0, 0.5, 0.5, 0.5) &&
+              IsNear(PlaceOf(app.Group!, dirs[1]), 0.5, 0.5, 0.5, 0.25) && IsNear(PlaceOf(app.Group!, dirs[2]), 0.5, 0.75, 0.5, 0.25),
+            $"Places: {string.Join(" ", dirs.Select(d => PlaceOf(app.Group!, d)))}");
+
+        // Each bar moves only the parts beside it.
+        var bars = app.Group!.GetVisualDescendants().OfType<PaneSplitter>().ToList();
+        Check(bars.Count == 3, $"There are {bars.Count} bars.");
+        var low = bars.MaxBy(b => b.PointToScreen(default).Y)!;
+        await Input.DragAsync(CenterOf(low), CenterOf(low) + new PixelPoint(0, -60));
+        Check(IsNear(PlaceOf(app.Group!, dirs[0]), 0, 0.5, 0.5, 0.5) && PlaceOf(app.Group!, dirs[2])!.Value.Height > 0.3, "The bar moved the wrong part.");
+        await ClickAsync(Find<Panel>(app.Group!, "Panes").GetVisualDescendants().OfType<FolderPane>().Single(p => DirectoryOf(p) == dirs[3]), "DetachPaneButton");
+        await WaitAsync(() => app.Folders.Count() == 1, "one folder to leave");
+        await SettleAsync();
+        Check(IsNear(PlaceOf(app.Group!, dirs[0]), 0, 0, 0.5, 1), "The others do not use the free room.");
+    }
+
+    private static async Task PresetKeys(Session app)
+    {
+        var (a, b) = (app.Folder("keys/a", "1"), app.Folder("keys/b", "2"));
+        var first = await app.OpenAsync(a, 60, 60, 460);
+        var home = first.ReadBounds();
+        var other = await app.OpenAsync(app.Folder("keys/other"), 640, 60, 560, 600);
+        var preset = app.Host.Workspace.SavePreset("Both", [new PresetItem { Directories = [a, b], Shape = PaneLayout.Rows(2) }]);
+        const KeyModifiers held = KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift;
+
+        // Give it a key with the real keyboard. One that programs need is only taken on request.
+        var panel = await OpenSettingsAsync(other);
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "KeyBox")));
+        await Input.PressAsync(Key.C, KeyModifiers.Control);
+        await WaitAsync(() => Find<Button>(panel, "UseAnywayButton").IsVisible, "the warning about Ctrl+C");
+        Check(preset.Key is null, "Ctrl+C was taken without asking.");
+        await app.ScreenshotAsync("key-warning");
+        await Input.ClickAsync(CenterOf(Find<Button>(panel, "KeyBox")));
+        await Input.PressAsync(Key.F9, held);
+        await WaitAsync(() => preset.Key == new Shortcut(7, 0x78), "the key to be saved");
+        Check(!Find<Button>(panel, "UseAnywayButton").IsVisible, "The warning is still there.");
+        var second = app.Host.Workspace.SavePreset("Second", [new PresetItem { Directories = [a] }]);
+        Check(app.Host.SetKey(second, preset.Key).Reason?.Contains("'Both'") == true, "Two presets got the same key.");
+        other.HideSettings();
+        await SettleAsync();
+        other.Activate();
+        await SettleAsync();
+
+        // Call, and send home.
+        await Input.PressAsync(Key.F9, held);
+        await WaitAsync(() => app.Group is { IsActive: true }, "the folders to come");
+        await SettleAsync();
+        await Input.PressAsync(Key.F9, held);
+        await WaitAsync(() => app.Group is null, "the folders to go home");
+        await SettleAsync();
+        Check(app.Folders.Count() == 2 && app.Folders.Single(f => f.Id == first.Id).ReadBounds() == home, "Not everything is as it was.");
+
+        // While something else is in front, the key only brings the folders back and leaves them as they are.
+        await Input.PressAsync(Key.F9, held);
+        await WaitAsync(() => app.Group is { IsActive: true }, "the folders to come again");
+        await SettleAsync();
+        app.Group!.ShowAt(app.Group.ReadBounds() with { X = 130, Y = 90 });
+        await SettleAsync();
+        var moved = app.Group.ReadBounds();
+        await Input.ClickAsync(At(other, 0.44, 0.025));
+        await WaitAsync(() => !app.Group!.IsActive, "the other window to come to the front");
+        await SettleAsync();
+        await Input.PressAsync(Key.F9, held);
+        await WaitAsync(() => app.Group is { IsActive: true }, "the folders to come to the front");
+        Check(app.Group!.ReadBounds() == moved, "They were moved.");
+    }
+
+    private static async Task Remember(Session app)
+    {
+        var (a, b, c) = (app.Folder("again/a"), app.Folder("again/b"), app.Folder("again/c"));
+        var home = (await app.OpenAsync(a, 70, 90, 480)).ReadBounds();
+        var group = await app.GatherAsync(PaneLayout.Rows(2), a, b);
+        group.ShowAt(new WindowBounds(300, 160, 640, 520));
+        await app.OpenAsync(c, 60, 400, 460, 300);
+        await SettleAsync();
+        var place = app.Group!.ReadBounds();
+        app.Host.SaveState();
+
+        // What the next start reads. Two running apps would fight over the tray and the keys.
+        var again = WorkspaceCoordinator.FromState(WorkspaceStorage.Load());
+        var saved = again.ActiveGroups.Single();
+        Check(saved.GroupBounds == place && saved.Shape.ToString() == PaneLayout.Rows(2).ToString(), "The group would come back differently.");
+        Check(again.Windows.Count == 3 && again.Windows.Single(w => w.Directory == a).DetachedBounds == home, "The way home would be lost.");
+
+        // Started into the tray, nothing appears until a window is asked for.
+        var workspace = app.Host.Workspace;
+        foreach (var window in app.Host.Windows.ToList())
+            window.Close();
+        await WaitAsync(() => app.Host.Windows.Count == 0, "all windows to close");
+        workspace.PutToSleep();
+        app.Host.SummonDirectory(c);
+        await SettleAsync();
+        Check(app.Folders.Count() == 1, "Closed windows came back.");
     }
 
     private static async Task<Visual> OpenSettingsAsync(GlassWindow window)

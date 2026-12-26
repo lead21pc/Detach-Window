@@ -3,15 +3,21 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace FolderWorkspace.UI;
 
-/// <summary>The bar between two panes. Neither side can be dragged below 15 % of what the two share.</summary>
+/// <summary>
+/// The bar between two parts of a group. It moves these two only, and neither below 15 % of what they share. Close to being in
+/// line with another bar it snaps to it.
+/// </summary>
 public sealed class PaneSplitter : Border
 {
+    private const double SnapDistance = 7;
+
     private readonly Orientation _orientation;
     private readonly int _index;
-    private (double Axis, double Before, double After, double Stars)? _drag;
+    private (double Axis, double Start, double Before, double After, double Stars, double[] Others)? _drag;
 
     public PaneSplitter(Orientation orientation, int index)
     {
@@ -39,8 +45,12 @@ public sealed class PaneSplitter : Border
         var stars = _orientation == Orientation.Vertical
             ? grid.ColumnDefinitions[_index - 1].Width.Value + grid.ColumnDefinitions[_index + 1].Width.Value
             : grid.RowDefinitions[_index - 1].Height.Value + grid.RowDefinitions[_index + 1].Height.Value;
+        var others = this.FindAncestorOfType<GroupWindow>()?.GetVisualDescendants().OfType<PaneSplitter>()
+            .Where(bar => bar != this && bar._orientation == _orientation)
+            .Select(bar => bar.TranslatePoint(default, grid))
+            .OfType<Point>().Select(Axis).ToArray() ?? [];
 
-        _drag = (Axis(e.GetPosition(grid)), before, after, stars);
+        _drag = (Axis(e.GetPosition(grid)), Axis(Bounds.Position) - before, before, after, stars, others);
         e.Pointer.Capture(this);
         e.Handled = true;
     }
@@ -53,9 +63,16 @@ public sealed class PaneSplitter : Border
 
         var total = drag.Before + drag.After;
         var least = Math.Min(total * 0.15, 140);
-        var size = Math.Clamp(drag.Before + Axis(e.GetPosition(grid)) - drag.Axis, least, total - least);
-        var stars = Math.Max(0.15, drag.Stars * size / total);
-        var rest = Math.Max(0.15, drag.Stars - stars);
+        var size = drag.Before + Axis(e.GetPosition(grid)) - drag.Axis;
+        foreach (var other in drag.Others)
+        {
+            if (Math.Abs(drag.Start + size - other) < SnapDistance)
+                size = other - drag.Start;
+        }
+
+        size = Math.Clamp(size, least, total - least);
+        var stars = drag.Stars * size / total;
+        var rest = drag.Stars - stars;
 
         if (_orientation == Orientation.Vertical)
         {

@@ -8,27 +8,29 @@ var tests = new (string Name, Func<Task> Run)[]
     ("DetachMember restores detached member and auto-dissolves when fewer than 2 remain", Sync(TestDetachMemberAndAutoDissolve)),
     ("Closing window in a group dissolves or shrinks group cleanly", Sync(TestCloseWindowInGroup)),
     ("SummonDirectory reuses existing window and reports owning group", Sync(TestSummonDirectoryReuse)),
-    ("SummonGroup uses Reuse & Gather and preserves DetachedBounds across group transfer", Sync(TestSummonGroupReuseAndGather)),
-    ("ComputeGridDimensions and splitter ratio clamping/reset behave accurately", Sync(TestGridDimensionsAndRatios)),
+    ("A preset gathers folders and sends every one back to its place and its group", Sync(TestCallGathersAndSendsHome)),
+    ("PaneLayout divides, grows and shrinks without holes", Sync(TestPaneLayout)),
+    ("Folders join on the side they are put to", Sync(TestJoin)),
+    ("A shortcut that programs or Windows need is pointed out", Sync(TestShortcuts)),
     ("WorkspaceStorage round-trip JSON and recovers from corrupted or invalid state", Sync(TestStorageRoundTripAndSanitize)),
-    ("MacroRecorder notes only what changed, and macros survive saving and damaged entries", Sync(TestMacros)),
+    ("WorkspaceSnapshot notes only what changed and knows the way back", Sync(TestSnapshot)),
     ("FileOperationService async enumerate, filter, sort, new folder, rename, copy, move, cycle guard", TestFileOperationsAsync),
     ("FolderWatcher debounces burst filesystem changes into single notification", TestFolderWatcherDebounceAsync),
-    ("ClearActiveSession resets windows/groups while preserving Theme, Presets, and Hotkeys", Sync(TestClearActiveSessionPreservesConfig)),
+    ("ClearActiveSession resets windows/groups while preserving Theme and Presets", Sync(TestClearActiveSessionPreservesConfig)),
     ("InterceptWinE defaults to false, persists across Storage round-trip, and survives ClearActiveSession", Sync(TestInterceptWinEPersistence)),
     ("StartupArgs parses --tray flag and optional target directory cleanly", Sync(TestStartupArgsParsing)),
     ("StartupShortcutService creates and removes .lnk shortcut in Startup folder without Registry", Sync(TestStartupShortcutService)),
     ("SingleInstanceGuard detects primary/secondary and delivers IPC StartupCommand", TestSingleInstanceGuardIpcAsync),
     ("BoundsClamper clamps off-screen and oversized windows into target monitor work area", Sync(TestBoundsClamper)),
     ("FileOperationService skips directory junctions during recursive copy instead of looping", TestJunctionSkipDuringCopyAsync),
-    ("WorkspaceStorage drops invalid 1-folder or duplicate-folder SavedPresets", Sync(TestPresetSanitization)),
+    ("Groups, macros and hotkeys of older versions become presets", Sync(TestOldSettings)),
     ("FolderWatcher concurrent Watch/Stop/file-write stress does not throw", TestFolderWatcherConcurrentStressAsync),
     ("SingleInstanceGuard scopes its pipe name by SessionId", Sync(TestSessionPipe)),
     ("WorkspaceStorage sets an unreadable state file aside instead of overwriting it", Sync(TestUnreadableStateIsBackedUp)),
     ("WorkspaceStorage waits for a briefly locked state file", TestBrieflyLockedStateIsLoadedAsync),
     ("Folder copy continues past a locked file and reports it", TestFolderCopyContinuesPastLockedFileAsync),
     ("Cross-volume folder move removes read-only sources and keeps incomplete ones", Sync(TestMoveDirectoryByCopy)),
-    ("SummonGroup keeps an already open group and restores presets in place", Sync(TestSummonGroupKeepsOpenGroup)),
+    ("A preset uses the group that is already open", Sync(TestCallReusesOpenGroup)),
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
@@ -95,16 +97,14 @@ static void TestAttachAndDetachGroupPreservesBounds()
     var w2 = c.CreateWindow(@"C:\Beta", b2);
     var w3 = c.CreateWindow(@"C:\Gamma", b3);
 
-    var attach = c.AttachWindows(new[] { w1.Id, w2.Id, w3.Id }, WorkspaceLayoutKind.AutoGrid, new WindowBounds(0, 0, 1920, 1040));
-    AssertEqual(3, attach.Group.MemberIds.Count, "Attached count");
-    AssertEqual(attach.Group.Id, w1.GroupId, "w1 GroupId");
+    var group = c.Attach([w1.Id, w2.Id, w3.Id], groupBounds: new WindowBounds(0, 0, 1920, 1040));
+    AssertEqual(3, group.MemberIds.Count, "Attached count");
+    AssertEqual(group.Id, w1.GroupId, "w1 GroupId");
     AssertEqual(b1, w1.DetachedBounds, "w1 DetachedBounds preserved on attach");
     AssertEqual(b2, w2.DetachedBounds, "w2 DetachedBounds preserved on attach");
     AssertEqual(b3, w3.DetachedBounds, "w3 DetachedBounds preserved on attach");
 
-    var detach = c.DetachGroup(attach.Group.Id);
-    AssertTrue(detach.GroupDissolved, "Group dissolved on DetachGroup");
-    AssertEqual(3, detach.RestoredWindows.Count, "All 3 windows restored");
+    c.DetachGroup(group.Id);
     AssertEqual(0, c.ActiveGroups.Count, "No active groups remain");
     AssertTrue(w1.GroupId is null && w2.GroupId is null && w3.GroupId is null, "All windows independent");
     AssertEqual(b1, w1.DetachedBounds, "w1 exact bounds after detach");
@@ -119,14 +119,14 @@ static void TestDetachedBoundsImmutableWhileAttached()
     var w1 = c.CreateWindow(@"C:\One", orig);
     var w2 = c.CreateWindow(@"C:\Two", new WindowBounds(900, 60, 800, 600));
 
-    var attach = c.AttachWindows(new[] { w1.Id, w2.Id }, WorkspaceLayoutKind.Horizontal);
+    var group = c.Attach([w1.Id, w2.Id]);
     AssertTrue(!c.UpdateDetachedBounds(w1.Id, new WindowBounds(10, 10, 400, 400)), "Must reject detached bounds update while attached");
     AssertEqual(orig, w1.DetachedBounds, "Original DetachedBounds unchanged");
 
-    c.UpdateGroupBounds(attach.Group.Id, new WindowBounds(200, 200, 1400, 900));
+    c.UpdateGroupBounds(group.Id, new WindowBounds(200, 200, 1400, 900));
     AssertEqual(orig, w1.DetachedBounds, "Group move/resize does not alter member DetachedBounds");
 
-    c.DetachGroup(attach.Group.Id);
+    c.DetachGroup(group.Id);
     var updated = new WindowBounds(111, 222, 850, 610);
     AssertTrue(c.UpdateDetachedBounds(w1.Id, updated), "Detached bounds update allowed once independent");
     AssertEqual(updated, w1.DetachedBounds, "Updated detached bounds");
@@ -142,17 +142,16 @@ static void TestDetachMemberAndAutoDissolve()
     var w2 = c.CreateWindow(@"C:\B", b2);
     var w3 = c.CreateWindow(@"C:\C", b3);
 
-    var attach = c.AttachWindows(new[] { w1.Id, w2.Id, w3.Id }, WorkspaceLayoutKind.AutoGrid);
+    var group = c.Attach([w1.Id, w2.Id, w3.Id]);
 
-    var step1 = c.DetachMember(attach.Group.Id, w2.Id);
-    AssertTrue(!step1.GroupDissolved, "Group stays alive with 2 members");
-    AssertEqual(1, step1.RestoredWindows.Count, "Only w2 restored");
-    AssertEqual(b2, step1.RestoredWindows[0].DetachedBounds, "w2 detached bounds intact");
-    AssertEqual(2, attach.Group.MemberIds.Count, "Group has 2 members left");
+    c.DetachMember(w2.Id);
+    AssertTrue(w2.GroupId is null && w1.GroupId == group.Id && w3.GroupId == group.Id, "Only w2 is free");
+    AssertEqual(b2, w2.DetachedBounds, "w2 detached bounds intact");
+    AssertEqual(2, group.MemberIds.Count, "Group has 2 members left");
+    AssertEqual(2, group.Shape.Count(), "And 2 panes");
 
-    var step2 = c.DetachMember(attach.Group.Id, w1.Id);
-    AssertTrue(step2.GroupDissolved, "Group dissolves when < 2 remain");
-    AssertEqual(2, step2.RestoredWindows.Count, "Both w1 and last member w3 restored");
+    c.DetachMember(w1.Id);
+    AssertTrue(w1.GroupId is null && w3.GroupId is null, "Both w1 and last member w3 restored");
     AssertEqual(b1, w1.DetachedBounds, "w1 bounds intact");
     AssertEqual(b3, w3.DetachedBounds, "w3 bounds intact");
     AssertEqual(0, c.ActiveGroups.Count, "No active groups remain");
@@ -165,10 +164,10 @@ static void TestCloseWindowInGroup()
     var w1 = c.CreateWindow(@"C:\A", b1);
     var w2 = c.CreateWindow(@"C:\B", new WindowBounds(80, 80, 700, 500));
 
-    c.AttachWindows(new[] { w1.Id, w2.Id }, WorkspaceLayoutKind.Horizontal);
-    var res = c.CloseWindow(w2.Id);
+    c.Attach([w1.Id, w2.Id]);
+    c.CloseWindow(w2.Id);
 
-    AssertTrue(res is not null && res.GroupDissolved, "Closing 2nd window dissolves group");
+    AssertEqual(0, c.ActiveGroups.Count, "Closing 2nd window dissolves group");
     AssertEqual(1, c.Windows.Count, "Only w1 remains");
     AssertTrue(w1.GroupId is null, "w1 returned to independent state");
     AssertEqual(b1, w1.DetachedBounds, "w1 keeps original detached bounds");
@@ -181,56 +180,154 @@ static void TestSummonDirectoryReuse()
     var w1 = c.CreateWindow(@"C:\Projects\App\", b1);
 
     var hit = c.SummonDirectory(OperatingSystem.IsWindows() ? @"c:\projects\app" : @"C:\Projects\App\");
-    AssertTrue(!hit.CreatedNew, "Existing directory window must be reused");
-    AssertEqual(w1.Id, hit.Window.Id, "Reused same WindowId");
-    AssertEqual(b1, hit.Window.DetachedBounds, "DetachedBounds preserved");
+    AssertEqual(w1.Id, hit.Id, "Reused same WindowId");
+    AssertEqual(b1, hit.DetachedBounds, "DetachedBounds preserved");
 
-    var miss = c.SummonDirectory(@"C:\Projects\Other");
-    AssertTrue(miss.CreatedNew, "New directory creates new window");
+    c.SummonDirectory(@"C:\Projects\Other");
     AssertEqual(2, c.Windows.Count, "Window count increased to 2");
 }
 
-static void TestSummonGroupReuseAndGather()
+static WindowBounds Somewhere() => new(100, 80, 900, 620);
+
+static PresetItem Group(PaneLayout shape, params string[] directories) => new() { Directories = directories.ToList(), Shape = shape };
+
+static void TestCallGathersAndSendsHome()
 {
     var c = new WorkspaceCoordinator();
     var bA = new WindowBounds(15, 25, 640, 480);
     var bB = new WindowBounds(700, 25, 640, 480);
+    var bG = new WindowBounds(40, 50, 1200, 700);
     var wA = c.CreateWindow(@"C:\Work\A", bA);
     var wB = c.CreateWindow(@"C:\Work\B", bB);
-    var oldGroup = c.AttachWindows(new[] { wA.Id, wB.Id }, WorkspaceLayoutKind.Horizontal);
+    var wAlone = c.CreateWindow(@"C:\Work\Alone", bA);
+    var oldGroup = c.Attach([wA.Id, wB.Id], PaneLayout.Rows(2), bG);
 
-    // Summon group [A, C]: A is gathered from oldGroup (causing oldGroup to dissolve, leaving B independent),
-    // and C is newly created.
-    var summoned = c.SummonGroup(new[] { @"C:\Work\A", @"C:\Work\C" }, WorkspaceLayoutKind.Vertical);
-    AssertEqual(2, summoned.Group.MemberIds.Count, "New group has 2 members");
-    AssertTrue(summoned.DissolvedOtherGroupIds.Contains(oldGroup.Group.Id), "Old group dissolved when reduced to 1");
-    AssertTrue(wB.GroupId is null, "wB returned to independent state");
-    AssertEqual(bB, wB.DetachedBounds, "wB keeps its DetachedBounds");
-    AssertEqual(bA, wA.DetachedBounds, "wA keeps its DetachedBounds after transfer");
-    AssertEqual(summoned.Group.Id, wA.GroupId, "wA now belongs to new group");
+    var place = new WindowBounds(5, 6, 700, 500);
+    var preset = c.SavePreset("Job", [Group(PaneLayout.Columns(2), @"C:\Work\A", @"C:\Work\C"), new PresetItem { Directories = [@"C:\Work\Alone"], Bounds = place }]);
+    var called = c.Call(preset, Somewhere, Somewhere);
+    AssertEqual(2, called.Windows.Count, "A group and a folder were called");
+    AssertEqual(called.Windows[0], wA.GroupId, "wA was taken from the old group");
+    AssertTrue(wB.GroupId is null, "wB is left alone and therefore free");
+    AssertEqual(bA, wA.DetachedBounds, "wA keeps its DetachedBounds");
+    AssertEqual(place, wAlone.DetachedBounds, "The single folder came to its place");
+    AssertEqual(4, c.Windows.Count, "Only C was opened");
+    AssertTrue(c.FindShown(preset) is not null, "The preset is recognised on screen");
+
+    // Called again after a part was closed: the way home stays the first one.
+    c.CloseWindow(c.Windows.Single(w => w.Directory.EndsWith('C')).Id);
+    called = c.Call(preset, Somewhere, Somewhere);
+
+    c.TakeBack(called);
+    AssertEqual(3, c.Windows.Count, "C is closed again");
+    AssertEqual(bA, wAlone.DetachedBounds, "The single folder is back in its place");
+    AssertTrue(c.ActiveGroups is [var again] && again.Id == oldGroup.Id && again.MemberIds.SequenceEqual([wA.Id, wB.Id]), "The old group is whole again");
+    AssertEqual(bG, c.ActiveGroups[0].GroupBounds, "In its old place");
+    AssertEqual(PaneLayout.Rows(2).ToString(), c.ActiveGroups[0].Shape.ToString(), "And its old shape");
+    AssertTrue(c.FindCalled(preset.Id) is null, "Nothing is called any more");
 }
 
-static void TestGridDimensionsAndRatios()
+static void TestPaneLayout()
 {
-    AssertEqual(new GridDimensions(2, 1), WorkspaceCoordinator.ComputeGridDimensions(WorkspaceLayoutKind.AutoGrid, 2), "2 AutoGrid");
-    AssertEqual(new GridDimensions(2, 2), WorkspaceCoordinator.ComputeGridDimensions(WorkspaceLayoutKind.AutoGrid, 3), "3 AutoGrid");
-    AssertEqual(new GridDimensions(2, 2), WorkspaceCoordinator.ComputeGridDimensions(WorkspaceLayoutKind.AutoGrid, 4), "4 AutoGrid");
-    AssertEqual(new GridDimensions(3, 2), WorkspaceCoordinator.ComputeGridDimensions(WorkspaceLayoutKind.AutoGrid, 5), "5 AutoGrid");
-    AssertEqual(new GridDimensions(4, 1), WorkspaceCoordinator.ComputeGridDimensions(WorkspaceLayoutKind.Horizontal, 4), "4 Horizontal");
-    AssertEqual(new GridDimensions(1, 4), WorkspaceCoordinator.ComputeGridDimensions(WorkspaceLayoutKind.Vertical, 4), "4 Vertical");
+    static string Look(PaneLayout layout) => string.Join(" ", layout.Places().Select(p => FormattableString.Invariant($"{p.X:0.##},{p.Y:0.##},{p.Width:0.##},{p.Height:0.##}")));
 
+    AssertEqual("0,0,1,1", Look(PaneLayout.Auto(1)), "1 folder");
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.Auto(2)), "2 folders");
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,0.5 0.5,0.5,0.5,0.5", Look(PaneLayout.Auto(3)), "3 folders, no hole");
+    for (var count = 1; count <= 12; count++)
+    {
+        foreach (var choice in PaneLayout.Choices(count).Select(c => c.Layout).Append(PaneLayout.Auto(count)))
+        {
+            AssertEqual(count, choice.Count(), $"Panes of {choice}");
+            AssertTrue(Math.Abs(choice.Places().Sum(p => p.Width * p.Height) - 1) < 0.001, $"{choice} fills the window");
+        }
+    }
+
+    // One pane gives up half; the others do not move.
+    var (layout, first) = PaneLayout.Columns(2).Insert(new PaneLayout(), Side.Top, 1);
+    AssertEqual(1, first, "The new pane comes before the one it is on top of");
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,0.5 0.5,0.5,0.5,0.5", Look(layout), "Divided pane");
+    (layout, first) = layout.Insert(new PaneLayout(), Side.Left, 0);
+    AssertEqual("0,0,0.25,1 0.25,0,0.25,1 0.5,0,0.5,0.5 0.5,0.5,0.5,0.5", Look(layout), "Beside a pane in the same direction");
+    AssertEqual(3, layout.Parts.Count, "No needless levels");
+    (layout, first) = layout.Insert(PaneLayout.Columns(2), Side.Bottom, null);
+    AssertEqual(4, first, "Below everything");
+    AssertEqual("0,0.5,0.5,0.5 0.5,0.5,0.5,0.5", string.Join(" ", Look(layout).Split(' ')[4..]), "Another group gets the lower half");
+    AssertEqual("0,0,0.33,1 0.33,0,0.33,1 0.67,0,0.33,1", Look(PaneLayout.Columns(2).Insert(new PaneLayout(), Side.Right, null).Layout), "One more in a row of equals");
+
+    // Taking panes out leaves neither holes nor levels behind.
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.Auto(3).Remove(2)), "Two left");
+    AssertEqual("0,0,0.5,0.5 0.5,0,0.5,0.5 0,0.5,1,0.5", Look(PaneLayout.Auto(4).Remove(3)), "The last row fills up");
+
+    var sized = PaneLayout.Columns(2);
+    sized.SetSizes([0.01, 3]);
+    AssertEqual(PaneLayout.MinSize, sized.Parts[0].Size, "A pane never disappears");
+    AssertTrue(sized.HasShapeOf(PaneLayout.Columns(2)) && sized.ToString() != PaneLayout.Columns(2).ToString(), "Same shape, other sizes");
+    AssertEqual(PaneLayout.Columns(2).ToString(), sized.Even().ToString(), "Equal again");
+    AssertEqual(PaneLayout.Auto(3).ToString(), PaneLayout.For(3, sized).ToString(), "A layout for another number is replaced");
+
+    // Damaged settings must not hang or crash the app.
+    var damaged = new PaneLayout { Size = double.NaN, Parts = [new PaneLayout { Size = -4 }, null!, new PaneLayout { Parts = null! }] };
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.For(2, damaged)), "Repaired");
+}
+
+static void TestShortcuts()
+{
+    const uint both = Shortcut.Control | Shortcut.Alt;
+    AssertEqual("Ctrl+Alt+A", $"{new Shortcut(both, 'A')}", "Name");
+    AssertEqual("Win+Shift+Num 5", $"{new Shortcut(Shortcut.Windows | Shortcut.Shift, 0x65)}", "Name of a key on the number pad");
+    foreach (var (shortcut, verdict) in new (Shortcut, ShortcutVerdict)[]
+    {
+        (new(both, 'A'), ShortcutVerdict.Fine),
+        (new(both, 0x70), ShortcutVerdict.Fine),
+        (new(0, 'A'), ShortcutVerdict.Impossible),
+        (new(Shortcut.Shift, 'A'), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Control, 'C'), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Control, 'J'), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Alt, 0x73), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Windows, 'E'), ShortcutVerdict.Doubtful),
+        (new(0, 0x74), ShortcutVerdict.Doubtful)
+    })
+    {
+        var (actual, reason) = shortcut.Judge();
+        AssertEqual(verdict, actual, $"{shortcut}");
+        AssertEqual(verdict != ShortcutVerdict.Fine, reason is not null, $"{shortcut} is explained");
+    }
+
+    AssertTrue(new Shortcut(Shortcut.Control, 'C').Judge().Reason!.Contains("copies"), "The reason names what is lost");
+    AssertTrue(new Shortcut(both, 'E').Judge('€') is (ShortcutVerdict.Doubtful, { } euro) && euro.Contains('€'), "A character typed with AltGr");
+}
+
+static void TestJoin()
+{
     var c = new WorkspaceCoordinator();
-    var w1 = c.CreateWindow(@"C:\1");
-    var w2 = c.CreateWindow(@"C:\2");
-    var g = c.AttachWindows(new[] { w1.Id, w2.Id }, WorkspaceLayoutKind.Horizontal).Group;
+    var windows = Enumerable.Range(1, 5).Select(i => c.CreateWindow($@"C:\{i}")).ToList();
+    var homes = windows.Select(w => w.DetachedBounds).ToList();
+    string Members(FolderGroupState g) => string.Join("", g.MemberIds.Select(id => windows.FindIndex(w => w.Id == id) + 1));
 
-    c.UpdateColumnRatios(g.Id, new[] { 0.02, 2.5 });
-    AssertEqual(WorkspaceCoordinator.MinRatio, g.ColumnRatios[0], "Min ratio clamped");
-    AssertEqual(2.5, g.ColumnRatios[1], "Valid ratio kept");
+    // 1 goes below 2: they share a new window, 2 on top.
+    AssertEqual(new PaneRect(0, 0.5, 1, 0.5), c.PreviewJoin(windows[0].Id, windows[1].Id, new(Side.Bottom)), "Preview of the lower half");
+    var group = c.Join(windows[0].Id, windows[1].Id, new(Side.Bottom), Somewhere);
+    AssertEqual("21", Members(group), "2 on top of 1");
+    AssertEqual(SplitKind.Rows, group.Shape.Split, "In rows");
 
-    c.ResetGroupRatios(g.Id);
-    AssertEqual(1.0, g.ColumnRatios[0], "Reset ratio 0");
-    AssertEqual(1.0, g.ColumnRatios[1], "Reset ratio 1");
+    // 3 goes right of 1 only; the group keeps its window.
+    var preview = c.PreviewJoin(windows[2].Id, group.Id, new(Side.Right, windows[0].Id));
+    AssertEqual(new PaneRect(0.5, 0.5, 0.5, 0.5), preview, "Preview of a quarter");
+    AssertEqual(group, c.Join(windows[2].Id, group.Id, new(Side.Right, windows[0].Id), Somewhere), "Same group");
+    AssertEqual("213", Members(group), "3 beside 1");
+
+    // Sizes made by the user stay when another folder simply joins.
+    group.Shape.SetSizes([3, 1]);
+    c.Join(group.Id, windows[3].Id, new(Side.Auto), Somewhere);
+    AssertEqual("2413", Members(group), "4 shares the largest pane");
+    AssertEqual(1.5, group.Shape.Parts[0].Size, "Sizes kept");
+
+    c.DetachGroup(group.Id);
+    AssertTrue(windows.Select(w => w.DetachedBounds).SequenceEqual(homes), "Everybody has the old place");
+    group = c.Join(windows[0].Id, windows[1].Id, new(Side.Auto), Somewhere);
+    c.Join(group.Id, windows[2].Id, new(Side.Auto), Somewhere);
+    AssertEqual("123", Members(group), "Without a side they join in the order of the clicks");
+    AssertEqual(PaneLayout.Auto(3).ToString(), group.Shape.ToString(), "And the app arranges them");
 }
 
 static void TestStorageRoundTripAndSanitize()
@@ -244,8 +341,11 @@ static void TestStorageRoundTripAndSanitize()
         var b1 = new WindowBounds(100, 120, 700, 500);
         var w1 = c.CreateWindow(@"C:\One", b1);
         var w2 = c.CreateWindow(@"C:\Two", new WindowBounds(850, 120, 700, 500));
-        c.AttachWindows(new[] { w1.Id, w2.Id }, WorkspaceLayoutKind.AutoGrid, name: "MainPair");
-        c.SavePreset("DevPair", WorkspaceLayoutKind.Horizontal, new[] { @"C:\One", @"C:\Two" });
+        var group = c.Attach([w1.Id, w2.Id], PaneLayout.Rows(2), name: "MainPair");
+        group.Shape.SetSizes([3, 1]);
+        var preset = c.SavePreset("DevPair", [Group(PaneLayout.Columns(2), @"C:\One", @"C:\Two")]);
+        preset.Key = new Shortcut(3, 0x44);
+        c.NoteCalled(new WorkspaceSnapshot(c).WayBack(preset.Id, [group.Id]));
 
         WorkspaceStorage.Save(c.ToPersistedState(), path);
         var loaded = WorkspaceStorage.Load(path);
@@ -256,7 +356,9 @@ static void TestStorageRoundTripAndSanitize()
         AssertEqual(2, loaded.Windows.Count, "Windows persisted");
         AssertEqual(1, loaded.ActiveGroups.Count, "Active group persisted");
         AssertEqual(b1, loaded.Windows[0].DetachedBounds, "DetachedBounds persisted");
-        AssertEqual(1, loaded.SavedPresets.Count, "Preset persisted");
+        AssertEqual(group.Shape.ToString(), loaded.ActiveGroups[0].Shape.ToString(), "Shape persisted");
+        AssertEqual(preset.Key, loaded.Presets!.Single().Key, "Preset and key persisted");
+        AssertEqual(group.Id, loaded.Called.Single().Windows.Single(), "The way home persisted");
 
         // Corrupt JSON must fall back cleanly instead of throwing.
         File.WriteAllText(path, "{ not valid json !!!");
@@ -269,38 +371,45 @@ static void TestStorageRoundTripAndSanitize()
     }
 }
 
-static void TestMacros()
+static void TestSnapshot()
 {
     var c = new WorkspaceCoordinator();
-    var first = c.CreateWindow(@"C:\One", new WindowBounds(0, 0, 700, 500));
+    var home = new WindowBounds(0, 0, 700, 500);
+    var first = c.CreateWindow(@"C:\One", home);
     var second = c.CreateWindow(@"C:\Two", new WindowBounds(50, 50, 700, 500));
     c.CreateWindow(@"C:\Untouched", new WindowBounds(90, 90, 700, 500));
 
-    var recorder = new MacroRecorder(c);
-    AssertEqual(0, recorder.ChangedWindows().Count, "Nothing was done yet");
-    c.AttachWindows(new[] { first.Id, second.Id }, WorkspaceLayoutKind.Horizontal);
+    var before = new WorkspaceSnapshot(c);
+    AssertEqual(0, before.ChangedWindows().Count, "Nothing was done yet");
+    c.Attach([first.Id, second.Id], PaneLayout.Rows(2));
     var place = new WindowBounds(10, 700, 600, 400);
     c.CreateWindow(@"C:\Three", place);
-    var items = recorder.ChangedWindows();
-    AssertEqual(2, items.Count, "One group and one window changed");
-    AssertEqual(2, items[0].Directories.Count, "The group holds both folders");
-    AssertEqual(WorkspaceLayoutKind.Horizontal, items[0].Layout, "Layout recorded");
-    AssertEqual(place, items[1].Bounds, "Place recorded");
+    var changed = before.ChangedWindows();
+    AssertEqual(2, changed.Count, "One group and one window changed");
+    AssertEqual(2, changed[0].Item.Directories.Count, "The group holds both folders");
+    AssertEqual(SplitKind.Rows, changed[0].Item.Shape.Split, "Shape recorded");
+    AssertEqual(place, changed[1].Item.Bounds, "Place recorded");
 
-    var macro = new SavedMacro { Name = "Work", Items = items };
-    c.AddMacro(macro);
-    c.AddMacro(new SavedMacro { Name = "Empty", Items = [new MacroItem { Directories = null! }, null!] });
+    // The first press already sends home what was just recorded.
+    var preset = c.SavePreset("Work", changed.Select(w => w.Item).ToList());
+    c.NoteCalled(before.WayBack(preset.Id, changed.Select(w => w.Id)));
+    c.TakeBack(c.FindCalled(preset.Id)!);
+    AssertTrue(c.ActiveGroups.Count == 0 && c.Windows.Count == 3, "Bound folders are apart and the new one is closed");
+    AssertEqual(home, first.DetachedBounds, "In the old place");
+
     c.HiddenTools.Add("RecordButton");
-    AssertTrue(c.Rename(macro.Id, " Render ") && !c.Rename(macro.Id, "  "), "Renames, but not to nothing");
+    AssertTrue(c.RenamePreset(preset.Id, " Render ") && !c.RenamePreset(preset.Id, "  "), "Renames, but not to nothing");
+    AssertEqual("Render (2)", c.UnusedName("Render"), "A name that is still free");
+    c.SavePreset("Empty", [new PresetItem { Directories = null! }, null!]);
 
-    var path = Path.Combine(Path.GetTempPath(), $"fw_macros_{Guid.NewGuid():N}.json");
+    var path = Path.Combine(Path.GetTempPath(), $"fw_presets_{Guid.NewGuid():N}.json");
     try
     {
         WorkspaceStorage.Save(c.ToPersistedState(), path);
         var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
-        AssertEqual(1, loaded.Macros.Count, "The macro without folders is dropped");
-        AssertEqual("Render", loaded.Macros[0].Name, "Name persisted");
-        AssertEqual(place, loaded.Macros[0].Items[1].Bounds, "Place persisted");
+        AssertEqual(1, loaded.Presets.Count, "The preset without folders is dropped");
+        AssertEqual("Render", loaded.Presets[0].Name, "Name persisted");
+        AssertEqual(place, loaded.Presets[0].Items[1].Bounds, "Place persisted");
         AssertTrue(loaded.HiddenTools.Contains("RecordButton"), "Hidden buttons persisted");
     }
     finally
@@ -401,24 +510,15 @@ static void TestClearActiveSessionPreservesConfig()
     var c = new WorkspaceCoordinator { Theme = "Dark", Glass = GlassKind.Clear, GlassOpacity = 0.4 };
     var w1 = c.CreateWindow(@"C:\One");
     var w2 = c.CreateWindow(@"C:\Two");
-    c.AttachWindows(new[] { w1.Id, w2.Id }, WorkspaceLayoutKind.Horizontal);
-    c.SavePreset("Work", WorkspaceLayoutKind.AutoGrid, new[] { @"C:\One", @"C:\Two" });
-    c.AddOrUpdateHotkey(new HotkeyBinding
-    {
-        Name = "Docs",
-        Modifiers = 3,
-        VirtualKey = 0x44,
-        Kind = HotkeyKind.SummonDirectory,
-        TargetDirectory = @"C:\Docs"
-    });
+    c.Attach([w1.Id, w2.Id]);
+    c.SavePreset("Work", [Group(PaneLayout.Auto(2), @"C:\One", @"C:\Two")]);
 
     c.ClearActiveSession();
 
     AssertEqual(0, c.Windows.Count, "Active windows cleared");
     AssertEqual(0, c.ActiveGroups.Count, "Active groups cleared");
     AssertEqual("Dark", c.Theme, "Theme preserved");
-    AssertEqual(1, c.SavedPresets.Count, "SavedPresets preserved");
-    AssertEqual(1, c.Hotkeys.Count, "Hotkeys preserved");
+    AssertEqual(1, c.Presets.Count, "Presets preserved");
 }
 
 static void TestInterceptWinEPersistence()
@@ -560,35 +660,44 @@ static async Task TestJunctionSkipDuringCopyAsync()
     }
 }
 
-static void TestPresetSanitization()
+static void TestOldSettings() => WithTempDirectory(root =>
 {
-    var tempDir = Path.Combine(Path.GetTempPath(), $"fw_preset_{Guid.NewGuid():N}");
-    Directory.CreateDirectory(tempDir);
-    try
-    {
-        var path = Path.Combine(tempDir, "state.json");
-        var rawJson = """
+    var path = Path.Combine(root, "state.json");
+    File.WriteAllText(path, """
         {
-          "Theme": "System",
+          "Theme": "Dark",
           "SavedPresets": [
-            { "Name": "OneDir", "Layout": "AutoGrid", "Directories": ["C:\\OnlyOne"] },
-            { "Name": "DupDir", "Layout": "AutoGrid", "Directories": ["/Same", "/Same/"] },
-            { "Name": "ValidPair", "Layout": "Horizontal", "Directories": ["/A", "/B", "/A/"] }
+            { "Id": "11111111-0000-0000-0000-000000000000", "Name": "OneDir", "Layout": "AutoGrid", "Directories": ["C:\\OnlyOne"] },
+            { "Id": "22222222-0000-0000-0000-000000000000", "Name": "DupDir", "Layout": "AutoGrid", "Directories": ["/Same", "/Same/"] },
+            { "Id": "33333333-0000-0000-0000-000000000000", "Name": "Pair", "Layout": "Vertical", "Directories": ["/A", "/B"], "ColumnRatios": [1.0], "RowRatios": [3.0, 1.0] }
+          ],
+          "Macros": [
+            { "Id": "44444444-0000-0000-0000-000000000000", "Name": "Cut", "Items": [
+              { "Directories": ["/A", "/B", "/C"], "Layout": "AutoGrid", "ColumnRatios": [1.0, 3.0], "RowRatios": [1.0, 1.0], "Bounds": { "X": 1, "Y": 2, "Width": 800, "Height": 600, "IsMaximized": false } },
+              { "Directories": ["/D"] } ] }
+          ],
+          "Hotkeys": [
+            { "Name": "Both", "Modifiers": 3, "VirtualKey": 65, "Kind": "SummonGroup", "TargetDirectories": ["/B", "/A"], "GroupLayout": "Horizontal" },
+            { "Name": "Docs", "Modifiers": 3, "VirtualKey": 66, "Kind": "SummonDirectory", "TargetDirectory": "/Docs", "TargetDirectories": [], "GroupLayout": "AutoGrid" }
           ]
         }
-        """;
-        File.WriteAllText(path, rawJson);
-        var loaded = WorkspaceStorage.Load(path);
-        AssertEqual(1, loaded.SavedPresets.Count, "Only valid >=2 distinct directory preset kept");
-        AssertEqual("ValidPair", loaded.SavedPresets[0].Name, "Kept preset name");
-        AssertEqual(2, loaded.SavedPresets[0].Directories.Count, "Deduplicated directories");
-        AssertEqual(!OperatingSystem.IsLinux(), WorkspaceCoordinator.PathsEqual("/Photos", "/photos"), "Only Linux tells names apart by case");
-    }
-    finally
-    {
-        Directory.Delete(tempDir, recursive: true);
-    }
-}
+        """);
+    var presets = WorkspaceStorage.Load(path).Presets!;
+    AssertEqual("Pair, Cut, Docs", string.Join(", ", presets.Select(p => p.Name)), "What became of the old settings");
+    AssertEqual("0.75", FormattableString.Invariant($"{presets[0].Items[0].Shape.Places()[0].Height:0.##}"), "The sizes of the old layout");
+    AssertEqual(new Shortcut(3, 65), presets[0].Key, "The hotkey of the same folders moved to the preset");
+    AssertTrue(presets[1].Items[0].Shape.Places() is [var a, var b, var last] && a.Width < b.Width && last.Width == 1, "A grid without the old hole");
+    AssertEqual(800, presets[1].Items[0].Bounds.Width, "Place kept");
+    AssertTrue(!presets[2].OnTitleBar && presets[2].Items[0].Directories.Count == 1, "A hotkey does not appear on the title bar by itself");
+
+    // Once saved in the new form, the old one is not read again.
+    var c = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
+    foreach (var preset in c.Presets.ToList())
+        c.DeletePreset(preset.Id);
+    WorkspaceStorage.Save(c.ToPersistedState(), path);
+    AssertEqual(0, WorkspaceStorage.Load(path).Presets!.Count, "Deleted presets do not come back");
+    AssertEqual(!OperatingSystem.IsLinux(), WorkspaceCoordinator.PathsEqual("/Photos", "/photos"), "Only Linux tells names apart by case");
+});
 
 static async Task TestFolderWatcherConcurrentStressAsync()
 {
@@ -672,7 +781,7 @@ static void WithTempDirectory(Action<string> body)
 static WorkspacePersistedState StateWithOnePreset()
 {
     var c = new WorkspaceCoordinator();
-    c.SavePreset("Work", WorkspaceLayoutKind.AutoGrid, new[] { @"C:\One", @"C:\Two" });
+    c.SavePreset("Work", [Group(PaneLayout.Auto(2), @"C:\One", @"C:\Two")]);
     return c.ToPersistedState();
 }
 
@@ -680,17 +789,17 @@ static void TestUnreadableStateIsBackedUp() => WithTempDirectory(root =>
 {
     var path = Path.Combine(root, "state.json");
     WorkspaceStorage.Save(StateWithOnePreset(), path);
-    var original = File.ReadAllText(path).Replace("AutoGrid", "SomeFutureLayout");
+    var original = File.ReadAllText(path).Replace("\"Columns\"", "\"SomeFutureLayout\"");
     File.WriteAllText(path, original);
 
     var loaded = WorkspaceStorage.Load(path);
-    AssertEqual(0, loaded.SavedPresets.Count, "Unreadable state falls back to empty");
+    AssertEqual(0, loaded.Presets!.Count, "Unreadable state falls back to empty");
     WorkspaceStorage.Save(loaded, path);
 
     var backups = Directory.GetFiles(root, "state.json.*.bak");
     AssertEqual(1, backups.Length, "One backup created");
     AssertEqual(original, File.ReadAllText(backups[0]), "Backup holds the original content");
-    AssertEqual(0, WorkspaceStorage.Load(path).SavedPresets.Count, "New state saved normally");
+    AssertEqual(0, WorkspaceStorage.Load(path).Presets!.Count, "New state saved normally");
     AssertEqual(1, Directory.GetFiles(root, "state.json.*.bak").Length, "Readable state creates no further backup");
 });
 
@@ -711,7 +820,7 @@ static async Task TestBrieflyLockedStateIsLoadedAsync()
         var loaded = WorkspaceStorage.Load(path);
         await release;
 
-        AssertEqual(1, loaded.SavedPresets.Count, "Preset survives a brief lock");
+        AssertEqual(1, loaded.Presets!.Count, "Preset survives a brief lock");
         AssertEqual(1, Directory.GetFiles(root).Length, "No backup needed");
     }
     finally
@@ -777,35 +886,28 @@ static void TestMoveDirectoryByCopy() => WithTempDirectory(root =>
     AssertTrue(errors.Any(e => e.Contains("was not deleted", StringComparison.Ordinal)), "User is told the source was kept");
 });
 
-static void TestSummonGroupKeepsOpenGroup()
+static void TestCallReusesOpenGroup()
 {
     var c = new WorkspaceCoordinator();
-    var dirs = new[] { @"C:\Work\A", @"C:\Work\B" };
+    var (a, b) = (c.CreateWindow(@"C:\Work\A"), c.CreateWindow(@"C:\Work\B"));
     var bounds = new WindowBounds(500, 300, 1000, 700);
-    var first = c.SummonGroup(dirs, WorkspaceLayoutKind.Horizontal, name: "Hotkey");
-    c.UpdateGroupBounds(first.Group.Id, bounds);
-    c.SetGroupLayout(first.Group.Id, WorkspaceLayoutKind.Vertical);
-    c.UpdateRowRatios(first.Group.Id, new[] { 1.6, 0.4 });
+    var group = c.Attach([a.Id, b.Id], PaneLayout.Rows(2), bounds);
 
     // An independent duplicate of a member folder must not pull the open group apart.
     c.CreateWindow(@"C:\Work\A");
 
-    var again = c.SummonGroup(dirs.Reverse().ToList(), WorkspaceLayoutKind.Horizontal, name: "Hotkey");
-    AssertEqual(first.Group.Id, again.Group.Id, "Same group reused");
-    AssertEqual(1, c.ActiveGroups.Count, "No second group");
-    AssertEqual(0, again.DissolvedOtherGroupIds.Count, "Nothing dissolved");
-    AssertEqual(0, again.NewlyCreatedWindowIds.Count, "No window created");
-    AssertEqual(bounds, again.Group.GroupBounds, "Bounds kept");
-    AssertEqual(WorkspaceLayoutKind.Vertical, again.Group.Layout, "Current layout kept");
-    AssertEqual(1.6, again.Group.RowRatios[0], "Current ratios kept");
-    AssertTrue(!again.LayoutReapplied, "Hotkey does not re-apply layout");
+    var shape = PaneLayout.Columns(2);
+    shape.SetSizes([1, 3]);
+    var called = c.Call(c.SavePreset("Pair", [Group(shape, @"C:\Work\B", @"C:\Work\A")]), Somewhere, Somewhere);
+    AssertTrue(c.ActiveGroups is [var only] && only == group && called.Windows is [var id] && id == group.Id, "Same group reused");
+    AssertEqual(3, c.Windows.Count, "No window created");
+    AssertEqual(bounds, group.GroupBounds, "A preset without a place leaves the group where it is");
+    AssertTrue(group.MemberIds.SequenceEqual([b.Id, a.Id]), "The folders are in the order of the preset");
+    AssertEqual(shape.ToString(), group.Shape.ToString(), "In its shape");
 
-    var preset = c.SummonGroup(dirs, WorkspaceLayoutKind.Horizontal, name: "Preset", columnRatios: new[] { 0.5, 1.5 }, rowRatios: new[] { 1.0 });
-    AssertEqual(first.Group.Id, preset.Group.Id, "Preset restored into the same group");
-    AssertTrue(preset.LayoutReapplied, "Preset re-applies layout");
-    AssertEqual(WorkspaceLayoutKind.Horizontal, preset.Group.Layout, "Preset layout applied");
-    AssertEqual(1.5, preset.Group.ColumnRatios[1], "Preset ratios applied");
-    AssertEqual(bounds, preset.Group.GroupBounds, "Bounds still kept");
+    // They belong together anyway, so sending them home means apart.
+    c.TakeBack(called);
+    AssertEqual(0, c.ActiveGroups.Count, "Apart");
 }
 
 static void TestListReconciler()

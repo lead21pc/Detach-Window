@@ -37,6 +37,17 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
         return window;
     }
 
+    /// <summary>Gathers folders into one window without leaving a preset behind.</summary>
+    public async Task<GroupWindow> GatherAsync(PaneLayout shape, params string[] directories)
+    {
+        var preset = Host.Workspace.SavePreset("Gathered", [new PresetItem { Directories = directories.ToList(), Shape = shape }]);
+        Host.Press(preset.Id);
+        var id = Host.Workspace.FindCalled(preset.Id)!.Windows[0];
+        Host.DeletePreset(preset.Id);
+        await SettleAsync();
+        return Host.Windows.OfType<GroupWindow>().Single(w => w.Id == id);
+    }
+
     public static string DirectoryOf(FolderPane pane) => pane.Find<TextBox>("AddressBox")!.Text!;
 
     public static List<string> Names(FolderPane pane) => pane.VisibleItems.Select(i => i.Name).ToList();
@@ -118,8 +129,8 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
         Host.CancelBind();
         if (Host.IsRecording && Host.Windows.FirstOrDefault() is { } recording)
             Host.ToggleRecording(recording);
-        foreach (var button in Host.Buttons)
-            Host.DeleteButton(button.Id);
+        foreach (var preset in Host.Presets.ToList())
+            Host.DeletePreset(preset.Id);
         foreach (var window in Host.Windows.ToList())
             window.Close();
         await WaitAsync(() => Host.Windows.Count == 0, "all windows to close");

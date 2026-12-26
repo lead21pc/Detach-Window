@@ -89,7 +89,7 @@ internal sealed class Demo(Session app, string folder)
         app.Group!.ShowAt(new WindowBounds(50, 50, 1180, 420));
         await app.OpenAsync(Project("Script"), 580, 500, 650, 250);
         app.Host.ToggleRecording(home);
-        app.Host.RenameButton(app.Host.Buttons.Single().Id, "Cut the film");
+        app.Host.RenamePreset(app.Host.Presets.Single().Id, "Cut the film");
         app.Host.DetachGroup(app.Group!.Id);
         await SettleAsync();
         foreach (var other in app.Folders.Where(f => f.Id != home.Id).ToList())
@@ -101,11 +101,11 @@ internal sealed class Demo(Session app, string folder)
         using (Film("button"))
         {
             await Task.Delay(900);
-            await PressAsync(home, "MacroButton");
+            await PressAsync(home, "PresetButton");
             await WaitAsync(() => app.Group is not null && app.Folders.Count() == 2, "the folders of the button");
             await GlideAsync(new PixelPoint(565, 480));
             await Task.Delay(1500);
-            await PressAsync(app.Group!, "MacroButton");
+            await PressAsync(app.Group!, "PresetButton");
             await WaitAsync(() => app.Folders.Count() == 1, "the folders to leave");
             await Task.Delay(300);
             await GlideAsync(new PixelPoint(760, 380));

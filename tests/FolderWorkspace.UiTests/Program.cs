@@ -17,10 +17,11 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Back to a deleted folder reports it and keeps the current one", BackToDeletedFolder),
     ("'C:' in the address bar opens the root of the drive", BareDriveOpensRoot),
     ("A second start with '.' opens the caller's folder", SecondInstanceResolvesDot),
-    ("Group hotkey pressed twice keeps the same window in place", GroupHotkeyTwice),
+    ("The key of a preset calls its folders, and sends them home when they are in use", PresetKeyCallsAndSendsHome),
     ("Detach All restores exact bounds, also at the screen edge", DetachRestoresExactBounds),
     ("Scripts run in their own folder", ScriptRunsInItsFolder),
-    ("A taken hotkey is reported and does not block adding another", TakenHotkeyDoesNotBlock),
+    ("The windows come back after a restart", WindowsComeBackAfterRestart),
+    ("A key taken by another program is reported and can be replaced", TakenKeyIsReported),
     ("Unreadable state.json is kept as a backup", UnreadableStateIsKept),
     ("Drag between two app windows moves the file", DragBetweenAppWindows),
     ("Drag from Explorer on the same drive never deletes a file that failed to move", DragFromExplorerKeepsFailedFile),
@@ -41,7 +42,7 @@ var selected = tests.Where(t => only is null || t.Name.Contains(only, StringComp
 
 Console.WriteLine($"App: {exe}");
 Console.WriteLine("These tests move the mouse, type, and replace the clipboard. Do not touch the computer until they finish.");
-Console.WriteLine("Your own presets and hotkeys are not used or changed.");
+Console.WriteLine("Your own presets and windows are not used or changed.");
 if (!args.Contains("--no-countdown"))
 {
     for (var i = 5; i > 0; i--)
@@ -215,22 +216,48 @@ static void SecondInstanceResolvesDot(AppSession app)
     window.Item("inside.txt");
 }
 
-static void GroupHotkeyTwice(AppSession app)
+static void PresetKeyCallsAndSendsHome(AppSession app)
 {
     app.SeedGroupHotkey(TestModifiers, Native.VK_F9, app.Folder("left"), app.Folder("right"));
-    app.OpenFolder(app.Folder("other"));
+    var other = app.OpenFolder(app.Folder("other"));
 
     PressGroupHotkey();
     var group = app.WaitForWindow("Test group");
     var moved = new Bounds(140, 90, 860, 560);
     group.Bounds = moved;
 
+    // Behind another window it only comes to the front.
+    Native.Activate(other.Hwnd);
     PressGroupHotkey();
-    Thread.Sleep(2000);
+    Wait.Until(() => Native.IsInFront(group.Hwnd), "the group to come to the front");
+    Thread.Sleep(1000);
     var groups = app.Windows().Where(h => Native.Title(h).StartsWith("Test group", StringComparison.Ordinal)).ToList();
-    Check(groups.Count == 1, $"There are {groups.Count} group windows.");
-    Check(groups[0] == group.Hwnd, "The group window was replaced.");
+    Check(groups.Count == 1 && groups[0] == group.Hwnd, $"There are {groups.Count} group windows.");
     Check(group.Bounds == moved, $"The group window moved to {group.Bounds}.");
+
+    // In use, it goes home, and the user is back where they came from.
+    PressGroupHotkey();
+    Wait.Until(() => app.Windows().All(h => h != group.Hwnd), "the group to go home");
+    Wait.Until(() => Native.IsInFront(other.Hwnd), "the window used before to be in front again");
+    var left = app.Windows().Count(h => Native.Title(h).EndsWith("FolderWorkspace", StringComparison.Ordinal));
+    Check(left == 1, $"{left} windows are left instead of 1.");
+}
+
+static void WindowsComeBackAfterRestart(AppSession app)
+{
+    var folder = app.Folder("still here");
+    var bounds = new Bounds(170, 110, 720, 540);
+    app.OpenFolder(folder).Bounds = bounds;
+    app.OpenFolder(app.Folder("second")).Bounds = new Bounds(300, 200, 700, 500);
+    Thread.Sleep(1500);
+
+    app.Restart(folder);
+    var again = app.WaitForWindow("still here");
+    app.WaitForWindow("second");
+    Thread.Sleep(1000);
+    Check(again.Bounds == bounds, $"It was at {bounds} and came back at {again.Bounds}.");
+    var count = app.Windows().Count(h => Native.Title(h).EndsWith("FolderWorkspace", StringComparison.Ordinal));
+    Check(count == 2, $"There are {count} windows instead of 2.");
 }
 
 static void DetachRestoresExactBounds(AppSession app)
@@ -283,34 +310,41 @@ static void ScriptRunsInItsFolder(AppSession app)
     Check(string.Equals(cwd, dir, StringComparison.OrdinalIgnoreCase), $"The script ran in {cwd}");
 }
 
-static void TakenHotkeyDoesNotBlock(AppSession app)
+static void TakenKeyIsReported(AppSession app)
 {
     app.SeedGroupHotkey(TestModifiers, Native.VK_F7, app.Folder("left"), app.Folder("right"));
     using var taken = Native.OccupyHotkey(TestModifiers, Native.VK_F7);
 
-    var target = app.Folder("target");
-    var window = app.OpenFolder(target);
-    Wait.Until(() => window.ErrorBarText.Contains("already registered", StringComparison.Ordinal), "the inactive hotkey to be reported");
+    var window = app.OpenFolder(app.Folder("target"));
+    Wait.Until(() => window.ErrorBarText.Contains("already using it", StringComparison.Ordinal), "the inactive key to be reported");
 
     window.Click("SettingsButton");
-    window.Click("ManageHotkeysButton");
-    window.Toggle("ShiftCheck"); // Ctrl+Alt+Shift+A
-    window.SetText("SingleDirBox", target);
-    window.Click("AddHotkeyButton");
+    Check(window.TextOf("KeyFeedback").Contains("does not work now", StringComparison.Ordinal), "The preset does not say that its key is inactive.");
 
-    Wait.Until(() => HotkeyCount(app.StatePath) == 2, "the new hotkey to be saved");
+    // Keys that somebody else has registered never reach the app, which has to say so.
+    window.Click("KeyBox");
+    Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F7);
+    Wait.Until(() => window.TextOf("KeyFeedback").Contains("already uses these keys", StringComparison.Ordinal), "the taken keys to be explained");
+
+    Native.Press(Native.VK_CONTROL, 'C');
+    Wait.Until(() => window.TextOf("KeyFeedback").Contains("copies", StringComparison.Ordinal), "the warning about Ctrl+C");
+    Check(PresetKey(app.StatePath) == Native.VK_F7, "Ctrl+C was taken without asking.");
+
+    window.Click("KeyBox");
+    Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F8);
+    Wait.Until(() => PresetKey(app.StatePath) == Native.VK_F8, "the new key to be saved");
 }
 
-static int HotkeyCount(string statePath)
+static uint PresetKey(string statePath)
 {
     try
     {
         using var json = JsonDocument.Parse(File.ReadAllText(statePath));
-        return json.RootElement.GetProperty("Hotkeys").GetArrayLength();
+        return json.RootElement.GetProperty("Presets")[0].GetProperty("Key").GetProperty("VirtualKey").GetUInt32();
     }
     catch (IOException)
     {
-        return -1;
+        return 0;
     }
 }
 

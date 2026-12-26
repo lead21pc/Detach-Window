@@ -35,6 +35,7 @@ public sealed class AppSession : IDisposable
 
     public void OnCleanup(Action action) => _cleanup.Add(action);
 
+    /// <summary>Written the way versions before 0.3 did, so this also checks that their settings are taken over.</summary>
     public void SeedGroupHotkey(uint modifiers, uint virtualKey, params string[] directories) =>
         File.WriteAllText(StatePath, JsonSerializer.Serialize(new
         {
@@ -56,6 +57,15 @@ public sealed class AppSession : IDisposable
     public void Start(params string[] args)
     {
         _process = Launch(null, args);
+    }
+
+    /// <summary>Ends the app without warning, as a crash or a power cut would, and starts it again.</summary>
+    public void Restart(params string[] args)
+    {
+        _process!.Kill();
+        _process.WaitForExit(5000);
+        _process.Dispose();
+        Start(args);
     }
 
     /// <summary>Starts a second instance, which must hand over to the first and exit.</summary>
@@ -235,8 +245,7 @@ public sealed class AppWindow(IntPtr hwnd, int processId)
 
     public void Toggle(string id) => ((TogglePattern)Find(id).GetCurrentPattern(TogglePattern.Pattern)).Toggle();
 
-    public void SetText(string id, string text) =>
-        ((ValuePattern)Find(id).GetCurrentPattern(ValuePattern.Pattern)).SetValue(text);
+    public string TextOf(string id) => Find(id).Current.Name;
 
     public List<string> RowTexts(string name) => TextsIn(Item(name));
 
