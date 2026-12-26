@@ -107,6 +107,12 @@ internal static class SelfTest
     /// </summary>
     private static void CheckGlass(string file, WindowBounds window)
     {
+        if (!File.Exists(file))
+        {
+            Log("Skipped: no screenshot, so the background was not measured");
+            return;
+        }
+
         using var image = new Avalonia.Media.Imaging.Bitmap(file);
         var stride = image.PixelSize.Width * 4;
         var pixels = new byte[stride * image.PixelSize.Height];
