@@ -48,6 +48,9 @@ public sealed class FileEntryViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>The name that UI Automation, and so screen readers, give to the row.</summary>
+    public override string ToString() => Name;
+
     /// <summary>Takes over newer metadata for the same path, so the row (and its selection) survives a refresh.</summary>
     public void Update(FileEntry entry)
     {
