@@ -29,7 +29,10 @@ windows() {
 cat >"$dir/windows.swift" <<'SWIFT'
 import CoreGraphics
 let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
-for w in all where w["kCGWindowOwnerName"] as? String == "FolderWorkspace" && w["kCGWindowLayer"] as? Int == 0 { print("window", w["kCGWindowBounds"]!) }
+for w in all where w["kCGWindowOwnerName"] as? String == "FolderWorkspace" && w["kCGWindowLayer"] as? Int == 0 {
+  let b = w["kCGWindowBounds"] as! [String: Any]
+  print("window \(b["Width"]!)x\(b["Height"]!) at \(b["X"]!),\(b["Y"]!)")
+}
 SWIFT
 expect() {
   for _ in $(seq 30); do
