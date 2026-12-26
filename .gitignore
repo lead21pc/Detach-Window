@@ -10,6 +10,7 @@
 bin/
 obj/
 publish/
+dist/
 legacy/**/bin/
 legacy/**/obj/
 tests/**/bin/
