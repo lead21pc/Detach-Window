@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using FolderWorkspace.Core;
-using FolderWorkspace.Interop;
+using FoldCall.Core;
+using FoldCall.Interop;
 
-namespace FolderWorkspace.Platform;
+namespace FoldCall.Platform;
 
 /// <summary>Moves files to the system's recycle bin. Nothing is ever deleted for good outside Windows.</summary>
 public static class Trash
@@ -93,7 +93,7 @@ public static class Trash
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return "This disk has no recycle bin that FolderWorkspace can use (the 'gio' tool is missing).";
+            return "This disk has no recycle bin that FoldCall can use (the 'gio' tool is missing).";
         }
     }
 }

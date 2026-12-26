@@ -1,4 +1,4 @@
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 public readonly record struct WorkArea(int X, int Y, int Width, int Height);
 

@@ -3,9 +3,10 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using FolderWorkspace.Core;
+using FoldCall.Core;
+using FoldCall.Platform;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>What the settings button on the title bar opens. Built anew each time, so it always shows the current state.</summary>
 internal sealed class SettingsPanel : UserControl
@@ -13,63 +14,80 @@ internal sealed class SettingsPanel : UserControl
     private readonly GlassWindow _window;
     private readonly WorkspaceCoordinator _coordinator;
     private readonly WindowHost _host;
-    private readonly TextBlock _feedback = new() { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, IsVisible = false };
 
     public SettingsPanel(GlassWindow window, WorkspaceCoordinator coordinator, WindowHost host)
     {
         _window = window;
         _coordinator = coordinator;
         _host = host;
-
-        var content = new StackPanel { Spacing = 14, Width = 340 };
-        if (coordinator.FindGroup(window.Id) is { } group)
-            content.Children.Add(GroupSection(group));
-        content.Children.Add(ButtonSection());
-        content.Children.Add(TitleBarSection());
-        content.Children.Add(LookSection());
-        content.Children.Add(Button("ManageHotkeysButton", host.SupportsWinE ? "Hotkeys, Win+E and start-up..." : "Hotkeys and start-up...", () =>
+        Content = new StackPanel
         {
-            window.HideSettings();
-            host.ShowHotkeys(window);
-        }));
-        Content = content;
+            Spacing = 14,
+            Width = 360,
+            Children = { WindowSection(), PresetSection(), TitleBarSection(), LookSection(), SystemSection() }
+        };
     }
 
-    private Control GroupSection(FolderGroupState group)
+    private Control WindowSection()
     {
-        var name = new TextBox { Name = "PresetNameBox", Text = group.Name, PlaceholderText = "Preset name", Classes = { "field" } };
+        var group = _coordinator.FindGroup(_window.Id);
+        var directories = _coordinator.FoldersIn(_window.Id).Select(id => _coordinator.FindWindow(id)!.Directory);
+        // A group that a preset has called carries its name, so saving again updates that preset.
+        var suggested = group is not null && _coordinator.Presets.Any(p => p.Name == group.Name) ? group.Name : _coordinator.UnusedName(Preset.SuggestName(directories));
+        var name = new TextBox { Name = "NewPresetNameBox", Text = suggested, PlaceholderText = "Preset name", Classes = { "field" } };
         var save = Button("SavePresetButton", "Save as preset", () =>
         {
             if (string.IsNullOrWhiteSpace(name.Text))
                 return;
-            if (_host.SavePreset(group.Id, name.Text) is not { } preset)
-            {
-                ShowFeedback("A preset needs at least two different folders.");
-                return;
-            }
 
+            var preset = _host.SavePreset(_window, name.Text);
             _window.HideSettings();
-            _window.SetStatus($"'{preset.Name}' is now a button on the title bar.");
+            _window.SetStatus($"'{preset.Name}' is now on the title bar. Right click it to give it a key.");
         });
         DockPanel.SetDock(save, Avalonia.Controls.Dock.Right);
+        var saving = new DockPanel { HorizontalSpacing = 8, Children = { save, name } };
+        if (group is null)
+            return Section("This folder", saving);
 
         return Section("This group",
-            Choice(
-                "Layout",
-                group.Layout,
-                [("Auto", WorkspaceLayoutKind.AutoGrid), ("Side by side", WorkspaceLayoutKind.Horizontal), ("Stacked", WorkspaceLayoutKind.Vertical)],
-                layout => _host.SetGroupLayout(group.Id, layout)),
+            ShapeChoice(group),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 8,
                 Children =
                 {
-                    Button("ResetRatiosButton", "Equal sizes", () => _host.ResetGroupRatios(group.Id)),
+                    Button("EvenSizesButton", "Equal sizes", () => _host.SetShape(group.Id, group.Shape.Even())),
                     Button("AddFolderButton", "Add folder...", () => _ = AddFolderAsync(group.Id))
                 }
             },
-            new DockPanel { HorizontalSpacing = 8, Children = { save, name } });
+            saving);
+    }
+
+    private WrapPanel ShapeChoice(FolderGroupState group)
+    {
+        var shapes = new WrapPanel { ItemSpacing = 2, LineSpacing = 4 };
+        foreach (var (name, layout) in PaneLayout.Choices(group.MemberIds.Count))
+        {
+            var option = new RadioButton
+            {
+                Name = $"Shape{name.Replace(" ", "")}",
+                GroupName = "Shape",
+                Content = new ShapePicture(layout),
+                IsChecked = layout.HasShapeOf(group.Shape),
+                Classes = { "segment" }
+            };
+            ToolTip.SetTip(option, name);
+            Avalonia.Automation.AutomationProperties.SetName(option, name);
+            option.IsCheckedChanged += (_, _) =>
+            {
+                if (option.IsChecked == true)
+                    _host.SetShape(group.Id, layout);
+            };
+            shapes.Children.Add(option);
+        }
+
+        return shapes;
     }
 
     private async Task AddFolderAsync(Guid groupId)
@@ -86,62 +104,27 @@ internal sealed class SettingsPanel : UserControl
         }
     }
 
-    private Control ButtonSection()
+    private Control PresetSection()
     {
-        var rows = new StackPanel { Name = "ButtonRows", Spacing = 4 };
-        foreach (var macro in _host.Buttons)
-        {
-            var row = new DockPanel { HorizontalSpacing = 2 };
-            var delete = Icons.Button("DeleteMacroButton", $"Delete '{macro.Name}'", Icons.Delete);
-            delete.Click += (_, _) =>
-            {
-                _host.DeleteButton(macro.Id);
-                rows.Children.Remove(row);
-            };
-            var play = Icons.Button("PlayMacroButton", string.Join("\n", macro.Items.SelectMany(i => i.Directories)), Icons.Play);
-            play.Click += (_, _) =>
-            {
-                _window.HideSettings();
-                _host.Play(macro.Id, _window.Id);
-            };
-            DockPanel.SetDock(delete, Avalonia.Controls.Dock.Right);
-            DockPanel.SetDock(play, Avalonia.Controls.Dock.Right);
-
-            var name = new TextBox { Name = "MacroNameBox", Text = macro.Name, Classes = { "field" } };
-            void Rename()
-            {
-                if (name.Text != macro.Name && _host.RenameButton(macro.Id, name.Text ?? string.Empty))
-                    macro.Name = name.Text!.Trim();
-                name.Text = macro.Name;
-            }
-
-            name.LostFocus += (_, _) => Rename();
-            name.KeyDown += (_, e) =>
-            {
-                if (e.Key == Avalonia.Input.Key.Enter)
-                    Rename();
-            };
-            row.Children.AddRange([delete, play, name]);
-            rows.Children.Add(row);
-        }
-
+        var rows = new StackPanel { Name = "PresetRows", Spacing = 10 };
+        rows.Children.AddRange(_host.Presets.Select(p => new PresetRow(p, _window, _host)));
         if (rows.Children.Count == 0)
         {
             rows.Children.Add(new TextBlock
             {
-                Text = "None yet. Press record on the title bar, arrange some folders and press it again, or save a group as a preset.",
+                Text = "None yet. Save this window above, or press record on the title bar, arrange some folders and press it again.",
                 Classes = { "subtle" },
                 TextWrapping = TextWrapping.Wrap
             });
         }
 
-        return Section("My buttons", new ScrollViewer { MaxHeight = 170, Content = rows });
+        return Section("Presets", new ScrollViewer { MaxHeight = 230, Content = rows });
     }
 
     private Control TitleBarSection()
     {
         var checks = new WrapPanel();
-        foreach (var (name, text) in new[] { ("MyButtons", "My buttons"), ("NewWindowButton", "New window"), ("RecordButton", "Record"), ("BindButton", "Bind"), ("DetachAllButton", "Detach all") })
+        foreach (var (name, text) in new[] { ("MyButtons", "Presets"), ("NewWindowButton", "New window"), ("RecordButton", "Record"), ("BindButton", "Bind"), ("DetachAllButton", "Detach all") })
         {
             var check = new CheckBox { Name = $"Show{name}", Content = text, IsChecked = _host.IsToolShown(name), FontSize = 13, Width = 112 };
             check.IsCheckedChanged += (_, _) => _host.ShowTool(name, check.IsChecked == true);
@@ -196,18 +179,52 @@ internal sealed class SettingsPanel : UserControl
             hidden);
     }
 
-    private void ShowFeedback(string text)
+    private Control SystemSection()
     {
-        _feedback.Text = text;
-        _feedback.IsVisible = true;
+        var error = new TextBlock { Name = "SystemError", Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        var remember = new CheckBox { Name = "RememberCheck", Content = "Open the same windows at the next start", IsChecked = _host.RememberWindows };
+        remember.IsCheckedChanged += (_, _) => _host.RememberWindows = remember.IsChecked == true;
+        var section = Section("System", remember, Switch("StartupCheck", "Start in the tray when signing in", StartupLauncher.IsEnabled(), StartupLauncher.TrySetEnabled, error));
+        if (_host.SupportsWinE)
+        {
+            var winE = Switch("WinECheck", "Win+E opens FoldCall", _host.IsWinEActive, _host.TrySetWinE, error);
+            ToolTip.SetTip(winE, "Works while the app is running. Nothing is changed in the Windows Registry, and Win+E is back to normal on exit.");
+            section.Children.Add(winE);
+        }
+
+        section.Children.Add(error);
+        return section;
     }
 
-    private StackPanel Section(string title, params Control[] content)
+    private delegate bool TrySet(bool enabled, out string? error);
+
+    /// <summary>A check box that goes back if the system refuses.</summary>
+    private static CheckBox Switch(string name, string text, bool current, TrySet trySet, TextBlock error)
+    {
+        var box = new CheckBox { Name = name, Content = text, IsChecked = current };
+        var reverting = false;
+        box.IsCheckedChanged += (_, _) =>
+        {
+            if (reverting)
+                return;
+
+            var wanted = box.IsChecked == true;
+            error.IsVisible = !trySet(wanted, out var reason);
+            if (!error.IsVisible)
+                return;
+
+            error.Text = reason ?? "The setting could not be changed.";
+            reverting = true;
+            box.IsChecked = !wanted;
+            reverting = false;
+        };
+        return box;
+    }
+
+    private static StackPanel Section(string title, params Control[] content)
     {
         var section = new StackPanel { Spacing = 8, Children = { new TextBlock { Text = title, Classes = { "heading" } } } };
         section.Children.AddRange(content);
-        if (title == "This group")
-            section.Children.Add(_feedback);
         return section;
     }
 

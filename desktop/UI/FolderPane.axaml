@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:ui="using:FolderWorkspace.UI"
-             x:Class="FolderWorkspace.UI.FolderPane">
+             xmlns:ui="using:FoldCall.UI"
+             x:Class="FoldCall.UI.FolderPane">
   <UserControl.Styles>
     <!-- Columns give way one after the other when a pane gets narrow. -->
     <Style Selector="ui|FolderPane.narrow :is(Control).wide">

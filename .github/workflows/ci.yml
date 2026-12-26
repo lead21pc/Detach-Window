@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet run --project tests/FolderWorkspace.Tests
+      - run: dotnet run --project tests/FoldCall.Tests
 
   desktop:
     name: Desktop tests (${{ matrix.os }})
@@ -46,19 +46,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xfwm4 xdotool x11-utils imagemagick dbus-x11 x11-xserver-utils
-      - run: dotnet build tests/FolderWorkspace.DesktopTests
+      - run: dotnet build tests/FoldCall.DesktopTests
       - name: Close system questions of the runner that cover the screen
         if: runner.os == 'macOS'
         run: nohup bash -c 'while true; do pkill -x UserNotificationCenter; sleep 1; done' >/dev/null 2>&1 &
       - name: Run
         if: runner.os != 'Linux'
-        run: dotnet run --no-build --project tests/FolderWorkspace.DesktopTests -- --screenshots screenshots
+        run: dotnet run --no-build --project tests/FoldCall.DesktopTests -- --screenshots screenshots
       - name: Run
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c '
             xfwm4 --compositor=on & sleep 2
-            dotnet run --no-build --project tests/FolderWorkspace.DesktopTests -- --screenshots screenshots'
+            dotnet run --no-build --project tests/FoldCall.DesktopTests -- --screenshots screenshots'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -66,23 +66,13 @@ jobs:
           path: screenshots
 
   windows-ui:
-    name: Windows UI tests (${{ matrix.app }})
+    name: Windows UI tests
     runs-on: windows-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - app: Avalonia
-            build: desktop/FolderWorkspace.Desktop.csproj -c Release
-            exe: desktop/bin/Release/net10.0/FolderWorkspace.exe
-          - app: WinUI
-            build: FolderWorkspace.csproj -c Release -p:Platform=x64 -o winui
-            exe: winui/FolderWorkspace.exe
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet build ${{ matrix.build }}
-      - run: dotnet run --project tests/FolderWorkspace.UiTests -c Release -- --no-countdown --exe ${{ matrix.exe }}
+      - run: dotnet build desktop -c Release
+      - run: dotnet run --project tests/FoldCall.UiTests -c Release -- --no-countdown

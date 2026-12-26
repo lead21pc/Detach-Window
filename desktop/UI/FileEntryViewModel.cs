@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using Avalonia.Media;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>One row or tile of a pane.</summary>
 public sealed class FileEntryViewModel(FileEntry entry) : INotifyPropertyChanged

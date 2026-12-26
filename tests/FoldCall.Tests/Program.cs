@@ -1,0 +1,1232 @@
+using FoldCall.Core;
+using FoldCall.Interop;
+
+var tests = new (string Name, Func<Task> Run)[]
+{
+    ("Attach preserves every member's DetachedBounds and DetachGroup restores them", Sync(TestAttachAndDetachGroupPreservesBounds)),
+    ("UpdateDetachedBounds is ignored while attached and resumes after Detach", Sync(TestDetachedBoundsImmutableWhileAttached)),
+    ("DetachMember restores detached member and auto-dissolves when fewer than 2 remain", Sync(TestDetachMemberAndAutoDissolve)),
+    ("Closing window in a group dissolves or shrinks group cleanly", Sync(TestCloseWindowInGroup)),
+    ("SummonDirectory reuses existing window and reports owning group", Sync(TestSummonDirectoryReuse)),
+    ("A preset gathers folders and sends every one back to its place and its group", Sync(TestCallGathersAndSendsHome)),
+    ("PaneLayout divides, grows and shrinks without holes", Sync(TestPaneLayout)),
+    ("Folders join on the side they are put to", Sync(TestJoin)),
+    ("Settings from before the app was called FoldCall are copied once", Sync(TestTakeOver)),
+    ("A shortcut that programs or Windows need is pointed out", Sync(TestShortcuts)),
+    ("WorkspaceStorage round-trip JSON and recovers from corrupted or invalid state", Sync(TestStorageRoundTripAndSanitize)),
+    ("WorkspaceSnapshot notes only what changed and knows the way back", Sync(TestSnapshot)),
+    ("FileOperationService async enumerate, filter, sort, new folder, rename, copy, move, cycle guard", TestFileOperationsAsync),
+    ("FolderWatcher debounces burst filesystem changes into single notification", TestFolderWatcherDebounceAsync),
+    ("ClearActiveSession resets windows/groups while preserving Theme and Presets", Sync(TestClearActiveSessionPreservesConfig)),
+    ("InterceptWinE defaults to false, persists across Storage round-trip, and survives ClearActiveSession", Sync(TestInterceptWinEPersistence)),
+    ("StartupArgs parses --tray flag and optional target directory cleanly", Sync(TestStartupArgsParsing)),
+    ("StartupShortcutService creates and removes .lnk shortcut in Startup folder without Registry", Sync(TestStartupShortcutService)),
+    ("SingleInstanceGuard detects primary/secondary and delivers IPC StartupCommand", TestSingleInstanceGuardIpcAsync),
+    ("BoundsClamper clamps off-screen and oversized windows into target monitor work area", Sync(TestBoundsClamper)),
+    ("FileOperationService skips directory junctions during recursive copy instead of looping", TestJunctionSkipDuringCopyAsync),
+    ("Groups, macros and hotkeys of older versions become presets", Sync(TestOldSettings)),
+    ("FolderWatcher concurrent Watch/Stop/file-write stress does not throw", TestFolderWatcherConcurrentStressAsync),
+    ("SingleInstanceGuard scopes its pipe name by SessionId", Sync(TestSessionPipe)),
+    ("WorkspaceStorage sets an unreadable state file aside instead of overwriting it", Sync(TestUnreadableStateIsBackedUp)),
+    ("WorkspaceStorage waits for a briefly locked state file", TestBrieflyLockedStateIsLoadedAsync),
+    ("Folder copy continues past a locked file and reports it", TestFolderCopyContinuesPastLockedFileAsync),
+    ("Cross-volume folder move removes read-only sources and keeps incomplete ones", Sync(TestMoveDirectoryByCopy)),
+    ("A preset uses the group that is already open", Sync(TestCallReusesOpenGroup)),
+    ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
+    ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
+    ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
+    ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
+    ("FolderWatcher recovers after the watched folder is deleted and recreated", TestFolderWatcherRecoversAsync),
+    ("FolderWatcher ignores a cancelled Watch call", TestFolderWatcherCancelledWatchAsync),
+    ("PathResolver completes bare drives and resolves relative paths", Sync(TestPathResolver)),
+    ("Copying a folder into a link that leads back into it is refused", TestCopyIntoLinkBackIntoSourceAsync),
+    ("ShouldMoveOnDrop moves only within one drive and when the source allows it", Sync(TestShouldMoveOnDrop)),
+    ("KeepReachable restores visible windows exactly and rescues unreachable ones", Sync(TestKeepReachable)),
+    ("SingleInstanceGuard backs off while its pipe name is taken, then recovers", TestPipeBackoffAsync),
+    ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync)
+};
+
+var passed = 0;
+var failed = 0;
+
+foreach (var (name, run) in tests)
+{
+    try
+    {
+        await run();
+        Console.WriteLine($"[PASS] {name}");
+        passed++;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[FAIL] {name}");
+        Console.WriteLine($"       {ex.Message}");
+        failed++;
+    }
+}
+
+Console.WriteLine();
+Console.WriteLine($"Summary: {passed} passed, {failed} failed.");
+return failed == 0 ? 0 : 1;
+
+static Func<Task> Sync(Action action) => () =>
+{
+    action();
+    return Task.CompletedTask;
+};
+
+static void AssertEqual<T>(T expected, T actual, string context)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+        throw new Exception($"{context}: expected <{expected}>, got <{actual}>.");
+}
+
+static void AssertTrue(bool condition, string message)
+{
+    if (!condition)
+        throw new Exception(message);
+}
+
+static void TestAttachAndDetachGroupPreservesBounds()
+{
+    var c = new WorkspaceCoordinator();
+    var b1 = new WindowBounds(10, 20, 700, 500);
+    var b2 = new WindowBounds(800, 120, 650, 480);
+    var b3 = new WindowBounds(300, 500, 720, 420);
+
+    var w1 = c.CreateWindow(@"C:\Alpha", b1);
+    var w2 = c.CreateWindow(@"C:\Beta", b2);
+    var w3 = c.CreateWindow(@"C:\Gamma", b3);
+
+    var group = c.Attach([w1.Id, w2.Id, w3.Id], groupBounds: new WindowBounds(0, 0, 1920, 1040));
+    AssertEqual(3, group.MemberIds.Count, "Attached count");
+    AssertEqual(group.Id, w1.GroupId, "w1 GroupId");
+    AssertEqual(b1, w1.DetachedBounds, "w1 DetachedBounds preserved on attach");
+    AssertEqual(b2, w2.DetachedBounds, "w2 DetachedBounds preserved on attach");
+    AssertEqual(b3, w3.DetachedBounds, "w3 DetachedBounds preserved on attach");
+
+    c.DetachGroup(group.Id);
+    AssertEqual(0, c.ActiveGroups.Count, "No active groups remain");
+    AssertTrue(w1.GroupId is null && w2.GroupId is null && w3.GroupId is null, "All windows independent");
+    AssertEqual(b1, w1.DetachedBounds, "w1 exact bounds after detach");
+    AssertEqual(b2, w2.DetachedBounds, "w2 exact bounds after detach");
+    AssertEqual(b3, w3.DetachedBounds, "w3 exact bounds after detach");
+}
+
+static void TestDetachedBoundsImmutableWhileAttached()
+{
+    var c = new WorkspaceCoordinator();
+    var orig = new WindowBounds(50, 60, 800, 600);
+    var w1 = c.CreateWindow(@"C:\One", orig);
+    var w2 = c.CreateWindow(@"C:\Two", new WindowBounds(900, 60, 800, 600));
+
+    var group = c.Attach([w1.Id, w2.Id]);
+    AssertTrue(!c.UpdateDetachedBounds(w1.Id, new WindowBounds(10, 10, 400, 400)), "Must reject detached bounds update while attached");
+    AssertEqual(orig, w1.DetachedBounds, "Original DetachedBounds unchanged");
+
+    c.UpdateGroupBounds(group.Id, new WindowBounds(200, 200, 1400, 900));
+    AssertEqual(orig, w1.DetachedBounds, "Group move/resize does not alter member DetachedBounds");
+
+    c.DetachGroup(group.Id);
+    var updated = new WindowBounds(111, 222, 850, 610);
+    AssertTrue(c.UpdateDetachedBounds(w1.Id, updated), "Detached bounds update allowed once independent");
+    AssertEqual(updated, w1.DetachedBounds, "Updated detached bounds");
+}
+
+static void TestDetachMemberAndAutoDissolve()
+{
+    var c = new WorkspaceCoordinator();
+    var b1 = new WindowBounds(10, 10, 600, 500);
+    var b2 = new WindowBounds(20, 20, 610, 510);
+    var b3 = new WindowBounds(30, 30, 620, 520);
+    var w1 = c.CreateWindow(@"C:\A", b1);
+    var w2 = c.CreateWindow(@"C:\B", b2);
+    var w3 = c.CreateWindow(@"C:\C", b3);
+
+    var group = c.Attach([w1.Id, w2.Id, w3.Id]);
+
+    c.DetachMember(w2.Id);
+    AssertTrue(w2.GroupId is null && w1.GroupId == group.Id && w3.GroupId == group.Id, "Only w2 is free");
+    AssertEqual(b2, w2.DetachedBounds, "w2 detached bounds intact");
+    AssertEqual(2, group.MemberIds.Count, "Group has 2 members left");
+    AssertEqual(2, group.Shape.Count(), "And 2 panes");
+
+    c.DetachMember(w1.Id);
+    AssertTrue(w1.GroupId is null && w3.GroupId is null, "Both w1 and last member w3 restored");
+    AssertEqual(b1, w1.DetachedBounds, "w1 bounds intact");
+    AssertEqual(b3, w3.DetachedBounds, "w3 bounds intact");
+    AssertEqual(0, c.ActiveGroups.Count, "No active groups remain");
+}
+
+static void TestCloseWindowInGroup()
+{
+    var c = new WorkspaceCoordinator();
+    var b1 = new WindowBounds(40, 40, 700, 500);
+    var w1 = c.CreateWindow(@"C:\A", b1);
+    var w2 = c.CreateWindow(@"C:\B", new WindowBounds(80, 80, 700, 500));
+
+    c.Attach([w1.Id, w2.Id]);
+    c.CloseWindow(w2.Id);
+
+    AssertEqual(0, c.ActiveGroups.Count, "Closing 2nd window dissolves group");
+    AssertEqual(1, c.Windows.Count, "Only w1 remains");
+    AssertTrue(w1.GroupId is null, "w1 returned to independent state");
+    AssertEqual(b1, w1.DetachedBounds, "w1 keeps original detached bounds");
+}
+
+static void TestSummonDirectoryReuse()
+{
+    var c = new WorkspaceCoordinator();
+    var b1 = new WindowBounds(123, 234, 777, 555);
+    var w1 = c.CreateWindow(@"C:\Projects\App\", b1);
+
+    var hit = c.SummonDirectory(OperatingSystem.IsWindows() ? @"c:\projects\app" : @"C:\Projects\App\");
+    AssertEqual(w1.Id, hit.Id, "Reused same WindowId");
+    AssertEqual(b1, hit.DetachedBounds, "DetachedBounds preserved");
+
+    c.SummonDirectory(@"C:\Projects\Other");
+    AssertEqual(2, c.Windows.Count, "Window count increased to 2");
+}
+
+static WindowBounds Somewhere() => new(100, 80, 900, 620);
+
+static PresetItem Group(PaneLayout shape, params string[] directories) => new() { Directories = directories.ToList(), Shape = shape };
+
+static void TestCallGathersAndSendsHome()
+{
+    var c = new WorkspaceCoordinator();
+    var bA = new WindowBounds(15, 25, 640, 480);
+    var bB = new WindowBounds(700, 25, 640, 480);
+    var bG = new WindowBounds(40, 50, 1200, 700);
+    var wA = c.CreateWindow(@"C:\Work\A", bA);
+    var wB = c.CreateWindow(@"C:\Work\B", bB);
+    var wAlone = c.CreateWindow(@"C:\Work\Alone", bA);
+    var oldGroup = c.Attach([wA.Id, wB.Id], PaneLayout.Rows(2), bG);
+
+    var place = new WindowBounds(5, 6, 700, 500);
+    var preset = c.SavePreset("Job", [Group(PaneLayout.Columns(2), @"C:\Work\A", @"C:\Work\C"), new PresetItem { Directories = [@"C:\Work\Alone"], Bounds = place }]);
+    var called = c.Call(preset, Somewhere, Somewhere);
+    AssertEqual(2, called.Windows.Count, "A group and a folder were called");
+    AssertEqual(called.Windows[0], wA.GroupId, "wA was taken from the old group");
+    AssertTrue(wB.GroupId is null, "wB is left alone and therefore free");
+    AssertEqual(bA, wA.DetachedBounds, "wA keeps its DetachedBounds");
+    AssertEqual(place, wAlone.DetachedBounds, "The single folder came to its place");
+    AssertEqual(4, c.Windows.Count, "Only C was opened");
+    AssertTrue(c.FindShown(preset) is not null, "The preset is recognised on screen");
+
+    // Called again after a part was closed: the way home stays the first one.
+    c.CloseWindow(c.Windows.Single(w => w.Directory.EndsWith('C')).Id);
+    called = c.Call(preset, Somewhere, Somewhere);
+
+    c.TakeBack(called);
+    AssertEqual(3, c.Windows.Count, "C is closed again");
+    AssertEqual(bA, wAlone.DetachedBounds, "The single folder is back in its place");
+    AssertTrue(c.ActiveGroups is [var again] && again.Id == oldGroup.Id && again.MemberIds.SequenceEqual([wA.Id, wB.Id]), "The old group is whole again");
+    AssertEqual(bG, c.ActiveGroups[0].GroupBounds, "In its old place");
+    AssertEqual(PaneLayout.Rows(2).ToString(), c.ActiveGroups[0].Shape.ToString(), "And its old shape");
+    AssertTrue(c.FindCalled(preset.Id) is null, "Nothing is called any more");
+}
+
+static void TestPaneLayout()
+{
+    static string Look(PaneLayout layout) => string.Join(" ", layout.Places().Select(p => FormattableString.Invariant($"{p.X:0.##},{p.Y:0.##},{p.Width:0.##},{p.Height:0.##}")));
+
+    AssertEqual("0,0,1,1", Look(PaneLayout.Auto(1)), "1 folder");
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.Auto(2)), "2 folders");
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,0.5 0.5,0.5,0.5,0.5", Look(PaneLayout.Auto(3)), "3 folders, no hole");
+    for (var count = 1; count <= 12; count++)
+    {
+        foreach (var choice in PaneLayout.Choices(count).Select(c => c.Layout).Append(PaneLayout.Auto(count)))
+        {
+            AssertEqual(count, choice.Count(), $"Panes of {choice}");
+            AssertTrue(Math.Abs(choice.Places().Sum(p => p.Width * p.Height) - 1) < 0.001, $"{choice} fills the window");
+        }
+    }
+
+    // One pane gives up half; the others do not move.
+    var (layout, first) = PaneLayout.Columns(2).Insert(new PaneLayout(), Side.Top, 1);
+    AssertEqual(1, first, "The new pane comes before the one it is on top of");
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,0.5 0.5,0.5,0.5,0.5", Look(layout), "Divided pane");
+    (layout, first) = layout.Insert(new PaneLayout(), Side.Left, 0);
+    AssertEqual("0,0,0.25,1 0.25,0,0.25,1 0.5,0,0.5,0.5 0.5,0.5,0.5,0.5", Look(layout), "Beside a pane in the same direction");
+    AssertEqual(3, layout.Parts.Count, "No needless levels");
+    (layout, first) = layout.Insert(PaneLayout.Columns(2), Side.Bottom, null);
+    AssertEqual(4, first, "Below everything");
+    AssertEqual("0,0.5,0.5,0.5 0.5,0.5,0.5,0.5", string.Join(" ", Look(layout).Split(' ')[4..]), "Another group gets the lower half");
+    AssertEqual("0,0,0.33,1 0.33,0,0.33,1 0.67,0,0.33,1", Look(PaneLayout.Columns(2).Insert(new PaneLayout(), Side.Right, null).Layout), "One more in a row of equals");
+
+    // Taking panes out leaves neither holes nor levels behind.
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.Auto(3).Remove(2)), "Two left");
+    AssertEqual("0,0,0.5,0.5 0.5,0,0.5,0.5 0,0.5,1,0.5", Look(PaneLayout.Auto(4).Remove(3)), "The last row fills up");
+
+    var sized = PaneLayout.Columns(2);
+    sized.SetSizes([0.01, 3]);
+    AssertEqual(PaneLayout.MinSize, sized.Parts[0].Size, "A pane never disappears");
+    AssertTrue(sized.HasShapeOf(PaneLayout.Columns(2)) && sized.ToString() != PaneLayout.Columns(2).ToString(), "Same shape, other sizes");
+    AssertEqual(PaneLayout.Columns(2).ToString(), sized.Even().ToString(), "Equal again");
+    AssertEqual(PaneLayout.Auto(3).ToString(), PaneLayout.For(3, sized).ToString(), "A layout for another number is replaced");
+
+    // Damaged settings must not hang or crash the app.
+    var damaged = new PaneLayout { Size = double.NaN, Parts = [new PaneLayout { Size = -4 }, null!, new PaneLayout { Parts = null! }] };
+    AssertEqual("0,0,0.5,1 0.5,0,0.5,1", Look(PaneLayout.For(2, damaged)), "Repaired");
+}
+
+static void TestTakeOver() => WithTempDirectory(root =>
+{
+    var (oldPath, newPath) = (Path.Combine(root, "FolderWorkspace", "state.json"), Path.Combine(root, "FoldCall", "state.json"));
+    AssertTrue(!WorkspaceStorage.TakeOverOldSettings(newPath, oldPath), "A new user has nothing to take over");
+    Directory.CreateDirectory(Path.GetDirectoryName(oldPath)!);
+    File.WriteAllText(oldPath, """{ "Theme": "Dark" }""");
+    AssertTrue(WorkspaceStorage.TakeOverOldSettings(newPath, oldPath), "Taken over");
+    AssertEqual("Dark", WorkspaceStorage.Load(newPath).Theme, "The settings are there");
+    AssertTrue(File.Exists(oldPath), "The old ones are left alone");
+    File.WriteAllText(newPath, """{ "Theme": "Light" }""");
+    AssertTrue(!WorkspaceStorage.TakeOverOldSettings(newPath, oldPath), "Only once");
+    AssertEqual("Light", WorkspaceStorage.Load(newPath).Theme, "New settings are never replaced");
+});
+
+static void TestShortcuts()
+{
+    const uint both = Shortcut.Control | Shortcut.Alt;
+    AssertEqual("Ctrl+Alt+A", $"{new Shortcut(both, 'A')}", "Name");
+    AssertEqual("Win+Shift+Num 5", $"{new Shortcut(Shortcut.Windows | Shortcut.Shift, 0x65)}", "Name of a key on the number pad");
+    foreach (var (shortcut, verdict) in new (Shortcut, ShortcutVerdict)[]
+    {
+        (new(both, 'A'), ShortcutVerdict.Fine),
+        (new(both, 0x70), ShortcutVerdict.Fine),
+        (new(0, 'A'), ShortcutVerdict.Impossible),
+        (new(Shortcut.Shift, 'A'), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Control, 'C'), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Control, 'J'), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Alt, 0x73), ShortcutVerdict.Doubtful),
+        (new(Shortcut.Windows, 'E'), ShortcutVerdict.Doubtful),
+        (new(0, 0x74), ShortcutVerdict.Doubtful)
+    })
+    {
+        var (actual, reason) = shortcut.Judge();
+        AssertEqual(verdict, actual, $"{shortcut}");
+        AssertEqual(verdict != ShortcutVerdict.Fine, reason is not null, $"{shortcut} is explained");
+    }
+
+    AssertTrue(new Shortcut(Shortcut.Control, 'C').Judge().Reason!.Contains("copies"), "The reason names what is lost");
+    AssertTrue(new Shortcut(both, 'E').Judge('€') is (ShortcutVerdict.Doubtful, { } euro) && euro.Contains('€'), "A character typed with AltGr");
+}
+
+static void TestJoin()
+{
+    var c = new WorkspaceCoordinator();
+    var windows = Enumerable.Range(1, 5).Select(i => c.CreateWindow($@"C:\{i}")).ToList();
+    var homes = windows.Select(w => w.DetachedBounds).ToList();
+    string Members(FolderGroupState g) => string.Join("", g.MemberIds.Select(id => windows.FindIndex(w => w.Id == id) + 1));
+
+    // 1 goes below 2: they share a new window, 2 on top.
+    AssertEqual(new PaneRect(0, 0.5, 1, 0.5), c.PreviewJoin(windows[0].Id, windows[1].Id, new(Side.Bottom)), "Preview of the lower half");
+    var group = c.Join(windows[0].Id, windows[1].Id, new(Side.Bottom), Somewhere);
+    AssertEqual("21", Members(group), "2 on top of 1");
+    AssertEqual(SplitKind.Rows, group.Shape.Split, "In rows");
+
+    // 3 goes right of 1 only; the group keeps its window.
+    var preview = c.PreviewJoin(windows[2].Id, group.Id, new(Side.Right, windows[0].Id));
+    AssertEqual(new PaneRect(0.5, 0.5, 0.5, 0.5), preview, "Preview of a quarter");
+    AssertEqual(group, c.Join(windows[2].Id, group.Id, new(Side.Right, windows[0].Id), Somewhere), "Same group");
+    AssertEqual("213", Members(group), "3 beside 1");
+
+    // Sizes made by the user stay when another folder simply joins.
+    group.Shape.SetSizes([3, 1]);
+    c.Join(group.Id, windows[3].Id, new(Side.Auto), Somewhere);
+    AssertEqual("2413", Members(group), "4 shares the largest pane");
+    AssertEqual(1.5, group.Shape.Parts[0].Size, "Sizes kept");
+
+    c.DetachGroup(group.Id);
+    AssertTrue(windows.Select(w => w.DetachedBounds).SequenceEqual(homes), "Everybody has the old place");
+    group = c.Join(windows[0].Id, windows[1].Id, new(Side.Auto), Somewhere);
+    c.Join(group.Id, windows[2].Id, new(Side.Auto), Somewhere);
+    AssertEqual("123", Members(group), "Without a side they join in the order of the clicks");
+    AssertEqual(PaneLayout.Auto(3).ToString(), group.Shape.ToString(), "And the app arranges them");
+}
+
+static void TestStorageRoundTripAndSanitize()
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"fw_storage_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var path = Path.Combine(tempDir, "state.json");
+        var c = new WorkspaceCoordinator { Theme = "Dark", Glass = GlassKind.Clear, GlassOpacity = 0.4 };
+        var b1 = new WindowBounds(100, 120, 700, 500);
+        var w1 = c.CreateWindow(@"C:\One", b1);
+        var w2 = c.CreateWindow(@"C:\Two", new WindowBounds(850, 120, 700, 500));
+        var group = c.Attach([w1.Id, w2.Id], PaneLayout.Rows(2), name: "MainPair");
+        group.Shape.SetSizes([3, 1]);
+        var preset = c.SavePreset("DevPair", [Group(PaneLayout.Columns(2), @"C:\One", @"C:\Two")]);
+        preset.Key = new Shortcut(3, 0x44);
+        c.NoteCalled(new WorkspaceSnapshot(c).WayBack(preset.Id, [group.Id]));
+
+        WorkspaceStorage.Save(c.ToPersistedState(), path);
+        var loaded = WorkspaceStorage.Load(path);
+
+        AssertEqual("Dark", loaded.Theme, "Theme persisted");
+        AssertEqual(GlassKind.Clear, loaded.Glass, "Glass persisted");
+        AssertEqual(0.4, loaded.GlassOpacity, "Opacity persisted");
+        AssertEqual(2, loaded.Windows.Count, "Windows persisted");
+        AssertEqual(1, loaded.ActiveGroups.Count, "Active group persisted");
+        AssertEqual(b1, loaded.Windows[0].DetachedBounds, "DetachedBounds persisted");
+        AssertEqual(group.Shape.ToString(), loaded.ActiveGroups[0].Shape.ToString(), "Shape persisted");
+        AssertEqual(preset.Key, loaded.Presets!.Single().Key, "Preset and key persisted");
+        AssertEqual(group.Id, loaded.Called.Single().Windows.Single(), "The way home persisted");
+
+        // Corrupt JSON must fall back cleanly instead of throwing.
+        File.WriteAllText(path, "{ not valid json !!!");
+        var recovered = WorkspaceStorage.Load(path);
+        AssertEqual(0, recovered.Windows.Count, "Corrupt JSON recovers cleanly");
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+static void TestSnapshot()
+{
+    var c = new WorkspaceCoordinator();
+    var home = new WindowBounds(0, 0, 700, 500);
+    var first = c.CreateWindow(@"C:\One", home);
+    var second = c.CreateWindow(@"C:\Two", new WindowBounds(50, 50, 700, 500));
+    c.CreateWindow(@"C:\Untouched", new WindowBounds(90, 90, 700, 500));
+
+    var before = new WorkspaceSnapshot(c);
+    AssertEqual(0, before.ChangedWindows().Count, "Nothing was done yet");
+    c.Attach([first.Id, second.Id], PaneLayout.Rows(2));
+    var place = new WindowBounds(10, 700, 600, 400);
+    c.CreateWindow(@"C:\Three", place);
+    var changed = before.ChangedWindows();
+    AssertEqual(2, changed.Count, "One group and one window changed");
+    AssertEqual(2, changed[0].Item.Directories.Count, "The group holds both folders");
+    AssertEqual(SplitKind.Rows, changed[0].Item.Shape.Split, "Shape recorded");
+    AssertEqual(place, changed[1].Item.Bounds, "Place recorded");
+
+    // The first press already sends home what was just recorded.
+    var preset = c.SavePreset("Work", changed.Select(w => w.Item).ToList());
+    c.NoteCalled(before.WayBack(preset.Id, changed.Select(w => w.Id)));
+    c.TakeBack(c.FindCalled(preset.Id)!);
+    AssertTrue(c.ActiveGroups.Count == 0 && c.Windows.Count == 3, "Bound folders are apart and the new one is closed");
+    AssertEqual(home, first.DetachedBounds, "In the old place");
+
+    c.HiddenTools.Add("RecordButton");
+    AssertTrue(c.RenamePreset(preset.Id, " Render ") && !c.RenamePreset(preset.Id, "  "), "Renames, but not to nothing");
+    AssertEqual("Render (2)", c.UnusedName("Render"), "A name that is still free");
+    c.NoteCalled(new CalledPreset { Groups = [null!, new FolderGroupState { MemberIds = null! }] });
+    c.SavePreset("Empty", [new PresetItem { Directories = null! }, null!]);
+
+    var path = Path.Combine(Path.GetTempPath(), $"fw_presets_{Guid.NewGuid():N}.json");
+    try
+    {
+        WorkspaceStorage.Save(c.ToPersistedState(), path);
+        var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
+        AssertEqual(1, loaded.Presets.Count, "The preset without folders is dropped");
+        AssertEqual(0, loaded.ToPersistedState().Called.Sum(called => called.Groups.Count), "Damaged groups are dropped");
+        AssertEqual("Render", loaded.Presets[0].Name, "Name persisted");
+        AssertEqual(place, loaded.Presets[0].Items[1].Bounds, "Place persisted");
+        AssertTrue(loaded.HiddenTools.Contains("RecordButton"), "Hidden buttons persisted");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static async Task TestFileOperationsAsync()
+{
+    var root = Path.Combine(Path.GetTempPath(), $"fw_fileops_{Guid.NewGuid():N}");
+    var srcDir = Path.Combine(root, "src");
+    var dstDir = Path.Combine(root, "dst");
+    Directory.CreateDirectory(srcDir);
+    Directory.CreateDirectory(dstDir);
+
+    try
+    {
+        var f1 = Path.Combine(srcDir, "alpha.txt");
+        var f2 = Path.Combine(srcDir, "beta.log");
+        await File.WriteAllTextAsync(f1, "hello");
+        await File.WriteAllTextAsync(f2, "world!");
+
+        AssertTrue(FileOperationService.CreateNewFolder(srcDir, "Sub", out var subDir, out _), "CreateNewFolder");
+        AssertTrue(FileOperationService.CreateNewFolder(srcDir, "Sub", out var subDir2, out _), "CreateNewFolder auto-suffix");
+        AssertTrue(subDir2!.EndsWith("Sub (2)", StringComparison.Ordinal), "Auto suffix (2)");
+
+        var load = await FileOperationService.EnumerateDirectoryAsync(srcDir, CancellationToken.None);
+        AssertTrue(load.ErrorMessage is null, "Enumerate without error");
+        AssertEqual(4, load.Entries.Count, "4 entries enumerated");
+
+        var sorted = FileOperationService.FilterAndSort(load.Entries, null, SortField.Name, ascending: true);
+        AssertTrue(sorted[0].IsDirectory && sorted[1].IsDirectory, "Directories sorted before files");
+
+        var filtered = FileOperationService.FilterAndSort(load.Entries, "beta", SortField.Name, ascending: true);
+        AssertEqual(1, filtered.Count, "Filter count");
+        AssertEqual("beta.log", filtered[0].Name, "Filter matched beta.log");
+        var hidden = new FileEntry("/x/.cache", ".cache", IsDirectory: true, 0, DateTime.MinValue, "File folder", string.Empty, IsHidden: true);
+        AssertEqual(0, FileOperationService.FilterAndSort(new[] { hidden }, null, SortField.Name, true, showHidden: false).Count, "Hidden entries can be left out");
+
+        AssertTrue(FileOperationService.RenameItem(f2, "gamma.log", out var renamedPath, out _), "RenameItem");
+        AssertTrue(File.Exists(renamedPath!), "Renamed file exists");
+
+        // Copy into same folder -> auto "- Copy"
+        var selfCopy = await FileOperationService.CopyItemsAsync(new[] { f1 }, srcDir, CancellationToken.None);
+        AssertEqual(1, selfCopy.SucceededCount, "Same-folder copy succeeded");
+        AssertTrue(Path.GetFileName(selfCopy.CreatedPaths[0]).Contains("- Copy", StringComparison.Ordinal), "Copy suffix generated");
+
+        // Cycle guard: cannot move parent into its child
+        var cycle = await FileOperationService.MoveItemsAsync(new[] { srcDir }, subDir!, CancellationToken.None);
+        AssertEqual(0, cycle.SucceededCount, "Cycle move blocked");
+        AssertTrue(cycle.Errors.Count > 0, "Cycle move error reported");
+
+        // Valid move to dstDir
+        var moveRes = await FileOperationService.MoveItemsAsync(new[] { renamedPath! }, dstDir, CancellationToken.None);
+        AssertEqual(1, moveRes.SucceededCount, "Move to dstDir succeeded");
+        AssertTrue(!File.Exists(renamedPath!) && File.Exists(Path.Combine(dstDir, "gamma.log")), "Moved cleanly");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherDebounceAsync()
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"fw_watch_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(dir);
+    try
+    {
+        var count = 0;
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FolderWatcher(debounceMs: 120);
+        watcher.DirectoryChanged += (_, _) =>
+        {
+            Interlocked.Increment(ref count);
+            tcs.TrySetResult();
+        };
+        watcher.Watch(dir);
+
+        for (var i = 0; i < 5; i++)
+            await File.WriteAllTextAsync(Path.Combine(dir, $"f{i}.txt"), "x");
+
+        var completed = await Task.WhenAny(tcs.Task, Task.Delay(3000));
+        AssertTrue(completed == tcs.Task, "Watcher fired within timeout");
+        await Task.Delay(250);
+        AssertEqual(1, Volatile.Read(ref count), "5 rapid writes debounced into 1 notification");
+    }
+    finally
+    {
+        Directory.Delete(dir, recursive: true);
+    }
+}
+
+static void TestClearActiveSessionPreservesConfig()
+{
+    var c = new WorkspaceCoordinator { Theme = "Dark", Glass = GlassKind.Clear, GlassOpacity = 0.4 };
+    var w1 = c.CreateWindow(@"C:\One");
+    var w2 = c.CreateWindow(@"C:\Two");
+    c.Attach([w1.Id, w2.Id]);
+    c.SavePreset("Work", [Group(PaneLayout.Auto(2), @"C:\One", @"C:\Two")]);
+
+    c.ClearActiveSession();
+
+    AssertEqual(0, c.Windows.Count, "Active windows cleared");
+    AssertEqual(0, c.ActiveGroups.Count, "Active groups cleared");
+    AssertEqual("Dark", c.Theme, "Theme preserved");
+    AssertEqual(1, c.Presets.Count, "Presets preserved");
+}
+
+static void TestInterceptWinEPersistence()
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"fw_wine_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var path = Path.Combine(tempDir, "state.json");
+        var fresh = new WorkspaceCoordinator();
+        AssertTrue(!fresh.InterceptWinE, "InterceptWinE must default to false");
+
+        fresh.InterceptWinE = true;
+        fresh.CreateWindow(@"C:\One");
+        fresh.ClearActiveSession();
+        AssertTrue(fresh.InterceptWinE, "ClearActiveSession must preserve InterceptWinE");
+
+        WorkspaceStorage.Save(fresh.ToPersistedState(), path);
+        var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
+        AssertTrue(loaded.InterceptWinE, "InterceptWinE persisted across round-trip");
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+static void TestStartupArgsParsing()
+{
+    var docs = OperatingSystem.IsWindows() ? @"C:\Work\Docs" : "/work/docs";
+    var empty = StartupArgs.Parse(Array.Empty<string>());
+    AssertTrue(!empty.StartInTray && empty.TargetDirectory is null, "Empty args");
+
+    var trayOnly = StartupArgs.Parse(new[] { "--tray" });
+    AssertTrue(trayOnly.StartInTray && trayOnly.TargetDirectory is null, "--tray only");
+
+    var pathOnly = StartupArgs.Parse(new[] { $"\"{docs}\"" });
+    AssertTrue(!pathOnly.StartInTray && pathOnly.TargetDirectory == docs, "Quoted path");
+
+    var combined = StartupArgs.Parse(new[] { "-TRAY", docs });
+    AssertTrue(combined.StartInTray && combined.TargetDirectory == docs, "Combined flag + path");
+}
+
+static void TestStartupShortcutService()
+{
+    if (!OperatingSystem.IsWindows())
+        return;
+
+    var tempDir = Path.Combine(Path.GetTempPath(), $"fw_startup_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var fakeExe = Path.Combine(tempDir, "FoldCall.exe");
+        File.WriteAllText(fakeExe, "stub");
+
+        AssertTrue(!StartupShortcutService.IsEnabled(tempDir), "Disabled initially");
+        AssertTrue(StartupShortcutService.TrySetEnabled(true, out var err, fakeExe, tempDir), $"Create shortcut failed: {err}");
+        AssertTrue(StartupShortcutService.IsEnabled(tempDir), "Shortcut exists after enable");
+        AssertTrue(File.Exists(StartupShortcutService.GetShortcutPath(tempDir)), "Shortcut file present");
+
+        AssertTrue(StartupShortcutService.TrySetEnabled(false, out err, fakeExe, tempDir), $"Remove shortcut failed: {err}");
+        AssertTrue(!StartupShortcutService.IsEnabled(tempDir), "Shortcut removed after disable");
+
+        StartupShortcutService.TakeOverOldShortcut(fakeExe, tempDir);
+        AssertTrue(!StartupShortcutService.IsEnabled(tempDir), "Nothing to take over");
+        var old = Path.Combine(tempDir, "FolderWorkspace.lnk");
+        File.WriteAllText(old, "old");
+        StartupShortcutService.TakeOverOldShortcut(fakeExe, tempDir);
+        AssertTrue(StartupShortcutService.IsEnabled(tempDir) && !File.Exists(old), "The shortcut has the new name now");
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+static async Task TestSingleInstanceGuardIpcAsync()
+{
+    var id = Guid.NewGuid().ToString("N")[..8];
+    var mutexName = $@"Local\FW_TestMutex_{id}";
+    var pipeName = $"FW_TestPipe_{id}";
+
+    using var primary = new SingleInstanceGuard(mutexName, pipeName);
+    using var secondary = new SingleInstanceGuard(mutexName, pipeName);
+
+    AssertTrue(primary.TryAcquirePrimary(), "Primary acquires mutex");
+    AssertTrue(!secondary.TryAcquirePrimary(), "Secondary sees existing primary");
+
+    var tcs = new TaskCompletionSource<StartupCommand>(TaskCreationOptions.RunContinuationsAsynchronously);
+    primary.StartListening(cmd => tcs.TrySetResult(cmd));
+
+    var sent = SingleInstanceGuard.SendActivationToPrimary(new StartupCommand(false, @"C:\TargetDir"), pipeName);
+    AssertTrue(sent, "Secondary sent IPC activation");
+
+    var completed = await Task.WhenAny(tcs.Task, Task.Delay(3000));
+    AssertTrue(completed == tcs.Task, "Primary received IPC within timeout");
+    var received = await tcs.Task;
+    AssertTrue(!received.StartInTray && received.TargetDirectory == @"C:\TargetDir", "IPC payload matches");
+}
+
+static void TestBoundsClamper()
+{
+    // Disconnected monitor off to the right (X=3000) -> clamped inside primary 1920x1040 work area.
+    var offscreen = new WindowBounds(3000, 1400, 900, 620, IsMaximized: true);
+    var clamped = BoundsClamper.ClampToWorkArea(offscreen, 0, 0, 1920, 1040);
+    AssertEqual(new WindowBounds(1020, 420, 900, 620, IsMaximized: true), clamped, "Off-screen clamped");
+
+    // Oversized window -> shrunk to fit work area.
+    var huge = new WindowBounds(-100, -50, 4000, 3000);
+    var shrunk = BoundsClamper.ClampToWorkArea(huge, 0, 0, 1920, 1040);
+    AssertEqual(new WindowBounds(0, 0, 1920, 1040), shrunk, "Oversized shrunk");
+
+    // Already inside -> unchanged.
+    var valid = new WindowBounds(120, 90, 900, 620);
+    AssertEqual(valid, BoundsClamper.ClampToWorkArea(valid, 0, 0, 1920, 1040), "Valid bounds preserved");
+}
+
+static async Task TestJunctionSkipDuringCopyAsync()
+{
+    var root = Path.Combine(Path.GetTempPath(), $"fw_junc_{Guid.NewGuid():N}");
+    var src = Path.Combine(root, "src");
+    var dst = Path.Combine(root, "dst");
+    var loopJunction = Path.Combine(src, "loop_link");
+    Directory.CreateDirectory(src);
+    Directory.CreateDirectory(dst);
+
+    try
+    {
+        await File.WriteAllTextAsync(Path.Combine(src, "keep.txt"), "ok");
+
+        CreateDirectoryLink(loopJunction, src);
+        AssertTrue(Directory.Exists(loopJunction), "Test junction created");
+
+        var res = await FileOperationService.CopyItemsAsync(new[] { src }, dst, CancellationToken.None);
+        AssertEqual(1, res.SucceededCount, "Parent copy completed");
+        AssertTrue(File.Exists(Path.Combine(dst, "src", "keep.txt")), "Regular file copied");
+        AssertTrue(!Directory.Exists(Path.Combine(dst, "src", "loop_link")), "Cyclic junction was not copied");
+        AssertTrue(res.Errors.Any(e => e.Contains("Skipped symlink/junction", StringComparison.Ordinal)), "Warning emitted for skipped junction");
+    }
+    finally
+    {
+        if (Directory.Exists(loopJunction))
+            Directory.Delete(loopJunction);
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestOldSettings() => WithTempDirectory(root =>
+{
+    var path = Path.Combine(root, "state.json");
+    File.WriteAllText(path, """
+        {
+          "Theme": "Dark",
+          "SavedPresets": [
+            { "Id": "11111111-0000-0000-0000-000000000000", "Name": "OneDir", "Layout": "AutoGrid", "Directories": ["C:\\OnlyOne"] },
+            { "Id": "22222222-0000-0000-0000-000000000000", "Name": "DupDir", "Layout": "AutoGrid", "Directories": ["/Same", "/Same/"] },
+            { "Id": "33333333-0000-0000-0000-000000000000", "Name": "Pair", "Layout": "Vertical", "Directories": ["/A", "/B"], "ColumnRatios": [1.0], "RowRatios": [3.0, 1.0] }
+          ],
+          "Macros": [
+            { "Id": "44444444-0000-0000-0000-000000000000", "Name": "Cut", "Items": [
+              { "Directories": ["/A", "/B", "/C"], "Layout": "AutoGrid", "ColumnRatios": [1.0, 3.0], "RowRatios": [1.0, 1.0], "Bounds": { "X": 1, "Y": 2, "Width": 800, "Height": 600, "IsMaximized": false } },
+              { "Directories": ["/D"] } ] }
+          ],
+          "Hotkeys": [
+            { "Name": "Both", "Modifiers": 3, "VirtualKey": 65, "Kind": "SummonGroup", "TargetDirectories": ["/B", "/A"], "GroupLayout": "Horizontal" },
+            { "Name": "Docs", "Modifiers": 3, "VirtualKey": 66, "Kind": "SummonDirectory", "TargetDirectory": "/Docs", "TargetDirectories": [], "GroupLayout": "AutoGrid" }
+          ]
+        }
+        """);
+    var presets = WorkspaceStorage.Load(path).Presets!;
+    AssertEqual("Pair, Cut, Docs", string.Join(", ", presets.Select(p => p.Name)), "What became of the old settings");
+    AssertEqual("0.75", FormattableString.Invariant($"{presets[0].Items[0].Shape.Places()[0].Height:0.##}"), "The sizes of the old layout");
+    AssertEqual(new Shortcut(3, 65), presets[0].Key, "The hotkey of the same folders moved to the preset");
+    AssertTrue(presets[1].Items[0].Shape.Places() is [var a, var b, var last] && a.Width < b.Width && last.Width == 1, "A grid without the old hole");
+    AssertEqual(800, presets[1].Items[0].Bounds.Width, "Place kept");
+    AssertTrue(!presets[2].OnTitleBar && presets[2].Items[0].Directories.Count == 1, "A hotkey does not appear on the title bar by itself");
+
+    // Once saved in the new form, the old one is not read again.
+    var c = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
+    foreach (var preset in c.Presets.ToList())
+        c.DeletePreset(preset.Id);
+    WorkspaceStorage.Save(c.ToPersistedState(), path);
+    AssertEqual(0, WorkspaceStorage.Load(path).Presets!.Count, "Deleted presets do not come back");
+    AssertEqual(!OperatingSystem.IsLinux(), WorkspaceCoordinator.PathsEqual("/Photos", "/photos"), "Only Linux tells names apart by case");
+});
+
+static async Task TestFolderWatcherConcurrentStressAsync()
+{
+    var d1 = Path.Combine(Path.GetTempPath(), $"fw_stress1_{Guid.NewGuid():N}");
+    var d2 = Path.Combine(Path.GetTempPath(), $"fw_stress2_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(d1);
+    Directory.CreateDirectory(d2);
+    try
+    {
+        using var watcher = new FolderWatcher(debounceMs: 50);
+        watcher.DirectoryChanged += (_, _) => { };
+
+        var writerTask = Task.Run(async () =>
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                await File.WriteAllTextAsync(Path.Combine(d1, $"a{i}.txt"), "x");
+                await Task.Delay(5);
+            }
+        });
+
+        for (var i = 0; i < 20; i++)
+        {
+            watcher.Watch(i % 2 == 0 ? d1 : d2);
+            if (i % 5 == 0)
+                watcher.Stop();
+            await Task.Delay(4);
+        }
+
+        await writerTask;
+        await Task.Delay(100);
+    }
+    finally
+    {
+        Directory.Delete(d1, recursive: true);
+        Directory.Delete(d2, recursive: true);
+    }
+}
+
+static void TestSessionPipe()
+{
+    if (OperatingSystem.IsWindows())
+    {
+        var expectedSuffix = $"_S{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
+        AssertTrue(SingleInstanceGuard.DefaultPipeName.EndsWith(expectedSuffix, StringComparison.Ordinal), "Pipe name scoped by SessionId");
+    }
+}
+
+static void CreateDirectoryLink(string link, string target)
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        Directory.CreateSymbolicLink(link, target);
+        return;
+    }
+
+    // A junction, because symbolic links need extra rights on Windows.
+    using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+    {
+        CreateNoWindow = true,
+        UseShellExecute = false
+    });
+    mklink!.WaitForExit(3000);
+}
+
+static void WithTempDirectory(Action<string> body)
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        body(root);
+    }
+    finally
+    {
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static WorkspacePersistedState StateWithOnePreset()
+{
+    var c = new WorkspaceCoordinator();
+    c.SavePreset("Work", [Group(PaneLayout.Auto(2), @"C:\One", @"C:\Two")]);
+    return c.ToPersistedState();
+}
+
+static void TestUnreadableStateIsBackedUp() => WithTempDirectory(root =>
+{
+    var path = Path.Combine(root, "state.json");
+    WorkspaceStorage.Save(StateWithOnePreset(), path);
+    var original = File.ReadAllText(path).Replace("\"Columns\"", "\"SomeFutureLayout\"");
+    File.WriteAllText(path, original);
+
+    var loaded = WorkspaceStorage.Load(path);
+    AssertEqual(0, loaded.Presets!.Count, "Unreadable state falls back to empty");
+    WorkspaceStorage.Save(loaded, path);
+
+    var backups = Directory.GetFiles(root, "state.json.*.bak");
+    AssertEqual(1, backups.Length, "One backup created");
+    AssertEqual(original, File.ReadAllText(backups[0]), "Backup holds the original content");
+    AssertEqual(0, WorkspaceStorage.Load(path).Presets!.Count, "New state saved normally");
+    AssertEqual(1, Directory.GetFiles(root, "state.json.*.bak").Length, "Readable state creates no further backup");
+});
+
+static async Task TestBrieflyLockedStateIsLoadedAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var path = Path.Combine(root, "state.json");
+        WorkspaceStorage.Save(StateWithOnePreset(), path);
+
+        var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            locked.Dispose();
+        });
+        var loaded = WorkspaceStorage.Load(path);
+        await release;
+
+        AssertEqual(1, loaded.Presets!.Count, "Preset survives a brief lock");
+        AssertEqual(1, Directory.GetFiles(root).Length, "No backup needed");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderCopyContinuesPastLockedFileAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
+        var dst = Directory.CreateDirectory(Path.Combine(root, "dst")).FullName;
+        Directory.CreateDirectory(Path.Combine(src, "sub"));
+        foreach (var name in new[] { "a.txt", "locked.txt", "z.txt", Path.Combine("sub", "inner.txt") })
+            await File.WriteAllTextAsync(Path.Combine(src, name), name);
+
+        FileOperationResult result;
+        using (new FileStream(Path.Combine(src, "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            result = await FileOperationService.CopyItemsAsync(new[] { src }, dst, CancellationToken.None);
+
+        AssertEqual(3, Directory.GetFiles(dst, "*", SearchOption.AllDirectories).Length, "Every unlocked file copied");
+        AssertEqual(1, result.Errors.Count, "Exactly one error");
+        AssertTrue(result.Errors[0].StartsWith("locked.txt", StringComparison.Ordinal), "Error names the locked file");
+        AssertEqual(0, result.SucceededCount, "Incomplete folder is not counted as copied");
+        AssertEqual(1, result.CreatedPaths.Count, "Partially created folder is reported");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestMoveDirectoryByCopy() => WithTempDirectory(root =>
+{
+    string MakeSource(string name)
+    {
+        var dir = Path.Combine(root, name);
+        Directory.CreateDirectory(Path.Combine(dir, "objects"));
+        File.WriteAllText(Path.Combine(dir, "readme.txt"), "x");
+        File.WriteAllText(Path.Combine(dir, "objects", "blob"), "x");
+        File.SetAttributes(Path.Combine(dir, "objects", "blob"), FileAttributes.ReadOnly);
+        return dir;
+    }
+
+    var errors = new List<string>();
+    var repo = MakeSource("repo");
+    var repoDest = Path.Combine(root, "repo_moved");
+    AssertTrue(FileOperationService.MoveDirectoryByCopy(repo, repoDest, errors, CancellationToken.None), "Move succeeds");
+    AssertEqual(0, errors.Count, "No errors");
+    AssertTrue(!Directory.Exists(repo), "Source with read-only file fully removed");
+    AssertTrue(File.Exists(Path.Combine(repoDest, "objects", "blob")), "Read-only file copied");
+    AssertTrue((File.GetAttributes(Path.Combine(repoDest, "objects", "blob")) & FileAttributes.ReadOnly) != 0, "Read-only attribute kept");
+
+    var busy = MakeSource("busy");
+    using (new FileStream(Path.Combine(busy, "readme.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        AssertTrue(!FileOperationService.MoveDirectoryByCopy(busy, Path.Combine(root, "busy_moved"), errors, CancellationToken.None), "Incomplete move reports failure");
+    }
+    AssertEqual(2, Directory.GetFiles(busy, "*", SearchOption.AllDirectories).Length, "Incomplete move keeps the whole source");
+    AssertTrue(errors.Any(e => e.Contains("was not deleted", StringComparison.Ordinal)), "User is told the source was kept");
+});
+
+static void TestCallReusesOpenGroup()
+{
+    var c = new WorkspaceCoordinator();
+    var (a, b) = (c.CreateWindow(@"C:\Work\A"), c.CreateWindow(@"C:\Work\B"));
+    var bounds = new WindowBounds(500, 300, 1000, 700);
+    var group = c.Attach([a.Id, b.Id], PaneLayout.Rows(2), bounds);
+
+    // An independent duplicate of a member folder must not pull the open group apart.
+    c.CreateWindow(@"C:\Work\A");
+
+    var shape = PaneLayout.Columns(2);
+    shape.SetSizes([1, 3]);
+    var called = c.Call(c.SavePreset("Pair", [Group(shape, @"C:\Work\B", @"C:\Work\A")]), Somewhere, Somewhere);
+    AssertTrue(c.ActiveGroups is [var only] && only == group && called.Windows is [var id] && id == group.Id, "Same group reused");
+    AssertEqual(3, c.Windows.Count, "No window created");
+    AssertEqual(bounds, group.GroupBounds, "A preset without a place leaves the group where it is");
+    AssertTrue(group.MemberIds.SequenceEqual([b.Id, a.Id]), "The folders are in the order of the preset");
+    AssertEqual(shape.ToString(), group.Shape.ToString(), "In its shape");
+
+    // They belong together anyway, so sending them home means apart.
+    c.TakeBack(called);
+    AssertEqual(0, c.ActiveGroups.Count, "Apart");
+}
+
+static void TestListReconciler()
+{
+    // One file at the front of a date-sorted list grows and moves to the end: only that row may be touched.
+    var items = Enumerable.Range(0, 50).Select(i => $"item{i}").ToList();
+    var bound = new System.Collections.ObjectModel.ObservableCollection<string>(items);
+    var changes = 0;
+    bound.CollectionChanged += (_, _) => changes++;
+    var desired = items.Skip(1).Append(items[0]).ToList();
+    ListReconciler.Reconcile(bound, desired);
+    AssertTrue(bound.SequenceEqual(desired), "Moved item ends up last");
+    AssertEqual(2, changes, "One removal and one insertion");
+
+    changes = 0;
+    ListReconciler.Reconcile(bound, desired);
+    AssertEqual(0, changes, "Unchanged list is left alone");
+
+    var random = new Random(1234);
+    var pool = Enumerable.Range(0, 40).Select(i => $"p{i}").ToArray();
+    for (var round = 0; round < 2000; round++)
+    {
+        random.Shuffle(pool);
+        var current = pool.Take(random.Next(41)).ToList();
+        random.Shuffle(pool);
+        var target = pool.Take(random.Next(41)).ToList();
+        ListReconciler.Reconcile(current, target);
+        AssertTrue(current.SequenceEqual(target), $"Random round {round}");
+    }
+}
+
+static void TestSummarizeErrors()
+{
+    var errors = Enumerable.Range(1, 8).Select(i => $"e{i}").ToList();
+    var lines = FileOperationService.SummarizeErrors(errors, maxLines: 5).Split(Environment.NewLine);
+    AssertEqual(6, lines.Length, "Five errors and a remainder line");
+    AssertEqual("...and 3 more.", lines[5], "Remainder count");
+    AssertEqual("e1", FileOperationService.SummarizeErrors(errors.Take(1).ToList()), "Single error unchanged");
+}
+
+static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs)
+{
+    var deadline = Environment.TickCount64 + timeoutMs;
+    while (!condition())
+    {
+        if (Environment.TickCount64 > deadline)
+            return false;
+        await Task.Delay(20);
+    }
+    return true;
+}
+
+static async Task TestFolderWatcherMaxWaitAsync()
+{
+    var dir = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var count = 0;
+        using var watcher = new FolderWatcher(debounceMs: 200, maxWaitMs: 500);
+        watcher.DirectoryChanged += (_, _) => Interlocked.Increment(ref count);
+        watcher.Watch(dir);
+
+        var duringWrites = 0;
+        var end = Environment.TickCount64 + 2000;
+        while (Environment.TickCount64 < end)
+        {
+            await File.AppendAllTextAsync(Path.Combine(dir, "growing.log"), "x");
+            await Task.Delay(30);
+            duringWrites = Volatile.Read(ref count);
+        }
+
+        AssertTrue(duringWrites is >= 2 and <= 6, $"Regular notifications during continuous writes, got {duringWrites}");
+    }
+    finally
+    {
+        Directory.Delete(dir, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherMissingFolderAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var dir = Path.Combine(root, "later");
+        var count = 0;
+        using var watcher = new FolderWatcher(debounceMs: 50, retryMs: 100);
+        watcher.DirectoryChanged += (_, _) => Interlocked.Increment(ref count);
+        watcher.Watch(dir);
+
+        await Task.Delay(300);
+        AssertEqual(0, Volatile.Read(ref count), "Silent while the folder is missing");
+
+        Directory.CreateDirectory(dir);
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) == 1, 3000), "Notified when the folder appears");
+
+        await File.WriteAllTextAsync(Path.Combine(dir, "a.txt"), "x");
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) >= 2, 3000), "Changes are reported afterwards");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherRecoversAsync()
+{
+    // Only Windows reports the loss of the watched folder as an error.
+    if (!OperatingSystem.IsWindows())
+        return;
+
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(root, "watched")).FullName;
+        var count = 0;
+        using var watcher = new FolderWatcher(debounceMs: 50, retryMs: 100);
+        watcher.DirectoryChanged += (_, _) => Interlocked.Increment(ref count);
+        watcher.Watch(dir);
+
+        Directory.Delete(dir);
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) >= 1, 3000), "Loss of the folder is reported");
+        await Task.Delay(300);
+
+        var before = Volatile.Read(ref count);
+        Directory.CreateDirectory(dir);
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) > before, 3000), "Notified when the folder is back");
+        await Task.Delay(300);
+
+        before = Volatile.Read(ref count);
+        await File.WriteAllTextAsync(Path.Combine(dir, "a.txt"), "x");
+        AssertTrue(await WaitUntilAsync(() => Volatile.Read(ref count) > before, 3000), "Changes are reported again");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestFolderWatcherCancelledWatchAsync()
+{
+    var current = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    var stale = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var reported = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var watcher = new FolderWatcher(debounceMs: 50);
+        watcher.DirectoryChanged += (_, dir) => reported.Enqueue(dir);
+        watcher.Watch(current);
+        watcher.Watch(stale, new CancellationToken(canceled: true));
+
+        await File.WriteAllTextAsync(Path.Combine(stale, "a.txt"), "x");
+        await File.WriteAllTextAsync(Path.Combine(current, "a.txt"), "x");
+        AssertTrue(await WaitUntilAsync(() => !reported.IsEmpty, 3000), "Current folder is still watched");
+        await Task.Delay(200);
+        AssertTrue(reported.All(d => d == current), "Stale folder is not watched");
+    }
+    finally
+    {
+        Directory.Delete(current, recursive: true);
+        Directory.Delete(stale, recursive: true);
+    }
+}
+
+static void TestPathResolver()
+{
+    var here = Path.GetFullPath(Path.GetTempPath());
+    if (OperatingSystem.IsWindows())
+    {
+        AssertEqual(@"C:\", PathResolver.ToAbsolute("C:", here), "Bare drive means its root");
+        AssertEqual(@"C:\", PathResolver.ToAbsolute("C:\"", here), "What Windows passes for a quoted \"C:\\\"");
+        AssertEqual(@"\\server\share", PathResolver.ToAbsolute(@" ""\\server\share"" ", here), "UNC path kept, quotes removed");
+    }
+
+    AssertEqual(string.Empty, PathResolver.ToAbsolute("  ", here), "Blank input");
+    AssertEqual(Path.Combine(here, "docs"), PathResolver.ToAbsolute("docs", here), "Relative path uses the given base");
+
+    var dot = StartupArgs.Parse(new[] { "." }, here).TargetDirectory;
+    AssertTrue(WorkspaceCoordinator.PathsEqual(here, dot), "'.' resolves to the caller's folder");
+
+    if (OperatingSystem.IsWindows())
+        AssertEqual(@"C:\", WorkspaceCoordinator.NormalizeDirectory("C:"), "NormalizeDirectory treats a bare drive as its root");
+}
+
+static async Task TestCopyIntoLinkBackIntoSourceAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    var link = Path.Combine(root, "link");
+    try
+    {
+        var src = Path.Combine(root, "src");
+        var inner = Directory.CreateDirectory(Path.Combine(src, "inner")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(src, "a.txt"), "x");
+
+        CreateDirectoryLink(link, inner);
+        AssertTrue(Directory.Exists(link), "Test link created");
+
+        var result = await FileOperationService.CopyItemsAsync(new[] { src }, link, CancellationToken.None);
+        AssertEqual(0, result.SucceededCount, "Copy refused");
+        AssertTrue(result.Errors.Single().Contains("into itself", StringComparison.Ordinal), "Reason given");
+        AssertTrue(!Directory.EnumerateFileSystemEntries(inner).Any(), "Nothing was created");
+
+        // A link that leads elsewhere is still a valid target.
+        var other = Directory.CreateDirectory(Path.Combine(root, "other")).FullName;
+        result = await FileOperationService.CopyItemsAsync(new[] { other }, link, CancellationToken.None);
+        AssertEqual(1, result.SucceededCount, "Unrelated folder can be copied through the link");
+    }
+    finally
+    {
+        if (Directory.Exists(link))
+            Directory.Delete(link);
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestShouldMoveOnDrop()
+{
+    var root = Path.GetPathRoot(Path.GetTempPath())!;
+    var source = new[] { Path.Combine(root, "a", "f.txt") };
+    var target = Path.Combine(root, "b");
+    AssertTrue(FileOperationService.ShouldMoveOnDrop(source, target, copyRequested: false, sourceAllowsMove: true), "Same drive moves");
+    AssertTrue(!FileOperationService.ShouldMoveOnDrop(source, target, copyRequested: true, sourceAllowsMove: true), "Ctrl copies");
+    AssertTrue(!FileOperationService.ShouldMoveOnDrop(source, target, copyRequested: false, sourceAllowsMove: false), "Copy-only source copies");
+
+    if (OperatingSystem.IsWindows())
+    {
+        AssertTrue(!FileOperationService.ShouldMoveOnDrop(new[] { @"D:\f.txt" }, @"C:\b", false, true), "Other drive copies");
+        AssertTrue(!FileOperationService.ShouldMoveOnDrop(new[] { @"C:\f.txt", @"D:\f.txt" }, @"C:\b", false, true), "Mixed drives copy");
+    }
+}
+
+static void TestKeepReachable()
+{
+    var primary = new WorkArea(0, 0, 1920, 1040);
+    var right = new WorkArea(1920, 0, 1920, 1040);
+    var both = new[] { primary, right };
+
+    void AssertKept(WindowBounds bounds, string context) =>
+        AssertEqual(bounds, BoundsClamper.KeepReachable(bounds, both, primary), context);
+
+    AssertKept(new WindowBounds(-7, 0, 974, 1047), "Snapped to the left edge");
+    AssertKept(new WindowBounds(1500, 100, 900, 620), "Spanning two monitors");
+    AssertKept(new WindowBounds(300, 900, 900, 620), "Partly below the screen");
+    AssertKept(new WindowBounds(-500, 50, 900, 620, IsMaximized: true), "Partly left of the screen");
+
+    var lost = new WindowBounds(4500, 100, 900, 620);
+    AssertEqual(new WindowBounds(1020, 100, 900, 620), BoundsClamper.KeepReachable(lost, both, primary), "Disconnected monitor");
+    var above = new WindowBounds(100, -400, 900, 620);
+    AssertEqual(new WindowBounds(100, 0, 900, 620), BoundsClamper.KeepReachable(above, both, primary), "Title bar above the screen");
+    var huge = new WindowBounds(0, 0, 3840, 1040);
+    AssertEqual(new WindowBounds(0, 0, 1920, 1040), BoundsClamper.KeepReachable(huge, new[] { primary }, primary), "Too large for the remaining monitor");
+}
+
+static async Task TestPipeBackoffAsync()
+{
+    var id = Guid.NewGuid().ToString("N")[..8];
+    var pipeName = $"FW_TestPipe_{id}";
+    using var guard = new SingleInstanceGuard($@"Local\FW_TestMutex_{id}", pipeName);
+    AssertTrue(guard.TryAcquirePrimary(), "Primary acquired");
+
+    var received = new TaskCompletionSource<StartupCommand>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using (new System.IO.Pipes.NamedPipeServerStream(pipeName, System.IO.Pipes.PipeDirection.In, 1))
+    {
+        guard.StartListening(cmd => received.TrySetResult(cmd));
+        await Task.Delay(1000);
+        AssertTrue(guard.FailedListenAttempts is >= 1 and <= 6, $"Few retries while blocked, got {guard.FailedListenAttempts}");
+    }
+
+    AssertTrue(await Task.Run(() => SingleInstanceGuard.SendActivationToPrimary(new StartupCommand(false, "x"), pipeName, timeoutMs: 5000)), "Reachable again");
+    AssertTrue(await Task.WhenAny(received.Task, Task.Delay(3000)) == received.Task, "Activation received");
+}
+
+static async Task TestSaveWhileFileIsHeldAsync()
+{
+    var dir = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var path = Path.Combine(dir, "state.json");
+        WorkspaceStorage.Save(new WorkspacePersistedState { Theme = "Light" }, path);
+
+        // Antivirus and backup tools read a file right after it changes, and Windows then refuses to replace it.
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            reader.Dispose();
+        });
+
+        WorkspaceStorage.Save(new WorkspacePersistedState { Theme = "Dark" }, path);
+        await release;
+        AssertEqual("Dark", WorkspaceStorage.Load(path).Theme, "Newer state is on disk");
+        AssertEqual(1, Directory.GetFiles(dir).Length, "No temporary files are left");
+    }
+    finally
+    {
+        Directory.Delete(dir, recursive: true);
+    }
+}

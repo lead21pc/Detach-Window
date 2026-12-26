@@ -1,18 +1,22 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using FolderWorkspace.Core;
+using FoldCall.Core;
 
-namespace FolderWorkspace.UI;
+namespace FoldCall.UI;
 
 /// <summary>Several folders bound into one window.</summary>
 public sealed class GroupWindow : GlassWindow
 {
-    private readonly Grid _grid = new() { Name = "PaneGrid" };
+    /// <summary>This close to the edge of the window, folders join beside all panes instead of one.</summary>
+    private const double EdgeWidth = 26;
+
+    private readonly Panel _panes = new() { Name = "Panes" };
+    private string _shownShape = "";
 
     public GroupWindow(Guid groupId, WorkspaceCoordinator coordinator, WindowHost host) : base(groupId, coordinator, host)
     {
-        Body = _grid;
+        Body = _panes;
     }
 
     protected override IEnumerable<Button> ExtraTools
@@ -25,15 +29,19 @@ public sealed class GroupWindow : GlassWindow
         }
     }
 
-    public bool Shows(IReadOnlyList<Guid> members) =>
-        _grid.Children.OfType<FolderPane>().Select(p => p.WindowId).SequenceEqual(members);
+    private IEnumerable<FolderPane> Panes => PanesIn(_panes);
+
+    private static IEnumerable<FolderPane> PanesIn(Panel panel) =>
+        panel.Children.SelectMany(child => child is FolderPane pane ? [pane] : child is Panel inner ? PanesIn(inner) : []);
+
+    public bool Shows(FolderGroupState group) => _shownShape == group.Shape.ToString() && Panes.Select(p => p.WindowId).SequenceEqual(group.MemberIds);
 
     /// <summary>Gives every pane up, so the windows that take over can show them.</summary>
     public void ReleasePanes()
     {
-        _grid.Children.Clear();
-        _grid.ColumnDefinitions.Clear();
-        _grid.RowDefinitions.Clear();
+        foreach (var pane in Panes.ToList())
+            ((Panel)pane.Parent!).Children.Remove(pane);
+        _panes.Children.Clear();
     }
 
     public void Rebuild()
@@ -43,35 +51,76 @@ public sealed class GroupWindow : GlassWindow
 
         UpdateTitle();
         ReleasePanes();
+        var next = 0;
+        _panes.Children.Add(Build(group.Shape));
+        _shownShape = group.Shape.ToString();
 
-        var dims = WorkspaceCoordinator.ComputeGridDimensions(group.Layout, group.MemberIds.Count);
-        for (var c = 0; c < dims.Columns; c++)
+        Control Build(PaneLayout part)
         {
-            if (c > 0)
-                _grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-            _grid.ColumnDefinitions.Add(new ColumnDefinition(Star(group.ColumnRatios, c)));
+            if (part.Parts.Count == 0)
+            {
+                var pane = Host.PaneFor(group.MemberIds[next]);
+                pane.SetHost(this, slot: ++next);
+                return pane;
+            }
+
+            var grid = new Grid();
+            for (var i = 0; i < part.Parts.Count; i++)
+            {
+                if (i > 0)
+                {
+                    var bar = new PaneSplitter(part.Split == SplitKind.Columns ? Orientation.Vertical : Orientation.Horizontal, i * 2 - 1);
+                    bar.DragCompleted += (_, _) => SaveSizes(part, grid);
+                    Add(bar, GridLength.Auto, i * 2 - 1);
+                }
+
+                Add(Build(part.Parts[i]), new GridLength(part.Parts[i].Size, GridUnitType.Star), i * 2);
+            }
+
+            return grid;
+
+            void Add(Control child, GridLength size, int index)
+            {
+                if (part.Split == SplitKind.Columns)
+                {
+                    grid.ColumnDefinitions.Add(new ColumnDefinition(size));
+                    Grid.SetColumn(child, index);
+                }
+                else
+                {
+                    grid.RowDefinitions.Add(new RowDefinition(size));
+                    Grid.SetRow(child, index);
+                }
+
+                grid.Children.Add(child);
+            }
+        }
+    }
+
+    private void SaveSizes(PaneLayout part, Grid grid)
+    {
+        part.SetSizes(part.Split == SplitKind.Columns
+            ? grid.ColumnDefinitions.Where(c => c.Width.IsStar).Select(c => c.Width.Value).ToList()
+            : grid.RowDefinitions.Where(r => r.Height.IsStar).Select(r => r.Height.Value).ToList());
+        _shownShape = Coordinator.FindGroup(Id)?.Shape.ToString() ?? "";
+        Host.SaveState();
+    }
+
+    protected override DropPlace PlaceAt(Point point, Rect body)
+    {
+        var (left, top) = (point.X - body.X, point.Y - body.Y);
+        var edges = new[] { (Side.Left, left), (Side.Right, body.Width - left), (Side.Top, top), (Side.Bottom, body.Height - top) };
+        var (side, distance) = edges.MinBy(e => e.Item2);
+        if (distance < EdgeWidth)
+            return new DropPlace(side);
+
+        foreach (var pane in Panes)
+        {
+            if (pane.TranslatePoint(default, this) is { } corner && new Rect(corner, pane.Bounds.Size) is var area && area.Contains(point))
+                return new DropPlace(SideAt(point, area), pane.WindowId);
         }
 
-        for (var r = 0; r < dims.Rows; r++)
-        {
-            if (r > 0)
-                _grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            _grid.RowDefinitions.Add(new RowDefinition(Star(group.RowRatios, r)));
-        }
-
-        for (var i = 0; i < group.MemberIds.Count; i++)
-        {
-            var pane = Host.PaneFor(group.MemberIds[i]);
-            pane.SetHost(this, slot: i + 1);
-            Grid.SetColumn(pane, i % dims.Columns * 2);
-            Grid.SetRow(pane, i / dims.Columns * 2);
-            _grid.Children.Add(pane);
-        }
-
-        for (var c = 1; c < dims.Columns; c++)
-            AddSplitter(Orientation.Vertical, c * 2 - 1);
-        for (var r = 1; r < dims.Rows; r++)
-            AddSplitter(Orientation.Horizontal, r * 2 - 1);
+        return default;
     }
 
     public void UpdateTitle()
@@ -79,7 +128,7 @@ public sealed class GroupWindow : GlassWindow
         if (Coordinator.FindGroup(Id) is not { } group)
             return;
         var folders = group.MemberIds.Select(id => PathResolver.NameOf(Coordinator.FindWindow(id)?.Directory ?? "")).ToList();
-        SetTitle(string.Join("  +  ", folders), $"{group.Name} ({folders.Count} panes) — FolderWorkspace", group.Name);
+        SetTitle(string.Join("  +  ", folders), $"{group.Name} ({folders.Count} panes) — FoldCall", group.Name);
     }
 
     protected override void RecordBounds(WindowBounds bounds, bool maximized)
@@ -89,32 +138,4 @@ public sealed class GroupWindow : GlassWindow
     }
 
     protected override void OnClosedByUser() => Host.OnGroupWindowClosedByUser(this);
-
-    private static GridLength Star(List<double> ratios, int index) =>
-        new(Math.Max(WorkspaceCoordinator.MinRatio, index < ratios.Count ? ratios[index] : 1.0), GridUnitType.Star);
-
-    private void AddSplitter(Orientation orientation, int index)
-    {
-        var splitter = new PaneSplitter(orientation, index);
-        splitter.DragCompleted += (_, _) => SaveRatios();
-        if (orientation == Orientation.Vertical)
-        {
-            Grid.SetColumn(splitter, index);
-            Grid.SetRowSpan(splitter, _grid.RowDefinitions.Count);
-        }
-        else
-        {
-            Grid.SetRow(splitter, index);
-            Grid.SetColumnSpan(splitter, _grid.ColumnDefinitions.Count);
-        }
-
-        _grid.Children.Add(splitter);
-    }
-
-    private void SaveRatios()
-    {
-        Coordinator.UpdateColumnRatios(Id, _grid.ColumnDefinitions.Where(c => c.Width.IsStar).Select(c => c.Width.Value).ToList());
-        Coordinator.UpdateRowRatios(Id, _grid.RowDefinitions.Where(r => r.Height.IsStar).Select(r => r.Height.Value).ToList());
-        Host.SaveState();
-    }
 }

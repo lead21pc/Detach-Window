@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 public sealed record DirectoryLoadResult(
     string Directory,

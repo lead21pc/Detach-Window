@@ -2,12 +2,13 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 
-namespace FolderWorkspace.Interop;
+namespace FoldCall.Interop;
 
 [SupportedOSPlatform("windows")]
 public static class StartupShortcutService
 {
-    private const string ShortcutFileName = "FolderWorkspace.lnk";
+    private const string ShortcutFileName = "FoldCall.lnk";
+    private const string OldShortcutFileName = "FolderWorkspace.lnk";
     private static readonly Guid ClsidShellLink = new("00021401-0000-0000-C000-000000000046");
 
     [ComImport]
@@ -60,6 +61,14 @@ public static class StartupShortcutService
     public static bool IsEnabled(string? startupDirectory = null) =>
         File.Exists(GetShortcutPath(startupDirectory));
 
+    /// <summary>Replaces the shortcut that this app made while it was called FolderWorkspace.</summary>
+    public static void TakeOverOldShortcut(string? exePath = null, string? startupDirectory = null)
+    {
+        var old = Path.Combine(Path.GetDirectoryName(GetShortcutPath(startupDirectory))!, OldShortcutFileName);
+        if (File.Exists(old) && TrySetEnabled(true, out _, exePath, startupDirectory))
+            File.Delete(old);
+    }
+
     public static bool TrySetEnabled(
         bool enabled,
         out string? error,
@@ -108,7 +117,7 @@ public static class StartupShortcutService
                 link.SetPath(targetExe);
                 link.SetArguments("--tray");
                 link.SetWorkingDirectory(Path.GetDirectoryName(targetExe) ?? string.Empty);
-                link.SetDescription("FolderWorkspace (Start in System Tray)");
+                link.SetDescription("FoldCall (Start in System Tray)");
                 link.SetIconLocation(targetExe, 0);
                 persist.Save(shortcutPath, true);
                 return true;

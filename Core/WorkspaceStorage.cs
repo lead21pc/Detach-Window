@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace FolderWorkspace.Core;
+namespace FoldCall.Core;
 
 public static class WorkspaceStorage
 {
@@ -21,7 +21,7 @@ public static class WorkspaceStorage
     /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
     /// UI tests run next to the real app without touching its presets or hotkeys.
     /// </summary>
-    public const string DataDirectoryVariable = "FOLDERWORKSPACE_DATA_DIR";
+    public const string DataDirectoryVariable = "FOLDCALL_DATA_DIR";
 
     public static string? DataDirectoryOverride =>
         Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
@@ -29,19 +29,47 @@ public static class WorkspaceStorage
     public static string DefaultStatePath => Path.Combine(
         DataDirectoryOverride ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "FolderWorkspace"),
+            "FoldCall"),
         "state.json");
+
+    /// <summary>
+    /// Until version 0.3 the app was called FolderWorkspace. Copies the settings it left, once, and leaves the originals alone.
+    /// </summary>
+    /// <returns>True if the user comes from that version.</returns>
+    public static bool TakeOverOldSettings(string? newPath = null, string? oldPath = null)
+    {
+        // A separate data folder has nothing to do with the user's own settings.
+        if (newPath is null && DataDirectoryOverride is not null)
+            return false;
+
+        newPath ??= DefaultStatePath;
+        oldPath ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FolderWorkspace", "state.json");
+        if (File.Exists(newPath) || !File.Exists(oldPath))
+            return false;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(newPath)!);
+            File.Copy(oldPath, newPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     public static WorkspacePersistedState Load(string? filePath = null)
     {
         var path = string.IsNullOrWhiteSpace(filePath) ? DefaultStatePath : filePath;
         if (!File.Exists(path))
-            return new WorkspacePersistedState();
+            return new WorkspacePersistedState { Presets = new() };
 
         try
         {
             var json = ReadAllTextWithRetry(path);
-            var loaded = JsonSerializer.Deserialize<WorkspacePersistedState>(json, JsonOptions);
+            var loaded = JsonSerializer.Deserialize<WorkspacePersistedState>(json, JsonOptions) ?? new();
+            loaded.Presets ??= OldSettings.ReadPresets(json, JsonOptions);
             return Sanitize(loaded);
         }
         catch
@@ -53,7 +81,7 @@ public static class WorkspaceStorage
                 lock (UnpreservedSync)
                     UnpreservedPaths.Add(Path.GetFullPath(path));
             }
-            return new WorkspacePersistedState();
+            return new WorkspacePersistedState { Presets = new() };
         }
     }
 
@@ -87,27 +115,36 @@ public static class WorkspaceStorage
         }
     }
 
-    private static List<SavedMacro> SanitizeMacros(List<SavedMacro> macros)
-    {
-        foreach (var macro in macros.Where(m => m is not null))
-        {
-            macro.Name = string.IsNullOrWhiteSpace(macro.Name) ? "Macro" : macro.Name.Trim();
-            macro.Items = (macro.Items ?? new()).Where(i => i?.Directories is not null).ToList();
-            foreach (var item in macro.Items)
-            {
-                item.Directories = item.Directories
-                    .Where(d => !string.IsNullOrWhiteSpace(d))
-                    .Select(WorkspaceCoordinator.NormalizeDirectory)
-                    .Distinct(PathResolver.Comparer)
-                    .ToList();
-                item.ColumnRatios ??= new();
-                item.RowRatios ??= new();
-            }
+    internal static List<string> CleanDirectories(IEnumerable<string>? directories) => (directories ?? [])
+        .Where(d => !string.IsNullOrWhiteSpace(d))
+        .Select(WorkspaceCoordinator.NormalizeDirectory)
+        .Distinct(PathResolver.Comparer)
+        .ToList();
 
-            macro.Items.RemoveAll(i => i.Directories.Count == 0);
+    internal static List<PresetItem> CleanItems(IEnumerable<PresetItem?>? items)
+    {
+        var clean = (items ?? []).OfType<PresetItem>().ToList();
+        foreach (var item in clean)
+        {
+            item.Directories = CleanDirectories(item.Directories);
+            item.Shape = PaneLayout.For(item.Directories.Count, item.Shape);
         }
 
-        return macros.Where(m => m is { Items.Count: > 0 }).DistinctBy(m => m.Id).ToList();
+        clean.RemoveAll(i => i.Directories.Count == 0);
+        return clean;
+    }
+
+    private static List<Preset> SanitizePresets(List<Preset> presets)
+    {
+        foreach (var preset in presets.Where(p => p is not null))
+        {
+            preset.Name = string.IsNullOrWhiteSpace(preset.Name) ? "Preset" : preset.Name.Trim();
+            preset.Items = CleanItems(preset.Items);
+            if (preset.Key is { VirtualKey: 0 })
+                preset.Key = null;
+        }
+
+        return presets.Where(p => p is { Items.Count: > 0 }).DistinctBy(p => p.Id).ToList();
     }
 
     private static string ReadAllTextWithRetry(string path)
@@ -172,11 +209,8 @@ public static class WorkspaceStorage
         }
     }
 
-    private static WorkspacePersistedState Sanitize(WorkspacePersistedState? state)
+    private static WorkspacePersistedState Sanitize(WorkspacePersistedState state)
     {
-        if (state is null)
-            return new WorkspacePersistedState();
-
         state.Theme = state.Theme is "Light" or "Dark" ? state.Theme : "System";
         if (!Enum.IsDefined(state.Glass))
             state.Glass = GlassKind.Blur;
@@ -184,13 +218,18 @@ public static class WorkspaceStorage
             state.GlassOpacity = WorkspacePersistedState.DefaultGlassOpacity;
         state.Windows ??= new();
         state.ActiveGroups ??= new();
-        state.SavedPresets ??= new();
-        state.Macros = SanitizeMacros(state.Macros ?? new());
+        state.Presets = SanitizePresets(state.Presets ?? new());
         state.HiddenTools ??= new();
-        state.Hotkeys ??= new();
+        state.Called = (state.Called ?? new())
+            .Where(c => c is { Windows: not null, Opened: not null, Homes: not null, Groups: not null, Minimised: not null })
+            .ToList();
+        foreach (var called in state.Called)
+            called.Groups.RemoveAll(g => g?.MemberIds is null);
+        foreach (var group in state.Called.SelectMany(c => c.Groups))
+            group.Shape = PaneLayout.For(group.MemberIds.Count, group.Shape);
 
         var validWindows = state.Windows
-            .Where(w => w is not null && w.Id != Guid.Empty)
+            .Where(w => w is not null && w.Id != Guid.Empty && !string.IsNullOrWhiteSpace(w.Directory))
             .GroupBy(w => w.Id)
             .Select(g => g.First())
             .ToList();
@@ -217,8 +256,7 @@ public static class WorkspaceStorage
             }
 
             group.MemberIds = distinctMembers;
-            group.ColumnRatios ??= new();
-            group.RowRatios ??= new();
+            group.Shape = PaneLayout.For(distinctMembers.Count, group.Shape);
             if (!group.GroupBounds.IsValidSize)
                 group.GroupBounds = new WindowBounds(80, 60, 1280, 820);
 
@@ -236,22 +274,6 @@ public static class WorkspaceStorage
 
         state.Windows = validWindows;
         state.ActiveGroups = validGroups;
-        state.SavedPresets = state.SavedPresets
-            .Where(p => p is not null && p.Directories is not null)
-            .Select(p =>
-            {
-                p.Directories = p.Directories
-                    .Where(d => !string.IsNullOrWhiteSpace(d))
-                    .Select(WorkspaceCoordinator.NormalizeDirectory)
-                    .Distinct(PathResolver.Comparer)
-                    .ToList();
-                p.ColumnRatios ??= new();
-                p.RowRatios ??= new();
-                return p;
-            })
-            .Where(p => p.Directories.Count >= 2)
-            .ToList();
-        state.Hotkeys = state.Hotkeys.Where(h => h is not null && h.VirtualKey != 0).ToList();
         return state;
     }
 }
