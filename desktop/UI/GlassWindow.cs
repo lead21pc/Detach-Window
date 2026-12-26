@@ -26,7 +26,8 @@ public abstract class GlassWindow : Window
         FontWeight = FontWeight.SemiBold,
         FontSize = 13,
         VerticalAlignment = VerticalAlignment.Center,
-        TextTrimming = TextTrimming.CharacterEllipsis
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        Margin = new Thickness(0, 0, 12, 0)
     };
     private readonly TextBlock _status = new() { Name = "StatusText", TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(10, 3, 10, 6) };
     private readonly ContentControl _body = new()
@@ -37,7 +38,7 @@ public abstract class GlassWindow : Window
     };
     private readonly Button _bindButton;
     private readonly Button _recordButton;
-    private readonly OverflowPanel _buttons = new() { Name = "MyButtons", Margin = new Thickness(12, 0, 0, 0) };
+    private readonly OverflowPanel _buttons = new();
     private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(6, 0) };
     private readonly Flyout _settingsFlyout;
     private bool _recordingBounds;
@@ -246,7 +247,6 @@ public abstract class GlassWindow : Window
         foreach (var button in tools.Children)
             WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
         bar.Children.Add(tools);
-        bar.Children.Add(Dock(_title, Avalonia.Controls.Dock.Left));
         bar.Children.Add(_buttons);
         UpdateButtons();
         return bar;
@@ -259,9 +259,9 @@ public abstract class GlassWindow : Window
         foreach (var tool in _tools.Children)
             tool.IsVisible = Host.IsToolShown(tool.Name!) || (tool == _recordButton && Host.IsRecording);
 
-        _buttons.IsVisible = Host.IsToolShown(_buttons.Name!);
         _buttons.Children.Clear();
-        foreach (var macro in Host.Buttons)
+        _buttons.Children.Add(_title);
+        foreach (var macro in Host.IsToolShown("MyButtons") ? Host.Buttons : [])
         {
             var button = new Button { Name = "MacroButton", Tag = macro.Id, Content = new TextBlock { Text = macro.Name, TextTrimming = TextTrimming.CharacterEllipsis } };
             button.Classes.Add("macro");
@@ -271,13 +271,6 @@ public abstract class GlassWindow : Window
             WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
             _buttons.Children.Add(button);
         }
-    }
-
-    protected override void OnSizeChanged(SizeChangedEventArgs e)
-    {
-        base.OnSizeChanged(e);
-        // The name gives way first, so the user's own buttons stay in reach.
-        _title.MaxWidth = Math.Max(60, e.NewSize.Width * 0.35);
     }
 
     protected static T Dock<T>(T control, Dock dock) where T : Control

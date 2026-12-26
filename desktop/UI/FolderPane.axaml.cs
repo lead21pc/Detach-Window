@@ -140,6 +140,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         base.OnSizeChanged(e);
         Classes.Set("narrow", e.NewSize.Width < 560);
         Classes.Set("tiny", e.NewSize.Width < 420);
+        Classes.Set("sliver", e.NewSize.Width < 320);
         Dispatcher.UIThread.Post(ShowEndOfAddress, DispatcherPriority.Background);
     }
 
