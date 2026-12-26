@@ -413,12 +413,12 @@ internal static class Tests
         await app.ScreenshotAsync("rename");
         await Input.PressAsync(Key.X); // Replaces the selected name
         var typed = window.OwnedWindows[0].GetVisualDescendants().OfType<TextBox>().Single().Text;
-        Check(typed == "x", $"Typing x over the selected name gave '{typed}'.");
+        Check(typed is "x" or "X", $"Typing x over the selected name gave '{typed}'."); // X while Caps Lock is on
         await Input.PressAsync(Key.Enter);
-        await WaitAsync(() => Names(window.Pane) is ["x"], "the new name");
+        await WaitAsync(() => Names(window.Pane) is [var name] && name == typed, "the new name");
         await Task.Delay(500);
         Check(PathResolver.NameOf(DirectoryOf(window.Pane)) == "rename", "Enter also opened the folder.");
-        Check(Selected(window.Pane) is ["x"], "The renamed folder is not selected.");
+        Check(Selected(window.Pane) is [var selected] && selected == typed, "The renamed folder is not selected.");
     }
 
     private static async Task CopyCutPaste(Session app)
