@@ -412,6 +412,8 @@ internal static class Tests
         await SettleAsync();
         await app.ScreenshotAsync("rename");
         await Input.PressAsync(Key.X); // Replaces the selected name
+        var typed = window.OwnedWindows[0].GetVisualDescendants().OfType<TextBox>().Single().Text;
+        Check(typed == "x", $"Typing x over the selected name gave '{typed}'.");
         await Input.PressAsync(Key.Enter);
         await WaitAsync(() => Names(window.Pane) is ["x"], "the new name");
         await Task.Delay(500);
