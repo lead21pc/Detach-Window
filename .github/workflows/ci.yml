@@ -66,23 +66,13 @@ jobs:
           path: screenshots
 
   windows-ui:
-    name: Windows UI tests (${{ matrix.app }})
+    name: Windows UI tests
     runs-on: windows-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - app: Avalonia
-            build: desktop/FolderWorkspace.Desktop.csproj -c Release
-            exe: desktop/bin/Release/net10.0/FolderWorkspace.exe
-          - app: WinUI
-            build: FolderWorkspace.csproj -c Release -p:Platform=x64 -o winui
-            exe: winui/FolderWorkspace.exe
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet build ${{ matrix.build }}
-      - run: dotnet run --project tests/FolderWorkspace.UiTests -c Release -- --no-countdown --exe ${{ matrix.exe }}
+      - run: dotnet build desktop -c Release
+      - run: dotnet run --project tests/FolderWorkspace.UiTests -c Release -- --no-countdown

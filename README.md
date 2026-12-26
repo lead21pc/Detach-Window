@@ -100,6 +100,6 @@ On a Mac, use `Cmd` instead of `Ctrl`.
 
 ## Look inside
 
-Built with C#, .NET 10 and [Avalonia](https://avaloniaui.net). [How to build and test it](docs/development.md) also covers the original WinUI version, which lives in the root folder.
+Built with C#, .NET 10 and [Avalonia](https://avaloniaui.net). [How to build and test it](docs/development.md).
 
 [MIT License](LICENSE)

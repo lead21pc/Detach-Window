@@ -15,17 +15,13 @@ Do not design for those use cases unless explicitly requested.
 
 ## Technology constraints
 
-There are two versions of the app, which share `Core/` and `Interop/`:
+C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and runs on Linux (X11 or XWayland) and macOS, where fixes come from contributors.
 
-- `desktop/`: C#, Avalonia 12, `.NET 10 LTS`, for Windows, Linux (X11 or XWayland) and macOS. New work goes here.
-- The project in the root folder: WinUI 3, Windows App SDK, Windows only. It must keep building and passing its tests until the owner decides to remove it.
-
-Rules for both:
-
+- `Core/` holds the rules without any UI, `Interop/` the Windows calls, `desktop/` the app.
 - What differs per system goes into `desktop/Platform/` or `Interop/`, never into `Core/` beyond path rules and opening files.
 - Do not migrate UI framework or runtime without explicit approval.
 - Avoid adding external dependencies when platform APIs already provide the required functionality.
-- Do not control foreign `explorer.exe` `CabinetWClass` HWNDs to emulate grouping (`legacy/` is kept as behavioral reference only).
+- Do not control foreign `explorer.exe` `CabinetWClass` HWNDs to emulate grouping.
 
 ## Behavioral invariants
 
@@ -58,7 +54,7 @@ Rules for both:
 
 - Directory enumeration, file copy/move, Recycle Bin delete, thumbnail extraction, and debounced `FileSystemWatcher` notifications must not block the UI thread.
 
-### Avalonia version
+### User interface
 
 - `WindowHost.Sync()` makes the open windows match the coordinator. A `FolderPane` belongs to a folder and moves between windows, so history, selection and scroll position survive binding.
 - Everything the user needs is on the title bar. Do not add function buttons inside the window.
@@ -77,8 +73,6 @@ Expected ignored paths include:
 - `obj/`
 - `publish/`
 - `desktop/bin/`, `desktop/obj/`
-- `legacy/**/bin/`
-- `legacy/**/obj/`
 - `__pycache__/`
 
 `docs/images/*.gif` are films of the real app, made by `docs/make-demo.sh`. Make them again when the look of the windows changes.

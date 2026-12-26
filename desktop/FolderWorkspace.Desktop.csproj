@@ -29,7 +29,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
-    <Compile Include="..\Interop\*.cs" Exclude="..\Interop\TrayIconHost.cs" Link="Interop\%(Filename)%(Extension)" />
+    <Compile Include="..\Interop\*.cs" Link="Interop\%(Filename)%(Extension)" />
     <AvaloniaResource Include="..\Assets\FolderWorkspace.ico" Link="Assets\FolderWorkspace.ico" />
   </ItemGroup>
   <!-- Debug files of the drawing libraries are 100 MB, half of everything that would be published. -->

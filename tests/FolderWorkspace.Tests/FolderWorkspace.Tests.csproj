@@ -9,6 +9,5 @@
     <Compile Include="..\..\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <Compile Include="..\..\Interop\SingleInstanceGuard.cs" Link="Interop\SingleInstanceGuard.cs" />
     <Compile Include="..\..\Interop\StartupShortcutService.cs" Link="Interop\StartupShortcutService.cs" />
-    <Compile Include="..\..\Interop\TrayIconHost.cs" Link="Interop\TrayIconHost.cs" />
   </ItemGroup>
 </Project>
