@@ -38,8 +38,10 @@ internal static class DragMeasurement
         try
         {
             var files = Enumerable.Range(0, 200).Select(i => $"file{i:D3}.txt").ToArray();
+            await app.OpenAsync(app.Folder("below", files), 300, 230, 1300, 800);
             var window = await app.OpenAsync(app.Folder("dragged", files), 500, 300, 900, 620);
-            foreach (var kind in new[] { GlassKind.Solid, GlassKind.Clear, GlassKind.Blur, GlassKind.Solid, GlassKind.Clear, GlassKind.Blur })
+            // With Ctrl the window below shows all the time where the folder would go.
+            foreach (var (kind, control) in new[] { GlassKind.Blur, GlassKind.Clear, GlassKind.Solid, GlassKind.Blur }.SelectMany(k => new[] { (k, false), (k, true) }))
             {
                 app.Host.SetGlass(kind, WorkspacePersistedState.DefaultGlassOpacity);
                 window.ShowAt(new WindowBounds(500, 300, 900, 620));
@@ -47,18 +49,19 @@ internal static class DragMeasurement
                 await app.ScreenshotAsync($"look-{kind}", window.ReadBounds());
                 var grip = window.PointToScreen(new Point(300, 18));
                 var hwnd = window.TryGetPlatformHandle()!.Handle;
-                var result = await Task.Run(() => Drag(hwnd, grip));
-                Console.WriteLine($"{kind,-6} (shown as {window.ActualTransparencyLevel}): {result}");
+                var result = await Task.Run(() => Drag(hwnd, grip, control));
+                Console.WriteLine($"{kind,-6}{(control ? "+Ctrl" : ""),-6}(shown as {window.ActualTransparencyLevel}): {result}");
                 await SettleAsync();
             }
         }
         finally
         {
             backdrop.Close();
+            Input.HoldControl(false);
         }
     }
 
-    private static string Drag(IntPtr hwnd, PixelPoint grip)
+    private static string Drag(IntPtr hwnd, PixelPoint grip, bool control)
     {
         Input.GetWindowRect(hwnd, out var start);
         var path = new List<(double Ms, int X)>();
@@ -87,6 +90,8 @@ internal static class DragMeasurement
         {
             Thread.Sleep(50);
             sampler.Start();
+            if (control)
+                Input.HoldControl(true);
             // Like a mouse that reports 250 times a second.
             for (var next = clock.Elapsed; clock.Elapsed < Duration; next += TimeSpan.FromMilliseconds(4))
             {
@@ -100,6 +105,13 @@ internal static class DragMeasurement
         }
         finally
         {
+            // Released first, otherwise the window would join.
+            if (control)
+            {
+                Input.HoldControl(false);
+                Thread.Sleep(150);
+            }
+
             Input.Press(grip, down: false);
             Volatile.Write(ref done, true);
             sampler.Join();

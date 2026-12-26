@@ -31,13 +31,6 @@ internal static partial class Input
 
     public static Task DragAsync(PixelPoint from, PixelPoint to, bool withControl = false, Action? beforeDrop = null) => Task.Run(() =>
     {
-        // Pressed only on the way, as a click with Ctrl means something else.
-        void Control(bool down)
-        {
-            if (withControl)
-                keybd_event(0x11, 0, down ? 0 : 2, 0);
-        }
-
         Move(from, false);
         Thread.Sleep(150);
         Button(from, true, 1);
@@ -47,8 +40,9 @@ internal static partial class Input
         {
             Move(new PixelPoint(from.X + (to.X - from.X) * i / steps, from.Y + (to.Y - from.Y) * i / steps), true);
             Thread.Sleep(25);
-            if (i == 5)
-                Control(true);
+            // Only on the way, as a click with Ctrl means something else.
+            if (i == 5 && withControl)
+                HoldControl(true);
         }
 
         // The target answers once more after the pointer has come to rest.
@@ -56,7 +50,8 @@ internal static partial class Input
         beforeDrop?.Invoke();
         Button(to, false, 1);
         Thread.Sleep(50);
-        Control(false);
+        if (withControl)
+            HoldControl(false);
         Thread.Sleep(300);
     });
 
@@ -128,6 +123,9 @@ internal static partial class Input
         Key.End => new("End", 0x23, 119),
         _ => throw new ArgumentOutOfRangeException(nameof(key))
     };
+
+    /// <summary>Windows only.</summary>
+    internal static void HoldControl(bool down) => keybd_event(0x11, 0, down ? 0 : 2, 0);
 
     internal static void MoveTo(PixelPoint p) => Move(p, held: true);
 
