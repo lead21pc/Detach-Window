@@ -45,6 +45,7 @@ internal static class Tests
         ("Typing a path suggests folders, and Tab completes it", AddressSuggestions),
         ("This PC lists the drives, and Up from a drive goes there", ThisPc),
         ("Alt and the arrows, and Ctrl+L, move around as in Explorer", ExplorerKeys),
+        ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
@@ -621,6 +622,28 @@ internal static class Tests
         await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "inner", "Alt+Left");
         await Input.PressAsync(Key.L, Command);
         await WaitAsync(() => Find<TextBox>(window.Pane, "AddressBox").IsKeyboardFocusWithin, "Ctrl+L");
+    }
+
+    private static async Task SendToPane(Session app)
+    {
+        var (from, to) = (app.Folder("send/from", "one.txt", "two.txt"), app.Folder("send/to"));
+        var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (panes.Single(p => DirectoryOf(p) == from), panes.Single(p => DirectoryOf(p) == to));
+
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => File.Exists(Path.Combine(to, "one.txt")) && File.Exists(Path.Combine(from, "one.txt")), "the copy");
+        await WaitAsync(() => Selected(right) is ["one.txt"], "the copy to be chosen where it arrived");
+
+        await ClickRowAsync(left, "two.txt");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt);
+        await WaitAsync(() => File.Exists(Path.Combine(to, "two.txt")) && !File.Exists(Path.Combine(from, "two.txt")), "the move");
+
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.D3, KeyModifiers.Alt);
+        await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "StatusText" && (t.Text ?? "").Contains("no pane 3", StringComparison.Ordinal)), "the answer that there is no pane 3");
     }
 
     private static async Task TilesAreVirtual(Session app)

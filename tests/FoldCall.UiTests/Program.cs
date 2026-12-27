@@ -488,7 +488,9 @@ static void PropertiesOpen(AppSession app)
     window.Press(Native.VK_MENU, Native.VK_RETURN);
     var sheet = Wait.For(
         () => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h).Contains("report.txt", StringComparison.Ordinal) && !Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal)),
-        h => h != IntPtr.Zero, "the properties of report.txt", timeoutMs: 15000);
+        h => h != IntPtr.Zero, "the properties of report.txt", timeoutMs: 15000,
+        describe: () => $"Status: '{window.Status}', error: '{window.ErrorBarText}', windows of the app: " +
+            string.Join(" | ", Native.TopLevelWindows(_ => true, app.ProcessId).Select(h => $"'{Native.Title(h)}'")));
     Native.CloseWindow(sheet);
     Wait.Until(() => Native.TopLevelWindows(_ => true, app.ProcessId).All(h => h != sheet), "the properties to close");
 }
