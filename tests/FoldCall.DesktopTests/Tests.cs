@@ -914,12 +914,14 @@ internal static class Tests
         await SettleAsync();
         Check(app.Group!.Title!.StartsWith("Pair (2 panes)", StringComparison.Ordinal), $"The title is '{app.Group.Title}'.");
 
-        // The first press after saving already sends the folders home, the next one calls them.
-        await ClickAsync(app.Group!, "PresetButton");
-        await WaitAsync(() => app.Group is null && app.Folders.Count() == 2, "the folders to go home");
-        await SettleAsync();
-        await ClickAsync(app.Folders.Single(f => f.IsActive), "PresetButton");
-        await WaitAsync(() => app.Group is { IsVisible: true } && !app.Folders.Any(), "the preset to gather its folders");
+        // What was saved is where these folders live: pressing it there takes nothing apart and only steps aside.
+        var group = app.Group!;
+        await ClickAsync(group, "PresetButton");
+        await WaitAsync(() => group.WindowState == WindowState.Minimized, "the group to step aside");
+        Check(app.Group == group && !app.Folders.Any(), "Sending home took the saved group apart.");
+        // Pressed from elsewhere, it comes back as it is.
+        app.Host.Press(app.Host.Presets[0].Id);
+        await WaitAsync(() => app.Group is { IsVisible: true } g && g.WindowState != WindowState.Minimized && !app.Folders.Any(), "the preset to show its folders");
         panel = await OpenSettingsAsync(app.Group!);
         await app.ScreenshotAsync("settings-preset");
         await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeletePresetButton")));

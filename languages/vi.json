@@ -303,6 +303,8 @@
     "The windows and settings are saved again.": "Đã lưu lại được các cửa sổ và cài đặt.",
     "The windows and settings could not be saved: {0}": "Không lưu được các cửa sổ và cài đặt: {0}",
     "Undone: {0}.": "Đã hoàn tác: {0}.",
-    "{0} has no name for its language.": "{0} chưa có tên ngôn ngữ."
+    "{0} has no name for its language.": "{0} chưa có tên ngôn ngữ.",
+    "'{0}' was called by an older version and cannot be sent home exactly; its folders stay where they are.": "'{0}' được gọi bằng bản cũ nên không trả về chính xác được; các thư mục của nó giữ nguyên chỗ.",
+    "Presets let go": "Bộ thư mục đã thả"
   }
 }
