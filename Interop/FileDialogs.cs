@@ -30,6 +30,19 @@ public static class FileDialogs
     public static bool IsFileDialog(IntPtr window) =>
         window != IntPtr.Zero && ClassOf(window) == "#32770" && FileNameBox(window) != IntPtr.Zero;
 
+    /// <summary>The windows inside with a file name number, for a trace.</summary>
+    public static string Describe(IntPtr dialog)
+    {
+        var parts = new List<string>();
+        EnumChildWindows(dialog, (child, _) =>
+        {
+            if (FileNameIds.Contains(GetDlgCtrlID(child)))
+                parts.Add($"{ClassOf(child)}#{GetDlgCtrlID(child)}{(IsWindowVisible(child) ? "" : "(hidden)")}");
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", parts);
+    }
+
     /// <summary>The edit box to type the file name in, inside its combo box where there is one.</summary>
     private static IntPtr FileNameBox(IntPtr dialog)
     {

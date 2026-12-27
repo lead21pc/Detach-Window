@@ -675,6 +675,7 @@ public sealed class WindowHost
         }
 
         _hotkeyErrors = errors;
+        TraceLog.Line($"hotkey: {_coordinator.Presets.Count(p => p.Key is not null)} key(s) of presets, {errors.Count} refused");
     }
 
     /// <summary>Lets the keys of all presets through to the window that is asking for a new one.</summary>
@@ -682,6 +683,7 @@ public sealed class WindowHost
 
     private void OnHotkeyPressed(Guid presetId)
     {
+        TraceLog.Line($"hotkey: {_coordinator.FindPreset(presetId)?.Name}");
         if (_exiting)
             return;
         // With an Open or Save dialog in front, the key sends the dialog to the preset's folder instead.
