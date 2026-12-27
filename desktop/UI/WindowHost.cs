@@ -625,6 +625,9 @@ public sealed class WindowHost
 
     internal WorkspaceCoordinator Workspace => _coordinator;
 
+    /// <summary>File work that Ctrl+Z can take back, for all windows together.</summary>
+    public UndoHistory History { get; } = new();
+
     public bool SupportsWinE => _winEHook is not null;
 
     public bool IsWinEActive => _coordinator.InterceptWinE && _winEHook is { IsEnabled: true };

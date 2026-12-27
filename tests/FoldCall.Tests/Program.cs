@@ -34,6 +34,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A preset uses the group that is already open", Sync(TestCallReusesOpenGroup)),
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
+    ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
+    ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
     ("FolderWatcher recovers after the watched folder is deleted and recreated", TestFolderWatcherRecoversAsync),
@@ -962,6 +964,83 @@ static void TestListReconciler()
         AssertTrue(current.SequenceEqual(target), $"Random round {round}");
     }
 }
+
+static void TestUndoHistory() => WithTempDirectory(root =>
+{
+    var (from, to) = (Path.Combine(root, "from"), Path.Combine(root, "to"));
+    Directory.CreateDirectory(from);
+    Directory.CreateDirectory(to);
+    foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+        File.WriteAllText(Path.Combine(from, name), name);
+    File.WriteAllText(Path.Combine(to, "c.txt"), "old");
+    var sources = new[] { "a.txt", "b.txt", "c.txt" }.Select(n => Path.Combine(from, n)).ToList();
+
+    // A copy: a and b are new, c replaced what was there.
+    var before = UndoHistory.NamesIn(to);
+    foreach (var source in sources)
+        File.Copy(source, Path.Combine(to, Path.GetFileName(source)), overwrite: true);
+    var copy = UndoHistory.ForTransfer(before, sources, to, move: false) as CreatedStep;
+    AssertEqual("a.txt,b.txt", string.Join(",", copy!.Paths.Select(Path.GetFileName).Order()), "Only new items are taken back");
+
+    // A move: a moved, b stayed (it failed), c replaced the old one.
+    foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+        File.Delete(Path.Combine(to, name));
+    File.WriteAllText(Path.Combine(to, "c.txt"), "old");
+    before = UndoHistory.NamesIn(to);
+    File.Move(sources[0], Path.Combine(to, "a.txt"));
+    File.Move(sources[2], Path.Combine(to, "c.txt"), overwrite: true);
+    var move = UndoHistory.ForTransfer(before, sources, to, move: true) as MovedStep;
+    AssertEqual(1, move!.Items.Count, "One item moved without replacing");
+    AssertEqual(sources[0], move.Items[0].From, "It knows where it came from");
+
+    AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), sources, to, move: false) is null, "Nothing changed, nothing to undo");
+
+    var history = new UndoHistory();
+    for (var i = 0; i < UndoHistory.Limit + 5; i++)
+        history.Push(new RenamedStep($"{i}", $"{i}!", $"Rename {i}"));
+    history.Push(null);
+    AssertEqual(UndoHistory.Limit, history.Count, "The history keeps the latest steps");
+    AssertTrue(history.TryPop(out var latest) && latest.Description == $"Rename {UndoHistory.Limit + 4}", "Newest first");
+});
+
+static void TestRecycleBin() => WithTempDirectory(root =>
+{
+    var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+    var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
+    var (file, folder) = (Path.Combine(home, "notes.txt"), Path.Combine(home, "Photos"));
+    var deleted = DateTime.UtcNow;
+
+    void Put(string id, string original, DateTime when, bool isFolder)
+    {
+        File.WriteAllBytes(Path.Combine(bin, "$I" + id), RecycleBin.WriteInfo(original, 5, when));
+        if (isFolder)
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(bin, "$R" + id)).FullName, "1.jpg"), "photo");
+        else
+            File.WriteAllText(Path.Combine(bin, "$R" + id), id);
+    }
+
+    Put("OLD.txt", file, deleted.AddDays(-2), isFolder: false);
+    Put("NEW.txt", file, deleted.AddSeconds(1), isFolder: false);
+    Put("ABC", folder, deleted, isFolder: true);
+    AssertEqual(3, RecycleBin.Read(bin).Count, "The bin is read");
+    AssertEqual(file, RecycleBin.ReadInfo(RecycleBin.WriteInfo(file, 5, deleted))!.Value.OriginalPath, "The path is read back");
+
+    var version1 = new byte[24 + 520];
+    BitConverter.GetBytes(1L).CopyTo(version1, 0);
+    BitConverter.GetBytes(deleted.ToFileTimeUtc()).CopyTo(version1, 16);
+    System.Text.Encoding.Unicode.GetBytes(@"C:\old.txt").CopyTo(version1, 24);
+    AssertEqual(@"C:\old.txt", RecycleBin.ReadInfo(version1)?.OriginalPath, "Files of Windows 8 are read too");
+    AssertTrue(RecycleBin.ReadInfo(new byte[10]) is null, "Rubbish is not read");
+
+    var problems = RecycleBin.Restore([file, folder], deleted, _ => bin);
+    AssertEqual(0, problems.Count, $"Everything came back: {string.Join("; ", problems)}");
+    AssertEqual("NEW.txt", File.ReadAllText(file), "The newest copy came back");
+    AssertTrue(File.Exists(Path.Combine(folder, "1.jpg")), "The folder came back with its content");
+    AssertTrue(File.Exists(Path.Combine(bin, "$ROLD.txt")), "The older copy stays in the bin");
+    AssertEqual(1, RecycleBin.Restore([file], deleted, _ => bin).Count, "Something is in the way the second time");
+    File.Delete(file);
+    AssertEqual(1, RecycleBin.Restore([file], deleted, _ => bin).Count, "An old copy is not taken for the one just deleted");
+});
 
 static void TestSummarizeErrors()
 {

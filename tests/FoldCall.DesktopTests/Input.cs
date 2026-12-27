@@ -107,6 +107,9 @@ internal static partial class Input
     private static KeyCode KeyOf(Key key) => key switch
     {
         Key.A => new("a", 0x41, 0),
+        Key.B => new("b", 0x42, 11),
+        Key.L => new("l", 0x4C, 37),
+        Key.Z => new("z", 0x5A, 6),
         Key.C => new("c", 0x43, 8),
         Key.F => new("f", 0x46, 3),
         Key.N => new("n", 0x4E, 45),

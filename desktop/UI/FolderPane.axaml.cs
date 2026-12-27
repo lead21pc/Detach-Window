@@ -8,6 +8,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FoldCall.Core;
+using FoldCall.Interop;
 using FoldCall.Platform;
 
 namespace FoldCall.UI;
@@ -555,6 +556,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
             (Key.X, var m) when m == command => () => CopySelectedAsync(cut: true),
             (Key.V, var m) when m == command => PasteAsync,
             (Key.A, var m) when m == command => SelectAllAsync,
+            (Key.Z, var m) when m == command => UndoAsync,
+            (Key.Enter, KeyModifiers.Alt) when OperatingSystem.IsWindows() => ShowPropertiesAsync,
             (Key.N, var m) when m == (command | KeyModifiers.Shift) => CreateFolderAsync,
             _ => null
         };
@@ -571,11 +574,53 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private void OnContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         var list = (ListBox)sender!;
-        if (EntryAt(e.Source) is { } clicked && !list.SelectedItems!.Contains(clicked))
-            list.SelectedItem = clicked;
+        var byPointer = e.TryGetPosition(list, out var point);
+        if (EntryAt(e.Source) is { } clicked)
+        {
+            if (!list.SelectedItems!.Contains(clicked))
+                list.SelectedItem = clicked;
+        }
+        else if (byPointer)
+        {
+            // As in Explorer, the empty space stands for the folder itself.
+            list.SelectedItems!.Clear();
+        }
 
         e.Handled = true;
-        BuildMenu().ShowAt(list, showAtPointer: e.TryGetPosition(list, out _));
+        _menuPoint = byPointer ? list.PointToScreen(point) : MenuPointForKeyboard(list);
+        // Shift and a right click open Windows' own menu at once, as in Explorer.
+        if (OperatingSystem.IsWindows() && byPointer && ShellMenu.ShiftHeld)
+            ShowWindowsMenu(extended: true);
+        else
+            BuildMenu().ShowAt(list, showAtPointer: byPointer);
+    }
+
+    private PixelPoint _menuPoint;
+
+    private PixelPoint MenuPointForKeyboard(ListBox list)
+    {
+        var row = list.SelectedItem is { } item ? list.ContainerFromItem(item) : null;
+        return row is not null ? row.PointToScreen(new Point(24, row.Bounds.Height / 2)) : list.PointToScreen(new Point(24, 24));
+    }
+
+    /// <summary>The menu of Windows, with what other programs add to it: Open with, Send to, 7-Zip, Git and the rest.</summary>
+    private void ShowWindowsMenu(bool extended)
+    {
+        if (!OperatingSystem.IsWindows() || _window is null)
+            return;
+
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        Action? rename = paths.Count == 1 ? () => Run(RenameSelectedAsync) : null;
+        if (!ShellMenu.Show(_window.Handle, paths, _state.Directory, _menuPoint.X, _menuPoint.Y, extended, rename, out var error) || error is not null)
+            ReportError(error ?? "Windows has no menu for this.");
+    }
+
+    private Task ShowPropertiesAsync()
+    {
+        if (OperatingSystem.IsWindows() && _window is not null &&
+            !ShellMenu.Run(_window.Handle, Selected.Select(vm => vm.FullPath).ToList(), _state.Directory, "properties", out var error))
+            ReportError(error ?? "Windows cannot show the properties.");
+        return Task.CompletedTask;
     }
 
     private MenuFlyout BuildMenu()
@@ -612,6 +657,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         }
 
         Add("Paste", $"{command}+V", PasteAsync);
+        if (_host.History.Latest is { } latest)
+            Add($"Undo {latest.Description}", $"{command}+Z", UndoAsync);
         if (selected.Count == 1)
             Add("Rename", "F2", RenameSelectedAsync);
         if (selected.Count > 0)
@@ -624,6 +671,18 @@ public sealed partial class FolderPane : UserControl, IDisposable
         Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
         Add("Go to Folder...", null, ChooseFolderAsync);
         Add("Refresh", "F5", RefreshAsync);
+        if (OperatingSystem.IsWindows())
+        {
+            menu.Items.Add(new Separator());
+            Add("Properties", "Alt+Enter", ShowPropertiesAsync);
+            // Shown after this menu has closed, so that the two never stand on each other.
+            Add("Show more options", "Shift+right click", () =>
+            {
+                Dispatcher.UIThread.Post(() => ShowWindowsMenu(extended: false), DispatcherPriority.Background);
+                return Task.CompletedTask;
+            });
+        }
+
         return menu;
     }
 
@@ -688,12 +747,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
         ErrorBar.IsVisible = false;
-        var result = move
-            ? await FileOperationService.MoveItemsAsync(paths, target, CancellationToken.None)
-            : await FileOperationService.CopyItemsAsync(paths, target, CancellationToken.None);
+        var result = await FileWork.TransferAsync(paths, target, move, _window?.Handle ?? IntPtr.Zero);
+        _host.History.Push(result.Undo);
 
         await RefreshAsync();
-        var summary = $"{(move ? "Moved" : "Copied")} {result.SucceededCount} item(s){where}";
+        var summary = $"{(move ? "Moved" : "Copied")} {result.Done} item(s){where}";
         if (result.Errors.Count == 0)
             ReportStatus($"{summary}.");
         else
@@ -718,6 +776,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         }
 
+        _host.History.Push(new RenamedStep(target.FullPath, newPath, $"Rename of '{target.Name}'"));
         await RefreshAsync();
         Select(newPath);
         ReportStatus($"Renamed '{target.Name}' to '{name.Trim()}'.");
@@ -734,9 +793,28 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         }
 
+        _host.History.Push(new CreatedStep([created], $"New folder '{Path.GetFileName(created)}'"));
         await RefreshAsync();
         Select(created);
         ReportStatus($"Created '{Path.GetFileName(created)}'.");
+    }
+
+    /// <summary>Takes back the latest file work of the app, wherever it was done.</summary>
+    private async Task UndoAsync()
+    {
+        if (!_host.History.TryPop(out var step))
+        {
+            ReportStatus("Nothing to undo.");
+            return;
+        }
+
+        ErrorBar.IsVisible = false;
+        var error = await FileWork.UndoAsync(step, _window?.Handle ?? IntPtr.Zero);
+        await RefreshAsync();
+        if (error is null)
+            ReportStatus($"Undone: {step.Description}.");
+        else
+            ReportError(error, $"Could not undo all of it: {step.Description}");
     }
 
     private Task SelectAllAsync()
@@ -760,7 +838,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (paths.Count == 0 || _window is null)
             return;
 
-        if (await Task.Run(() => paths.Any(Trash.MayDeleteForGood)) &&
+        var forGood = await Task.Run(() => paths.Any(Trash.MayDeleteForGood));
+        if (forGood &&
             !await Dialogs.ConfirmAsync(
                 _window,
                 "Confirm Delete",
@@ -772,8 +851,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
         ErrorBar.IsVisible = false;
         var owner = _window.Handle;
+        var at = DateTime.UtcNow;
         var (deleted, error) = await Task.Run(() => (Trash.TryMove(paths, owner, out var err), err));
         await RefreshAsync();
+        // Only Windows' bin can be read back; what was deleted for good cannot.
+        if (deleted && OperatingSystem.IsWindows() && !forGood)
+            _host.History.Push(new DeletedStep(paths, at, $"Delete of {UndoHistory.Items(paths.Count)}"));
         if (deleted)
             ReportStatus($"Deleted {paths.Count} item(s).");
         else

@@ -38,6 +38,8 @@ internal static class Tests
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
         ("Copy, cut and paste with the keyboard", CopyCutPaste),
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
+        ("Ctrl+Z takes back a paste, a move, a new folder and a delete", UndoFileWork),
+        ("Typing the start of a name selects it", TypeToSelect),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
@@ -467,6 +469,72 @@ internal static class Tests
             var info = File.ReadAllText(Path.Combine(trash, "info", "New folder.trashinfo"));
             Check(info.Contains($"Path={dir}/New%20folder", StringComparison.Ordinal), $"The bin does not know where it came from: {info}");
         }
+    }
+
+    private static async Task UndoFileWork(Session app)
+    {
+        var from = app.Folder("undo/from", "copied", "moved");
+        var to = app.Folder("undo/to", "there");
+        var target = await app.OpenAsync(to, 620, 60);
+        var source = await app.OpenAsync(from, 60, 60);
+
+        async Task UndoAsync(FolderWindow where)
+        {
+            await Input.ClickAsync(CenterOf(List(where.Pane)));
+            await Input.PressAsync(Key.Z, Command);
+        }
+
+        // A copy goes, the original stays.
+        await ClickRowAsync(source.Pane, "copied");
+        await Input.PressAsync(Key.C, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(target.Pane) is ["copied", "there"], "the copy");
+        await UndoAsync(target);
+        await WaitAsync(() => Names(target.Pane) is ["there"], "the copy to be taken back");
+        Check(File.Exists(Path.Combine(from, "copied")), "Undoing the copy removed the original.");
+
+        // A move goes home, even when Ctrl+Z is pressed in the other window.
+        await ClickRowAsync(source.Pane, "moved");
+        await Input.PressAsync(Key.X, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(source.Pane) is ["copied"], "the move");
+        await UndoAsync(source);
+        await WaitAsync(() => Names(source.Pane) is ["copied", "moved"] && Names(target.Pane) is ["there"], "the file to move back");
+
+        // A new folder goes to the bin.
+        await ClickRowAsync(target.Pane, "there");
+        await Input.PressAsync(Key.N, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Selected(target.Pane) is ["New folder"], "the new folder");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(target.Pane) is ["there"], "the new folder to be taken back");
+
+        // Only Windows' bin gives things back, and on a computer where somebody lives its bin is left alone.
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CI") is null)
+            return;
+        await ClickRowAsync(target.Pane, "there");
+        await Input.PressAsync(Key.Delete);
+        await WaitAsync(() => Names(target.Pane).Count == 0, "the delete");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(target.Pane) is ["there"], "the file to come back from the bin");
+        Check(File.Exists(Path.Combine(to, "there")), "The file is not back.");
+    }
+
+    private static async Task TypeToSelect(Session app)
+    {
+        var dir = app.Folder("type", "apple.txt", "banana.txt", "blue.txt", "cherry.txt");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await ClickRowAsync(window.Pane, "cherry.txt");
+        await Input.PressAsync(Key.B);
+        await WaitAsync(() => Selected(window.Pane) is ["banana.txt"], "the first name with b");
+        await Input.PressAsync(Key.L);
+        await WaitAsync(() => Selected(window.Pane) is ["blue.txt"], "the name that starts with bl");
+        await Task.Delay(1500);
+        await Input.PressAsync(Key.A);
+        await WaitAsync(() => Selected(window.Pane) is ["apple.txt"], "a new search after a pause");
     }
 
     private static async Task TilesAreVirtual(Session app)

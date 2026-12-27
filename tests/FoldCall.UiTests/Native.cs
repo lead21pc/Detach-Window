@@ -10,6 +10,7 @@ public readonly record struct Bounds(int X, int Y, int Width, int Height);
 public static class Native
 {
     public const ushort VK_RETURN = 0x0D;
+    public const ushort VK_ESCAPE = 0x1B;
     public const ushort VK_SHIFT = 0x10;
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_MENU = 0x12;
@@ -27,6 +28,9 @@ public static class Native
     private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MN_GETHMENU = 0x01E1;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const int SM_CXSCREEN = 0;
@@ -73,6 +77,8 @@ public static class Native
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -171,6 +177,22 @@ public static class Native
         Thread.Sleep(700);
         Mouse(MOUSEEVENTF_LEFTUP);
     }
+
+    /// <summary>A right click, with Shift held if asked.</summary>
+    public static void RightClick(int x, int y, bool shift = false)
+    {
+        MoveMouse(x, y);
+        Thread.Sleep(100);
+        if (shift)
+            Key(VK_SHIFT, down: true);
+        Mouse(MOUSEEVENTF_RIGHTDOWN);
+        Mouse(MOUSEEVENTF_RIGHTUP);
+        if (shift)
+            Key(VK_SHIFT, down: false);
+    }
+
+    /// <summary>How many entries an open Win32 menu window has.</summary>
+    public static int MenuItemCount(IntPtr menuWindow) => GetMenuItemCount(SendMessageW(menuWindow, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero));
 
     public static IDisposable OccupyHotkey(uint modifiers, uint vk)
     {
