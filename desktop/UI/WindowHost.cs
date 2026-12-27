@@ -37,6 +37,8 @@ public sealed class WindowHost
         {
             _winEHook = new WinEHookHost();
             _winEHook.WinEPressed += (_, _) => Dispatcher.UIThread.Post(OnWinEPressed);
+            _dialogStrip = new DialogStrip(this);
+            _dialogStrip.SetEnabled(coordinator.HelpFileDialogs);
         }
 
         _tray = new AppTray(this);
@@ -617,8 +619,13 @@ public sealed class WindowHost
 
     private void OnHotkeyPressed(Guid presetId)
     {
-        if (!_exiting)
-            Press(presetId, _windows.Values.FirstOrDefault(w => w.IsActive)?.Id);
+        if (_exiting)
+            return;
+        // With an Open or Save dialog in front, the key sends the dialog to the preset's folder instead.
+        if (OperatingSystem.IsWindows() && _dialogStrip?.Dialog is { } dialog && dialog != IntPtr.Zero && dialog == Foreground.Current &&
+            _coordinator.FindPreset(presetId)?.Directories.FirstOrDefault() is { } folder && _dialogStrip.SendDialogTo(folder))
+            return;
+        Press(presetId, _windows.Values.FirstOrDefault(w => w.IsActive)?.Id);
     }
 
     internal IHotkeyHost HotkeyHost => _hotkeyHost;
@@ -660,6 +667,31 @@ public sealed class WindowHost
         FocusOrOpenNewWindow();
         MainWindow?.ShowSettings();
     }
+
+    private readonly DialogStrip? _dialogStrip;
+
+    /// <summary>Open and Save dialogs of other programs get a strip with the folders of FoldCall. Windows only.</summary>
+    public bool SupportsFileDialogs => _dialogStrip is not null;
+
+    public bool HelpFileDialogs
+    {
+        get => _coordinator.HelpFileDialogs;
+        set
+        {
+            _coordinator.HelpFileDialogs = value;
+            if (OperatingSystem.IsWindows())
+                _dialogStrip?.SetEnabled(value);
+            SaveState();
+        }
+    }
+
+    /// <summary>The folders on screen now, in the order of their windows, each once.</summary>
+    public List<string> ShownFolders() =>
+        _coordinator.Windows
+            .Where(w => _panes.TryGetValue(w.Id, out var pane) && pane.IsEffectivelyVisible && !PathResolver.IsThisPc(w.Directory))
+            .Select(w => w.Directory)
+            .Distinct(PathResolver.Comparer)
+            .ToList();
 
     public bool RememberWindows
     {
@@ -731,6 +763,11 @@ public sealed class WindowHost
         SaveState();
         _tray.Dispose();
         _winEHook?.Dispose();
+        if (OperatingSystem.IsWindows() && _dialogStrip is not null)
+        {
+            _dialogStrip.SetEnabled(false);
+            _dialogStrip.Close();
+        }
         _hotkeyHost.Dispose();
         foreach (var pane in _panes.Values)
             pane.Dispose();

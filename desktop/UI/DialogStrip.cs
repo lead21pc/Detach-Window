@@ -1,0 +1,185 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using FoldCall.Core;
+using FoldCall.Interop;
+using FoldCall.Platform;
+
+namespace FoldCall.UI;
+
+/// <summary>
+/// A strip under an Open or Save dialog of another program, with the folders open in FoldCall: a click sends the dialog
+/// there. It never takes the keyboard from the dialog. The key of a preset does the same while the dialog is in front.
+/// </summary>
+[SupportedOSPlatform("windows")]
+internal sealed class DialogStrip : Window
+{
+    private readonly WindowHost _host;
+    private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    private readonly DispatcherTimer _follow;
+    private FileDialogs.ForegroundWatch? _watch;
+    private IntPtr _dialog;
+
+    public DialogStrip(WindowHost host)
+    {
+        _host = host;
+        Title = "FoldCall dialog strip";
+        WindowDecorations = WindowDecorations.None;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = true;
+        CanResize = false;
+        SizeToContent = SizeToContent.WidthAndHeight;
+        Background = Brushes.Transparent;
+        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        Content = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x24, 0x26, 0x2C)),
+            CornerRadius = new CornerRadius(0, 0, 8, 8),
+            Padding = new Thickness(8, 5),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = "Go to", Foreground = Brushes.White, Opacity = 0.75, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    _buttons
+                }
+            }
+        };
+
+        _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Follow());
+        Opened += (_, _) =>
+        {
+            // A click on the strip must leave the dialog in front, with its keyboard.
+            if (TryGetPlatformHandle()?.Handle is { } handle)
+                SetWindowLongPtrW(handle, GWL_EXSTYLE, GetWindowLongPtrW(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        };
+    }
+
+    /// <summary>The dialog that is in front now, if there is one.</summary>
+    public IntPtr Dialog => _dialog != IntPtr.Zero && FileDialogs.IsAlive(_dialog) ? _dialog : IntPtr.Zero;
+
+    public bool IsWatching => _watch?.IsWatching == true;
+
+    public void SetEnabled(bool enabled)
+    {
+        if (enabled && _watch is null)
+        {
+            _watch = new FileDialogs.ForegroundWatch(window => Dispatcher.UIThread.Post(() => OnForeground(window)));
+            OnForeground(FoldCall.Platform.Foreground.Current);
+        }
+        else if (!enabled && _watch is not null)
+        {
+            _watch.Dispose();
+            _watch = null;
+            Leave();
+        }
+    }
+
+    /// <summary>Sends the dialog in front to the folder. False when there is none.</summary>
+    public bool SendDialogTo(string folder)
+    {
+        var dialog = Dialog;
+        if (dialog == IntPtr.Zero || PathResolver.IsThisPc(folder))
+            return false;
+        _ = FileDialogs.NavigateAsync(dialog, folder);
+        return true;
+    }
+
+    private void OnForeground(IntPtr window)
+    {
+        if (window == IntPtr.Zero || window == TryGetPlatformHandle()?.Handle)
+            return;
+        if (FileDialogs.IsFileDialog(window))
+        {
+            _dialog = window;
+            Fill();
+            Follow();
+            _follow.Start();
+        }
+        else
+        {
+            Leave();
+        }
+    }
+
+    private void Leave()
+    {
+        _dialog = IntPtr.Zero;
+        _follow.Stop();
+        if (IsVisible)
+            Hide();
+    }
+
+    private void Fill()
+    {
+        _buttons.Children.Clear();
+        foreach (var folder in _host.ShownFolders().Take(8))
+            _buttons.Children.Add(Button(PathResolver.NameOf(folder), folder, folder));
+        foreach (var preset in _host.Presets.Where(p => p.Directories.FirstOrDefault() is { } first && !_host.ShownFolders().Contains(first, PathResolver.Comparer)).Take(6))
+            _buttons.Children.Add(Button(preset.Key is { } key ? $"{preset.Name}  {key}" : preset.Name, preset.Directories.First(), preset.Directories.First()));
+    }
+
+    private Button Button(string text, string folder, string tip)
+    {
+        var button = new Button
+        {
+            Content = new TextBlock { Text = text, FontSize = 12, Foreground = Brushes.White },
+            Padding = new Thickness(8, 2),
+            MinHeight = 0,
+            Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(5),
+            Focusable = false
+        };
+        ToolTip.SetTip(button, tip);
+        Avalonia.Automation.AutomationProperties.SetName(button, PathResolver.NameOf(folder));
+        button.Click += (_, _) => SendDialogTo(folder);
+        return button;
+    }
+
+    /// <summary>Stays under the dialog's lower edge, or above its upper edge where there is no room below.</summary>
+    private void Follow()
+    {
+        if (Dialog == IntPtr.Zero || FileDialogs.BoundsOf(_dialog) is not { } r)
+        {
+            Leave();
+            return;
+        }
+
+        if (_buttons.Children.Count == 0)
+        {
+            if (IsVisible)
+                Hide();
+            return;
+        }
+
+        if (!IsVisible)
+            Show();
+        var height = (int)Math.Ceiling(Bounds.Height * DesktopScaling);
+        var screen = Screens.ScreenFromPoint(new PixelPoint(r.Left, r.Top));
+        var bottom = screen?.WorkingArea.Bottom ?? int.MaxValue;
+        // On the inner side of the dialog's frame, which is thicker than it looks.
+        var y = r.Bottom - 8 + height <= bottom ? r.Bottom - 8 : r.Top - height;
+        var place = new PixelPoint(r.Left + 16, y);
+        if (Position != place)
+            Position = place;
+    }
+
+    private const int GWL_EXSTYLE = -20;
+    private const long WS_EX_NOACTIVATE = 0x08000000;
+    private const long WS_EX_TOOLWINDOW = 0x00000080;
+
+    [DllImport("user32.dll")]
+    private static extern long GetWindowLongPtrW(IntPtr window, int index);
+
+    [DllImport("user32.dll")]
+    private static extern long SetWindowLongPtrW(IntPtr window, int index, long value);
+}

@@ -15,6 +15,9 @@ public sealed class CrumbBar : Panel
 {
     private string _directory = string.Empty;
 
+    /// <summary>Left empty after the last step, where a click lets the user type.</summary>
+    public const double FreeRoom = 40;
+
     public CrumbBar()
     {
         Background = Brushes.Transparent;
@@ -84,10 +87,11 @@ public sealed class CrumbBar : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        // Keep as many of the last steps as fit; a step and the separator before it go together.
+        // Keep as many of the last steps as fit, with room left at the end to click and type; a step and the
+        // separator before it go together.
         var widths = Children.Select(c => c.DesiredSize.Width).ToList();
         var first = 0;
-        while (first < Children.Count - 1 && widths.Skip(first).Sum() > finalSize.Width - 4)
+        while (first < Children.Count - 1 && widths.Skip(first).Sum() > finalSize.Width - FreeRoom)
             first += 2;
         first = Math.Min(first, Math.Max(0, Children.Count - 1));
         // Never start on a separator.

@@ -92,11 +92,20 @@ public sealed partial class FolderPane : UserControl, IDisposable
         FilterBox.TextChanged += (_, _) => ApplyFilterAndSort();
         CloseErrorButton.Click += (_, _) => ErrorBar.IsVisible = false;
         KeyDown += OnPaneKeyDown;
-        // Before the list, which takes Left and Right for itself even with Alt held.
+        // Before the list, which takes Left, Right and Enter for itself even with Alt held.
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Left or Key.Right or Key.Up && e.Source is not TextBox)
+            if (e.KeyModifiers != KeyModifiers.Alt || e.Source is TextBox)
+                return;
+            if (e.Key is Key.Left or Key.Right or Key.Up)
+            {
                 e.Handled = ExplorerKey(e.Key, e.KeyModifiers, KeyModifiers.Control);
+            }
+            else if (e.Key == Key.Enter && OperatingSystem.IsWindows())
+            {
+                e.Handled = true;
+                Run(ShowPropertiesAsync);
+            }
         }, RoutingStrategies.Tunnel);
 
         DragDrop.SetAllowDrop(this, true);
@@ -738,7 +747,6 @@ public sealed partial class FolderPane : UserControl, IDisposable
             (Key.V, var m) when m == command => PasteAsync,
             (Key.A, var m) when m == command => SelectAllAsync,
             (Key.Z, var m) when m == command => UndoAsync,
-            (Key.Enter, KeyModifiers.Alt) when OperatingSystem.IsWindows() => ShowPropertiesAsync,
             (Key.N, var m) when m == (command | KeyModifiers.Shift) => CreateFolderAsync,
             _ => null
         };
