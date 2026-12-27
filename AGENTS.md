@@ -19,6 +19,8 @@ Do not design for those use cases unless explicitly requested.
 
 C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and runs on Linux (X11 or XWayland) and macOS, where fixes come from contributors.
 
+**Windows only, by the owner's decision.** Do no work for macOS or Linux: no features, fixes, packages, tests or CI repairs for them, and do not wait for their jobs or let them block a merge or a release. Their code stays as it is, and a change for Windows must not break it on purpose.
+
 - `Core/` holds the rules without any UI, `Interop/` the Windows calls, `desktop/` the app.
 - What differs per system goes into `desktop/Platform/` or `Interop/`, never into `Core/` beyond path rules and opening files.
 - Do not migrate UI framework or runtime without explicit approval.
