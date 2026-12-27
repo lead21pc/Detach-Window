@@ -453,14 +453,20 @@ public sealed class WindowHost
         {
             if (_coordinator.Presets.FirstOrDefault(p => p != preset && p.Key == wanted) is { } owner)
                 return (ShortcutVerdict.Impossible, $"{wanted} already belongs to '{owner.Name}'.");
-            if (!insist && KeyTable.PaneNumber(wanted) is > 0 and var pane)
-                return (ShortcutVerdict.Doubtful, $"In a group {wanted} sends what you chose to pane {pane}, and would not do that any more.");
-            if (!insist && Keys.ActionAt(wanted) is { } action)
-                return (ShortcutVerdict.Doubtful, $"In FoldCall's windows {wanted} is for \"{KeyTable.Find(action)!.Name}\". It would call these folders there instead.");
-
             var judged = wanted.Judge(OperatingSystem.IsWindows() ? KeyboardLayout.TypedBy(wanted) : null);
-            if (judged.Verdict == ShortcutVerdict.Impossible || (judged.Verdict == ShortcutVerdict.Doubtful && !insist))
+            if (judged.Verdict == ShortcutVerdict.Impossible)
                 return judged;
+
+            // What other programs lose comes first, then what FoldCall's own windows would.
+            var doubts = new List<string>();
+            if (judged.Verdict == ShortcutVerdict.Doubtful && judged.Reason is { } reason)
+                doubts.Add(reason);
+            if (KeyTable.PaneNumber(wanted) is > 0 and var pane)
+                doubts.Add($"In a group {wanted} sends what you chose to pane {pane}, and would not do that any more.");
+            if (Keys.ActionAt(wanted) is { } action)
+                doubts.Add($"In FoldCall's windows {wanted} is for \"{KeyTable.Find(action)!.Name}\". It would call these folders there instead.");
+            if (doubts.Count > 0 && !insist)
+                return (ShortcutVerdict.Doubtful, string.Join(" ", doubts));
         }
 
         var before = preset.Key;
