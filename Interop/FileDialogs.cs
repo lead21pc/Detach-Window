@@ -49,7 +49,8 @@ public static class FileDialogs
         var found = IntPtr.Zero;
         EnumChildWindows(dialog, (child, _) =>
         {
-            if (!FileNameIds.Contains(GetDlgCtrlID(child)) || !IsWindowVisible(child))
+            // Not asked whether it is visible: the dialog shows its name box only a moment after it is in front.
+            if (!FileNameIds.Contains(GetDlgCtrlID(child)))
                 return true;
             var cls = ClassOf(child);
             if (cls == "Edit")
