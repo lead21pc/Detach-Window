@@ -35,6 +35,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
+    ("Ctrl+Z takes back only what the copy or move did, not what another program put there meanwhile", TestUndoTakesOnlyWhatItDid),
+    ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
     ("A style file is written once, may leave things out, and a broken one gives the defaults", Sync(TestLookStyles)),
@@ -1221,7 +1223,7 @@ static void TestUndoHistory() => WithTempDirectory(root =>
     var before = UndoHistory.NamesIn(to);
     foreach (var source in sources)
         File.Copy(source, Path.Combine(to, Path.GetFileName(source)), overwrite: true);
-    var copy = UndoHistory.ForTransfer(before, sources, to, move: false) as CreatedStep;
+    var copy = UndoHistory.ForTransfer(before, Arrived(sources, to), move: false) as CreatedStep;
     AssertEqual("a.txt,b.txt", string.Join(",", copy!.Paths.Select(Path.GetFileName).Order()), "Only new items are taken back");
 
     // A move: a moved, b stayed (it failed), c replaced the old one.
@@ -1231,11 +1233,11 @@ static void TestUndoHistory() => WithTempDirectory(root =>
     before = UndoHistory.NamesIn(to);
     File.Move(sources[0], Path.Combine(to, "a.txt"));
     File.Move(sources[2], Path.Combine(to, "c.txt"), overwrite: true);
-    var move = UndoHistory.ForTransfer(before, sources, to, move: true) as MovedStep;
+    var move = UndoHistory.ForTransfer(before, [new(sources[0], Path.Combine(to, "a.txt")), new(sources[2], Path.Combine(to, "c.txt"))], move: true) as MovedStep;
     AssertEqual(1, move!.Items.Count, "One item moved without replacing");
     AssertEqual(sources[0], move.Items[0].From, "It knows where it came from");
 
-    AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), sources, to, move: false) is null, "Nothing changed, nothing to undo");
+    AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), Arrived(sources, to), move: false) is null, "Nothing changed, nothing to undo");
 
     var history = new UndoHistory();
     for (var i = 0; i < UndoHistory.Limit + 5; i++)
@@ -1243,6 +1245,107 @@ static void TestUndoHistory() => WithTempDirectory(root =>
     history.Push(null);
     AssertEqual(UndoHistory.Limit, history.Count, "The history keeps the latest steps");
     AssertTrue(history.TryPop(out var latest) && latest.Description == $"Rename {UndoHistory.Limit + 4}", "Newest first");
+});
+
+static List<TransferredItem> Arrived(IEnumerable<string> sources, string to) =>
+    sources.Select(s => new TransferredItem(s, Path.Combine(to, Path.GetFileName(s)))).ToList();
+
+static async Task TestUndoTakesOnlyWhatItDid()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-undo-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var (from, to, bin) = (Path.Combine(root, "from"), Path.Combine(root, "to"), Path.Combine(root, "bin"));
+        foreach (var dir in new[] { from, to, bin })
+            Directory.CreateDirectory(dir);
+        var a = Path.Combine(from, "A.txt");
+        File.WriteAllText(a, "a");
+        var shell = new TestShell(bin);
+        var files = new FileActions(new UndoHistory(), shell);
+
+        // Another program writes B.txt into the folder while A.txt is copied there: Ctrl+Z leaves it alone.
+        shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "B.txt"), "not ours");
+        var report = await files.TransferAsync([a], to, move: false, "", 0);
+        AssertEqual(null, report.Error, "The copy worked");
+        shell.Meanwhile = null;
+        AssertEqual("Copy of 1 item", files.History.Latest?.Description, "Only the copy is in the history");
+        report = await files.UndoAsync(0);
+        AssertEqual(null, report.Error, "The undo worked");
+        AssertTrue(!File.Exists(Path.Combine(to, "A.txt")), "The copy is taken back");
+        AssertTrue(File.Exists(Path.Combine(to, "B.txt")), "What another program made stays");
+        AssertTrue(!File.Exists(Path.Combine(bin, "B.txt")), "and is not in the bin");
+
+        // Windows gave the copy another name, as with "Keep both": that one goes, the one that was there stays.
+        File.WriteAllText(Path.Combine(to, "A.txt"), "old");
+        shell.RenameTo = "A (2).txt";
+        await files.TransferAsync([a], to, move: false, "", 0);
+        shell.RenameTo = null;
+        await files.UndoAsync(0);
+        AssertTrue(!File.Exists(Path.Combine(to, "A (2).txt")), "The renamed copy is taken back");
+        AssertEqual("old", File.ReadAllText(Path.Combine(to, "A.txt")), "The one that was there stays");
+
+        // A move goes back home, also when something else arrived meanwhile.
+        shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "C.txt"), "not ours");
+        File.Delete(Path.Combine(to, "A.txt"));
+        await files.TransferAsync([a], to, move: true, "", 0);
+        shell.Meanwhile = null;
+        AssertTrue(File.Exists(Path.Combine(to, "A.txt")) && !File.Exists(a), "Moved");
+        await files.UndoAsync(0);
+        AssertTrue(File.Exists(a) && !File.Exists(Path.Combine(to, "A.txt")), "Moved home again");
+        AssertTrue(File.Exists(Path.Combine(to, "C.txt")), "What another program made stays here too");
+
+        // Moving into the folder it is in does nothing, and a folder does not go into itself.
+        report = await files.TransferAsync([a], from, move: true, "", 0);
+        AssertEqual("Moved 0 item(s).", report.Message, "Already there");
+        report = await files.TransferAsync([from], Path.Combine(from), move: false, "", 0);
+        AssertTrue(report.Error?.Contains("cannot go into itself", StringComparison.Ordinal) == true, "Into itself is refused");
+
+        // Rename, a new folder and a delete, each taken back in turn.
+        report = await files.RenameAsync(a, "Z.txt");
+        AssertEqual(Path.Combine(from, "Z.txt"), report.Select, "The renamed one is selected");
+        report = await files.CreateFolderAsync(from);
+        var made = report!.Select!;
+        AssertTrue(Directory.Exists(made), "A new folder");
+        report = await files.DeleteAsync([Path.Combine(from, "Z.txt")], mayBeForGood: false, 0);
+        AssertEqual("Deleted 1 item(s).", report.Message, "Deleted");
+        AssertEqual("New folder 'New folder'", files.History.Latest?.Description, "A bin that cannot give back adds no step");
+        await files.UndoAsync(0);
+        AssertTrue(!Directory.Exists(made), "The new folder is taken back");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error?.Contains("is gone", StringComparison.Ordinal) == true, "A rename of a deleted item cannot be taken back: " + report.Error);
+        AssertEqual("Nothing to undo.", (await files.UndoAsync(0)).Message, "And then there is nothing more");
+        report = await files.TransferAsync([a], PathResolver.ThisPcName, move: false, "", 0);
+        AssertTrue(report.Error is not null, "Nothing is pasted into This PC");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestStateSaver() => WithTempDirectory(root =>
+{
+    var blocker = Path.Combine(root, "data");
+    File.WriteAllText(blocker, "a file where the folder should be");
+    var state = new WorkspacePersistedState { Theme = "Dark" };
+    var saver = new StateSaver(() => state, Path.Combine(blocker, "state.json"));
+    var told = new List<string?>();
+    saver.ProblemChanged += told.Add;
+
+    AssertTrue(!saver.Save(), "Saving into a file instead of a folder fails");
+    AssertTrue(saver.Problem?.Contains("could not be saved", StringComparison.Ordinal) == true, "and says why: " + saver.Problem);
+    saver.Save();
+    AssertEqual(1, told.Count, "Told once, not at every change");
+
+    File.Delete(blocker);
+    AssertTrue(saver.Save(), "Saving works again");
+    AssertEqual(null, saver.Problem, "No problem any more");
+    AssertEqual(2, told.Count, "Told that it works again");
+    AssertEqual(null, told[1], "with no problem");
+    AssertEqual("Dark", WorkspaceStorage.Load(Path.Combine(blocker, "state.json")).Theme, "What was saved reads back");
+    saver.Save();
+    AssertEqual(2, told.Count, "Nothing more to tell");
 });
 
 static void TestRecycleBin() => WithTempDirectory(root =>
@@ -1550,4 +1653,46 @@ static async Task TestSaveWhileFileIsHeldAsync()
     {
         Directory.Delete(dir, recursive: true);
     }
+}
+
+/// <summary>Plain file work with a bin of its own; another program may write into the target while it copies.</summary>
+sealed class TestShell(string bin) : IFileShell
+{
+    private readonly PlainFileShell _plain = new(paths =>
+    {
+        foreach (var path in paths)
+        {
+            var to = Path.Combine(bin, Path.GetFileName(path));
+            if (Directory.Exists(path))
+                Directory.Move(path, to);
+            else
+                File.Move(path, to, overwrite: true);
+        }
+        return null;
+    });
+
+    /// <summary>Done in the middle of the copy, as another program would.</summary>
+    public Action<string>? Meanwhile { get; set; }
+
+    /// <summary>A name that Windows gives the copy instead, as with "Keep both".</summary>
+    public string? RenameTo { get; set; }
+
+    public bool CanRestore => false;
+
+    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
+    {
+        Meanwhile?.Invoke(target);
+        if (RenameTo is { } name)
+        {
+            File.Copy(sources[0], Path.Combine(target, name));
+            return ([new TransferredItem(sources[0], Path.Combine(target, name))], []);
+        }
+
+        return await _plain.TransferAsync(sources, target, move, owner);
+    }
+
+    public Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner) => _plain.MoveBackAsync(items, owner);
+    public Task<string?> TrashAsync(IReadOnlyList<string> paths, nint owner) => _plain.TrashAsync(paths, owner);
+    public bool MayDeleteForGood(string path) => false;
+    public Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<string> paths, DateTime atUtc) => _plain.RestoreAsync(paths, atUtc);
 }

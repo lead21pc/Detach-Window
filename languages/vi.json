@@ -292,6 +292,17 @@
     "Size": "Kích thước",
     "Type": "Loại",
     "Date modified": "Ngày sửa",
-    "Name": "Tên"
+    "Name": "Tên",
+    " What was changed since the last save is lost.": " Những gì đã đổi từ lần lưu trước sẽ mất.",
+    " into '{0}'": " vào '{0}'",
+    "'{0}' is gone.": "'{0}' không còn nữa.",
+    "Confirm Delete": "Xác nhận xoá",
+    "Created '{0}'.": "Đã tạo '{0}'.",
+    "Not saved": "Chưa lưu được",
+    "Renamed '{0}' to '{1}'.": "Đã đổi tên '{0}' thành '{1}'.",
+    "The windows and settings are saved again.": "Đã lưu lại được các cửa sổ và cài đặt.",
+    "The windows and settings could not be saved: {0}": "Không lưu được các cửa sổ và cài đặt: {0}",
+    "Undone: {0}.": "Đã hoàn tác: {0}.",
+    "{0} has no name for its language.": "{0} chưa có tên ngôn ngữ."
   }
 }

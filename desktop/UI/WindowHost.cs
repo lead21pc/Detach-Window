@@ -15,6 +15,7 @@ public sealed class WindowHost
 {
     private readonly WorkspaceCoordinator _coordinator;
     private readonly Action _onExit;
+    private readonly StateSaver _saver;
     private bool _restart;
     private readonly IHotkeyHost _hotkeyHost;
     private readonly WinEHookHost? _winEHook;
@@ -32,6 +33,8 @@ public sealed class WindowHost
     {
         _coordinator = coordinator;
         _onExit = onExit;
+        _saver = new StateSaver(coordinator.ToPersistedState);
+        _saver.ProblemChanged += problem => Dispatcher.UIThread.Post(() => OnSaveProblem(problem));
         _hotkeyHost = HotkeyHosts.Create();
         _hotkeyHost.HotkeyPressed += (_, id) => Dispatcher.UIThread.Post(() => OnHotkeyPressed(id));
 
@@ -757,7 +760,10 @@ public sealed class WindowHost
     internal WorkspaceCoordinator Workspace => _coordinator;
 
     /// <summary>File work that Ctrl+Z can take back, for all windows together.</summary>
-    public UndoHistory History { get; } = new();
+    public UndoHistory History => Files.History;
+
+    /// <summary>The file work of every window, and Ctrl+Z.</summary>
+    public FileActions Files { get; } = new(new UndoHistory(), DesktopFileShell.Create());
 
     public bool SupportsWinE => _winEHook is not null;
 
@@ -881,16 +887,24 @@ public sealed class WindowHost
         SaveState();
     }
 
-    public void SaveState()
+    public void SaveState() => _saver.Save();
+
+    /// <summary>Every window shows that saving fails, and the status says when it works again.</summary>
+    private void OnSaveProblem(string? problem)
     {
-        try
+        if (_exiting)
+            return;
+        foreach (var pane in _panes.Values)
         {
-            WorkspaceStorage.Save(_coordinator.ToPersistedState());
+            if (problem is not null)
+                pane.ReportError(problem, Tr("Not saved"));
+            else
+                pane.ClearError(Tr("Not saved"));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // A full or locked disk must not take the windows down; the next change saves again.
-        }
+
+        if (problem is null)
+            foreach (var window in _windows.Values)
+                window.SetStatus(Tr("The windows and settings are saved again."));
     }
 
     public void Exit()
@@ -908,7 +922,13 @@ public sealed class WindowHost
             return;
         _exiting = true;
 
-        SaveState();
+        // The last chance: what is not saved now is lost, so it is said, also when the windows are gone.
+        if (!_saver.Save() && _saver.Problem is { } problem)
+        {
+            TraceLog.Line($"exit: {problem}");
+            if (OperatingSystem.IsWindows())
+                ShellInterop.ShowMessage(problem + Tr(" What was changed since the last save is lost."), "FoldCall");
+        }
         _tray.Dispose();
         _winEHook?.Dispose();
         if (OperatingSystem.IsWindows() && _dialogStrip is not null)
