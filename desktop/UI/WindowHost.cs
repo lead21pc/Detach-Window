@@ -628,7 +628,9 @@ public sealed class WindowHost
     private void BringToUsersDesktop(GlassWindow window)
     {
         var here = WindowOnUsersDesktop();
-        if (here == IntPtr.Zero)
+        if (here != IntPtr.Zero && VirtualDesktops.BringHere(window.Handle, here) && VirtualDesktops.IsOnCurrent(window.Handle))
+            return;
+        // A window shown on all desktops answers with the desktop it was made on, so ask one of the app's own.
         {
             // Nothing is in front, as on a desktop that was just made. A window shown now is on the user's desktop.
             _desktopProbe ??= new Window
@@ -648,6 +650,7 @@ public sealed class WindowHost
         }
 
         VirtualDesktops.BringHere(window.Handle, here);
+        TraceLog.Line($"desktops: after the probe {window.Handle:X} is here: {VirtualDesktops.IsOnCurrent(window.Handle)}");
         if (_desktopProbe?.IsVisible == true)
             _desktopProbe.Hide();
     }
