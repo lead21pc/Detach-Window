@@ -28,7 +28,8 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies),
     ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
     ("Alt+Enter shows the properties of Windows", PropertiesOpen),
-    ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName)
+    ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
+    ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder)
 };
 
 Native.EnableDpiAwareness();
@@ -516,6 +517,65 @@ static void CopyAsksAboutTakenName(AppSession app)
     Wait.Until(() => window.Status.Length > 0 || window.ErrorBarText.Length > 0, "the app to report how it went");
     Thread.Sleep(500);
     Check(File.ReadAllText(Path.Combine(target, "same.txt")) == "keep me", "The file was replaced although nobody said so.");
+}
+
+static void OpenDialogGoesToFolder(AppSession app)
+{
+    var folder = app.Folder("dialog target", "picked.txt");
+    app.OpenFolder(folder);
+    var notepadPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+    if (!File.Exists(notepadPath))
+        throw new TestSkipped("There is no Notepad here to open a dialog with.");
+
+    using var notepad = Process.Start(notepadPath)!;
+    try
+    {
+        var main = Wait.For(() => { notepad.Refresh(); return notepad.MainWindowHandle; }, h => h != IntPtr.Zero, "Notepad", timeoutMs: 15000);
+        // The Notepad of Windows 11 may hand over to another process: follow its window, wherever it lives.
+        Native.Activate(main);
+        Thread.Sleep(500);
+        Native.Press(Native.VK_CONTROL, 'O');
+        var dialog = Wait.For(() => Native.TopLevelWindows("#32770").FirstOrDefault(h => Native.Title(h) == "Open"), h => h != IntPtr.Zero, "the Open dialog", timeoutMs: 15000);
+        var strip = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "FoldCall dialog strip"), h => h != IntPtr.Zero, "the strip of FoldCall under the dialog");
+        var nameBox = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+            new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.NameProperty, "File name:")));
+        if (nameBox?.GetCurrentPattern(ValuePattern.Pattern) is ValuePattern value)
+            value.SetValue("keep this name");
+
+        var button = Wait.For(() => AutomationElement.FromHandle(strip).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "dialog target")),
+            e => e is not null, "the button of the folder on the strip");
+        ((InvokePattern)button!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.For(
+            () => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "picked.txt")),
+            e => e is not null, "the dialog to show the folder", timeoutMs: 10000,
+            describe: () =>
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(dialog), text, 1);
+                return text.ToString();
+            });
+        Check(Native.IsInFront(dialog), "The dialog lost the keyboard to the strip.");
+        if (nameBox is not null)
+            Wait.Until(() => ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "keep this name", "the name typed before to come back", timeoutMs: 5000);
+
+        Native.CloseWindow(dialog);
+        Wait.Until(() => !Native.TopLevelWindows(_ => true, app.ProcessId).Any(h => Native.Title(h) == "FoldCall dialog strip"), "the strip to go with the dialog");
+    }
+    finally
+    {
+        foreach (var process in Process.GetProcessesByName("notepad"))
+        {
+            try
+            {
+                if (process.StartTime >= notepad.StartTime.AddSeconds(-1))
+                    process.Kill();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Gone already, or not ours to stop.
+            }
+        }
+    }
 }
 
 static void Run(string file, params string[] arguments)

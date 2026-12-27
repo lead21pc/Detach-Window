@@ -94,7 +94,7 @@ public static class FileOperationService
             {
                 if (!drive.IsReady)
                     continue;
-                var letter = Path.TrimEndingDirectorySeparator(drive.Name);
+                var letter = drive.Name.Length > 1 ? drive.Name.TrimEnd('\\', '/') : drive.Name;
                 var kind = drive.DriveType switch
                 {
                     DriveType.Removable => "USB Drive",

@@ -192,6 +192,14 @@ internal sealed class SettingsPanel : UserControl
             section.Children.Add(winE);
         }
 
+        if (_host.SupportsFileDialogs)
+        {
+            var dialogs = new CheckBox { Name = "FileDialogsCheck", Content = "Open and Save dialogs get my folders", IsChecked = _host.HelpFileDialogs };
+            ToolTip.SetTip(dialogs, "A strip under the dialog of any program lists the folders open in FoldCall and your presets. A click, or the key of a preset, takes the dialog there.");
+            dialogs.IsCheckedChanged += (_, _) => _host.HelpFileDialogs = dialogs.IsChecked == true;
+            section.Children.Add(dialogs);
+        }
+
         section.Children.Add(error);
         return section;
     }
