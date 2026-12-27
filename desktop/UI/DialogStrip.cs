@@ -137,7 +137,10 @@ internal sealed class DialogStrip : Window
             return;
         }
 
-        if (FileDialogs.IsFileDialog(_maybe) && FoldCall.Platform.Foreground.Current == _maybe)
+        var isFileDialog = FileDialogs.IsFileDialog(_maybe);
+        if (TraceLog.IsOn)
+            TraceLog.Line($"strip: looking again at {_maybe:X}: file dialog {isFileDialog}, in front {FoldCall.Platform.Foreground.Current == _maybe}; {FileDialogs.Describe(_maybe)}");
+        if (isFileDialog)
             Take(_maybe);
         else if (Environment.TickCount64 > _maybeUntil || !FileDialogs.IsAlive(_maybe))
             Leave();
