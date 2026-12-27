@@ -29,7 +29,8 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
     ("Alt+Enter shows the properties of Windows", PropertiesOpen),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
-    ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder)
+    ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
+    ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
 };
 
 Native.EnableDpiAwareness();
@@ -488,7 +489,7 @@ static void PropertiesOpen(AppSession app)
     window.Select("report.txt");
     window.Press(Native.VK_MENU, Native.VK_RETURN);
     var sheet = Wait.For(
-        () => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h).Contains("report.txt", StringComparison.Ordinal) && !Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal)),
+        () => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h).StartsWith("report", StringComparison.Ordinal) && Native.Title(h).EndsWith("Properties", StringComparison.Ordinal)),
         h => h != IntPtr.Zero, "the properties of report.txt", timeoutMs: 15000,
         describe: () => $"Status: '{window.Status}', error: '{window.ErrorBarText}', windows of the app: " +
             string.Join(" | ", Native.TopLevelWindows(_ => true, app.ProcessId).Select(h => $"'{Native.Title(h)}'")));
@@ -536,7 +537,8 @@ static void OpenDialogGoesToFolder(AppSession app)
         Thread.Sleep(500);
         Native.Press(Native.VK_CONTROL, 'O');
         var dialog = Wait.For(() => Native.TopLevelWindows("#32770").FirstOrDefault(h => Native.Title(h) == "Open"), h => h != IntPtr.Zero, "the Open dialog", timeoutMs: 15000);
-        var strip = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "FoldCall dialog strip"), h => h != IntPtr.Zero, "the strip of FoldCall under the dialog");
+        var strip = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "FoldCall dialog strip"), h => h != IntPtr.Zero, "the strip of FoldCall under the dialog",
+            describe: () => $"In front: '{Native.Title(Native.Foreground)}' (dialog: {Native.IsInFront(dialog)}). Controls of the dialog: " + Native.DescribeChildren(dialog));
         var nameBox = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
             new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.NameProperty, "File name:")));
         if (nameBox?.GetCurrentPattern(ValuePattern.Pattern) is ValuePattern value)
@@ -575,6 +577,38 @@ static void OpenDialogGoesToFolder(AppSession app)
                 // Gone already, or not ours to stop.
             }
         }
+    }
+}
+
+static void FolderComesToThisDesktop(AppSession app)
+{
+    var folder = app.Folder("desktops", "here.txt");
+    var window = app.OpenFolder(folder);
+    if (Native.IsOnCurrentDesktop(window.Hwnd) is not true)
+        throw new TestSkipped("Windows here cannot tell which virtual desktop a window is on.");
+
+    // A new desktop, which Windows switches to.
+    Native.Press(Native.VK_LWIN, Native.VK_CONTROL, 'D');
+    try
+    {
+        try
+        {
+            Wait.Until(() => Native.IsOnCurrentDesktop(window.Hwnd) == false, "a new virtual desktop", timeoutMs: 5000);
+        }
+        catch (TestFailure)
+        {
+            throw new TestSkipped("Win+Ctrl+D made no new virtual desktop here.");
+        }
+
+        app.StartSecond(folder, folder);
+        Wait.Until(() => Native.IsOnCurrentDesktop(window.Hwnd) == true, "the folder window to come to the new desktop");
+        Wait.Until(() => Native.IsInFront(window.Hwnd), "the folder window to be in front");
+    }
+    finally
+    {
+        // Closing the new desktop puts its windows on the one before.
+        Native.Press(Native.VK_LWIN, Native.VK_CONTROL, Native.VK_F4);
+        Thread.Sleep(800);
     }
 }
 

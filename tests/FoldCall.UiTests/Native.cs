@@ -14,6 +14,50 @@ public static class Native
     public const ushort VK_SHIFT = 0x10;
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_MENU = 0x12;
+    public const ushort VK_LWIN = 0x5B;
+
+    public static IntPtr Foreground => GetForegroundWindow();
+
+    /// <summary>Class, control number and visibility of every window inside, for a failure message.</summary>
+    public static string DescribeChildren(IntPtr window)
+    {
+        var parts = new List<string>();
+        EnumChildWindows(window, (child, _) =>
+        {
+            parts.Add($"{ClassName(child)}#{GetDlgCtrlID(child)}{(IsWindowVisible(child) ? "" : "(hidden)")}");
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", parts);
+    }
+
+    private delegate bool ChildProc(IntPtr window, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, ChildProc proc, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDlgCtrlID(IntPtr window);
+    public const ushort VK_F4 = 0x73;
+
+    /// <summary>Null when Windows cannot say, such as on a server without virtual desktops.</summary>
+    public static bool? IsOnCurrentDesktop(IntPtr window)
+    {
+        try
+        {
+            var manager = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"))!)!;
+            return manager.IsWindowOnCurrentVirtualDesktop(window, out var here) >= 0 ? here : null;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException)
+        {
+            return null;
+        }
+    }
+
+    [ComImport, Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IVirtualDesktopManager
+    {
+        [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+    }
     public const ushort VK_F7 = 0x76;
     public const ushort VK_F8 = 0x77;
     public const ushort VK_F9 = 0x78;

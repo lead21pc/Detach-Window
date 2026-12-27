@@ -562,6 +562,9 @@ public sealed class WindowHost
         if (!_windows.TryGetValue(id, out var window))
             return;
 
+        // On another virtual desktop it would take the user there: it comes to the user instead.
+        if (OperatingSystem.IsWindows() && window.IsVisible)
+            VirtualDesktops.BringHere(window.Handle, WindowOnUsersDesktop());
         window.ShowAt(_coordinator.FindGroup(id)?.GroupBounds ?? _coordinator.FindWindow(id)!.DetachedBounds);
         window.Activate();
         if (OperatingSystem.IsWindows())
@@ -577,19 +580,43 @@ public sealed class WindowHost
 
     private GlassWindow? MainWindow => _windows.Values.OfType<GroupWindow>().FirstOrDefault() ?? _windows.Values.FirstOrDefault();
 
+    /// <summary>A window on the virtual desktop the user is on: the one in front, or else one of this app.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private IntPtr WindowOnUsersDesktop()
+    {
+        var front = Foreground.Current;
+        if (VirtualDesktops.DesktopOf(front) is not null)
+            return front;
+        return _windows.Values.FirstOrDefault(w => w.IsVisible && VirtualDesktops.DesktopOf(w.Handle) is not null)?.Handle ?? IntPtr.Zero;
+    }
+
+    /// <summary>The screen the user works on: the one with the mouse pointer, where that is known.</summary>
+    private Avalonia.Platform.Screen? UsersScreen(GlassWindow? near)
+    {
+        if ((near ?? _windows.Values.FirstOrDefault()) is not { } any)
+            return null;
+        if (Foreground.Pointer is var (x, y) && any.Screens.ScreenFromPoint(new PixelPoint(x, y)) is { } pointed)
+            return pointed;
+        return near is null ? null : near.Screens.ScreenFromWindow(near) ?? near.Screens.Primary;
+    }
+
+    /// <summary>A new folder window comes on the screen with the mouse pointer, a little below the last one.</summary>
     private WindowBounds DefaultFolderBounds()
     {
         var bounds = WorkspaceCoordinator.ComputeDefaultWindowBounds(_coordinator.Windows.Count);
         var scale = _windows.Values.FirstOrDefault()?.DesktopScaling ?? 1;
-        return bounds with { Width = (int)(bounds.Width * scale), Height = (int)(bounds.Height * scale) };
+        bounds = bounds with { Width = (int)(bounds.Width * scale), Height = (int)(bounds.Height * scale) };
+        if (UsersScreen(null) is { } screen && !screen.WorkingArea.Contains(new PixelPoint(bounds.X, bounds.Y)))
+            bounds = bounds with { X = screen.WorkingArea.X + bounds.X, Y = screen.WorkingArea.Y + bounds.Y };
+        return bounds;
     }
 
-    /// <summary>In the middle of the screen that the given window is on.</summary>
+    /// <summary>In the middle of the screen with the mouse pointer, or that the given window is on.</summary>
     private WindowBounds DefaultGroupBounds(GlassWindow? near)
     {
         var fallback = new WindowBounds(80, 60, 1280, 820);
         near ??= _windows.Values.FirstOrDefault();
-        if (near is null || (near.Screens.ScreenFromWindow(near) ?? near.Screens.Primary) is not { } screen)
+        if (near is null || (Foreground.Pointer is null ? near.Screens.ScreenFromWindow(near) ?? near.Screens.Primary : UsersScreen(near)) is not { } screen)
             return fallback;
 
         var area = screen.WorkingArea;

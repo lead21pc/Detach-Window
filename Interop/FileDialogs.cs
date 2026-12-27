@@ -23,6 +23,9 @@ public static class FileDialogs
     private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
+    /// <summary>A dialog box: maybe an Open or Save dialog whose controls are not made yet.</summary>
+    public static bool IsDialogBox(IntPtr window) => window != IntPtr.Zero && ClassOf(window) == "#32770";
+
     /// <summary>True for an Open or Save dialog: a dialog box with a file name box and a list of files.</summary>
     public static bool IsFileDialog(IntPtr window) =>
         window != IntPtr.Zero && ClassOf(window) == "#32770" && FileNameBox(window) != IntPtr.Zero;
