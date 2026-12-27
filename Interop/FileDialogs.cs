@@ -135,7 +135,25 @@ public static class FileDialogs
         }
     }
 
-    public readonly record struct Rect(int Left, int Top, int Right, int Bottom);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+
+        public override readonly string ToString() => $"{Left},{Top} to {Right},{Bottom}";
+    }
+
+    /// <summary>The class and title of a window, for a trace.</summary>
+    public static string TitleOf(IntPtr window)
+    {
+        var length = GetWindowTextLengthW(window);
+        var text = new StringBuilder(length + 1);
+        GetWindowTextW(window, text, text.Capacity);
+        return $"{ClassOf(window)} '{text}'";
+    }
 
     public static Rect? BoundsOf(IntPtr window) => GetWindowRect(window, out var r) ? r : null;
 
@@ -194,6 +212,12 @@ public static class FileDialogs
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr window, StringBuilder text, int capacity);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLengthW(IntPtr window);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);

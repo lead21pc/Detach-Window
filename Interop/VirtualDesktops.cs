@@ -49,7 +49,7 @@ public static class VirtualDesktops
         try
         {
             var target = DesktopOf(here);
-            FoldCall.Core.TraceLog.Line($"desktops: {window:X} is elsewhere; the user's window {here:X} is on {target}");
+            FoldCall.Core.TraceLog.Line($"desktops: {window:X} is elsewhere; the user's window {here:X} ({FileDialogs.TitleOf(here)}) is on {target}");
             if (target is not { } desktop)
                 return false;
             var result = manager.MoveWindowToDesktop(window, ref desktop);

@@ -192,12 +192,16 @@ internal sealed class DialogStrip : Window
     {
         if (Dialog == IntPtr.Zero || FileDialogs.BoundsOf(_dialog) is not { } r)
         {
+            if (TraceLog.IsOn && _dialog != IntPtr.Zero)
+                TraceLog.Line($"strip: the dialog {_dialog:X} is gone or has no place");
             Leave();
             return;
         }
 
         if (_buttons.Children.Count == 0)
         {
+            if (TraceLog.IsOn && !IsVisible)
+                TraceLog.Line("strip: nothing to offer");
             if (IsVisible)
                 Hide();
             return;
