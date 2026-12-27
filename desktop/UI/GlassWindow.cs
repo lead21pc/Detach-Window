@@ -360,18 +360,48 @@ public abstract class GlassWindow : Window
 
         _buttons.Children.Clear();
         _buttons.Children.Add(_title);
-        foreach (var preset in Host.IsToolShown("MyButtons") ? Coordinator.Presets.Where(p => p.OnTitleBar) : [])
+        _buttons.MoreButton = null;
+        if (!Host.IsToolShown("MyButtons"))
+            return;
+
+        var presets = Coordinator.Presets.Where(p => p.OnTitleBar).ToList();
+        if (presets.Count == 0)
+            return;
+
+        var flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight, FlyoutPresenterClasses = { "panel" } };
+        flyout.Opening += (_, _) =>
+        {
+            var list = new StackPanel { Spacing = 4 };
+            foreach (var preset in presets.TakeLast(_buttons.HiddenCount))
+                list.Children.Add(PresetButton(preset, flyout));
+            flyout.Content = new ScrollViewer { Content = list, MaxHeight = 400 };
+        };
+
+        foreach (var preset in presets)
+            _buttons.Children.Add(PresetButton(preset));
+
+        var more = new Button { Name = "MoreButton", Content = "»", Classes = { "preset" }, Flyout = flyout };
+        ToolTip.SetTip(more, Tr("More presets"));
+        WindowDecorationProperties.SetElementRole(more, WindowDecorationsElementRole.User);
+        _buttons.MoreButton = more;
+        _buttons.Children.Add(more);
+
+        Button PresetButton(Preset preset, Flyout? owner = null)
         {
             var button = new Button { Name = "PresetButton", Tag = preset.Id, Content = new TextBlock { Text = preset.Name, TextTrimming = TextTrimming.CharacterEllipsis } };
             button.Classes.Add("preset");
             button.Classes.Set("on", Host.IsCalled(preset.Id));
             ToolTip.SetTip(button, PresetRow.Describe(preset) + Tr("\nRight click: name, key, delete"));
-            button.Click += (_, _) => Host.Press(preset.Id, Id);
+            button.Click += (_, _) =>
+            {
+                Host.Press(preset.Id, Id);
+                owner?.Hide();
+            };
             var options = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterClasses = { "panel" } };
             options.Opening += (_, _) => options.Content = new PresetRow(preset, this, Host) { Width = 340 };
             button.ContextFlyout = options;
             WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
-            _buttons.Children.Add(button);
+            return button;
         }
     }
 

@@ -58,7 +58,8 @@ internal static class Tests
         ("The key of a preset calls its folders and sends them home", PresetKeys),
         ("The windows are remembered for the next start", Remember),
         ("A global hotkey calls its group from another window", GlobalHotkey),
-        ("Starting at sign-in can be switched on and off", StartAtSignIn)
+        ("Starting at sign-in can be switched on and off", StartAtSignIn),
+        ("More presets lists and calls the hidden title bar buttons in order", MorePresets)
     ];
 
     private static void Check(bool condition, string message)
@@ -1225,5 +1226,48 @@ internal static class Tests
         Check(StartupLauncher.TrySetEnabled(false, out error), $"{error}");
         Check(!StartupLauncher.IsEnabled(), "It did not switch off.");
         return Task.CompletedTask;
+    }
+
+    private static async Task MorePresets(Session app)
+    {
+        var presets = Enumerable.Range(1, 6).Select(i => app.Host.Workspace.SavePreset(
+            $"Project folders {i}", [new PresetItem { Directories = [app.Folder($"project-{i}")] }])).ToList();
+        var window = await app.OpenAsync(app.Folder("Projects"), 30, 60, 1300);
+        var wide = window.ReadBounds();
+        var bar = window.GetVisualDescendants().OfType<OverflowPanel>().Single();
+        var buttons = bar.Children.OfType<Button>().ToList();
+        // Leave room for three presets alone, so the third must give way to More.
+        var narrow = 48 + buttons.Take(3).Sum(b => b.DesiredSize.Width) + buttons.Last().DesiredSize.Width / 2;
+        window.ShowAt(wide with { Width = wide.Width - (int)((bar.Bounds.Width - narrow) * window.DesktopScaling) });
+        await SettleAsync();
+
+        Button[] VisibleButtons() => bar.Children.OfType<Button>().Where(b => b.Opacity > 0 && b.IsVisible).ToArray();
+        var visible = VisibleButtons();
+        Check(visible.Length == 3 && visible.Last().Name == "MoreButton" &&
+              visible.Take(2).Select(b => (Guid)b.Tag!).SequenceEqual(presets.Take(2).Select(p => p.Id)), "Missing presets or overflow button.");
+        double right = 0;
+        foreach (var button in visible)
+        {
+            Check(button.Bounds.X >= right && button.Bounds.Right <= bar.Bounds.Width &&
+                  button.Bounds.Width + button.Margin.Left + button.Margin.Right >= button.DesiredSize.Width,
+                "A title bar button overlaps or is cut off.");
+            right = button.Bounds.Right;
+        }
+
+        var hidden = presets.Skip(visible.Length - 1).ToList();
+        var flyout = (Flyout)visible.Last().Flyout!;
+        await ClickAsync(window, "MoreButton");
+        await WaitAsync(() => flyout.IsOpen, "the hidden presets");
+        await SettleAsync();
+        var items = ((Visual)flyout.Content!).GetVisualDescendants().OfType<Button>().Where(b => b.Name == "PresetButton").ToList();
+        Check(items.Select(b => (Guid)b.Tag!).SequenceEqual(hidden.Select(p => p.Id)), "Wrong presets or order.");
+        await app.ScreenshotAsync("more-presets");
+        await Input.ClickAsync(CenterOf(items[0]));
+        await WaitAsync(() => app.Host.IsCalled(hidden[0].Id) && !flyout.IsOpen, "the preset to open and the flyout to close");
+
+        window.ShowAt(wide);
+        await SettleAsync();
+        Check(VisibleButtons().Select(b => b.Tag).SequenceEqual(presets.Select(p => (object)p.Id)),
+            "The wide bar should show every preset and no overflow button.");
     }
 }
