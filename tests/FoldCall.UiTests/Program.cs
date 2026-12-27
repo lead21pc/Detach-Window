@@ -548,7 +548,8 @@ static void OpenDialogGoesToFolder(AppSession app)
             e => e is not null, "the button of the folder on the strip");
         ((InvokePattern)button!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
         Wait.For(
-            () => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "picked.txt")),
+            // Its address bar names the folder; the file shows as "picked" where Windows hides extensions.
+            () => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, $"Address: {folder}")),
             e => e is not null, "the dialog to show the folder", timeoutMs: 10000,
             describe: () =>
             {
