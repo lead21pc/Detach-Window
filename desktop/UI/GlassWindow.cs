@@ -382,6 +382,7 @@ public abstract class GlassWindow : Window
 
         var more = new Button { Name = "MoreButton", Content = "»", Classes = { "preset" }, Flyout = flyout };
         ToolTip.SetTip(more, Tr("More presets"));
+        Avalonia.Automation.AutomationProperties.SetName(more, Tr("More presets"));
         WindowDecorationProperties.SetElementRole(more, WindowDecorationsElementRole.User);
         _buttons.MoreButton = more;
         _buttons.Children.Add(more);
