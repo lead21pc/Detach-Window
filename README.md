@@ -1,26 +1,35 @@
-<p align="center">
-  <img src="docs/images/hero.svg" width="100%" alt="FoldCall: folders that come when you call, and go home when you're done. Four folder windows gather into one, then each returns to where it was.">
-</p>
+<h1 align="center">FoldCall</h1>
+
+<p align="center"><b>Folders that come when you call, and go home when you're done.</b></p>
 
 <p align="center">
   <a href="https://github.com/lead21pc/FoldCall/actions/workflows/ci.yml"><img src="https://github.com/lead21pc/FoldCall/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-4c6da3" alt="Windows, Linux, macOS">
+  <img src="https://img.shields.io/badge/made%20for-Windows%2010%20%7C%2011-4c6da3" alt="Made for Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8a7fa6" alt="MIT license"></a>
 </p>
 
-You start a job and open four folders. You drag them around until you can see them all. Ten minutes later they are buried, and you do it again.
+<img src="docs/images/story.gif" width="100%" alt="Ctrl+Alt+F brings the folders Footage and Music together. Pointing at the window Export adds it. Ctrl+Alt+F again: Footage and Music leave, and Export goes back to where it was.">
 
-FoldCall remembers it for you. Your folders are ordinary windows, each with its own place on the desktop. When a job needs several, they gather into one window. When the job is done, each goes back to **exactly** where it was.
+FoldCall does one thing. It is for people who work in the same few folders, job after job: the footage and the music of a film, the source and the build of a program, the scans and the invoices of a month.
 
-## Point at the window. Skip the menu.
+You know the routine. Open four folders, drag them around until you can see them all, lose them under other windows, and do it all again tomorrow. FoldCall remembers the arrangement, brings it with one key, and puts everything back when you are done.
 
-Press 🔗 on a title bar, then point at another folder window. The half under your mouse lights up: left, right, top or bottom. Click, and the folder goes there. Press detach, and they all go home.
+## Is it for you?
 
-<img src="docs/images/bind.gif" width="100%" alt="Three clicks join four folder windows into one, each on the side that lit up. One click on detach sends all four back to where they were.">
+**Yes, if** you open the same groups of folders again and again, you like your windows where you put them, and you would rather press a key than look for a menu.
 
-Nothing to pick from a list, no layout to choose first: you build the shape by pointing. Put a folder beside one pane or beside all of them, and drag any bar you like.
+**No, if** you want a file manager to live in, with tabs, a folder tree, deep search or a preview pane. [Directory Opus](https://www.gpsoft.com.au), [Total Commander](https://www.ghisler.com) and [Files](https://files.community) do that well, and FoldCall does not try to beat them at it.
 
-On Windows you can also hold `Ctrl` and drag one folder window onto another.
+## Why not just use…
+
+| | What it does well | Why it is not this |
+|---|---|---|
+| **Tabs in File Explorer** | Many folders in one window | A tab does not know which folders belong to a job, and it does not take you back to where you were. |
+| **Snap layouts, FancyZones** | Put any window into a zone | They place windows. Opening the right folders, and closing them again, is still your work. |
+| **PowerToys Workspaces** | Start a whole desk of apps in their places | It sets up your day. FoldCall works smaller: a few folders that come and go many times a day, while your other programs stay where they are. |
+| **QTTabBar, Groupy** | Tabs and groups inside Explorer | They work by reaching into Explorer, so a Windows update can [break them](https://github.com/indiff/qttabbar/issues/431) or make Explorer [hang](https://forums.stardock.com/486710/reply/3703647). FoldCall never touches Explorer. |
+
+FoldCall opens its own windows, so nothing it does depends on how Explorer works this month.
 
 ## Call them. Send them home.
 
@@ -32,19 +41,25 @@ You don't set this up in a form. You **show** it once:
 
 <img src="docs/images/record.svg" width="100%" alt="1. Press record. 2. Arrange your folders. 3. Press record again: the arrangement is now a button, and you can name it.">
 
-### One key, from any program
-
-Right click a preset and press the keys you want for it. From then on:
+Then right click the preset and press the keys you want for it. They work from any program:
 
 | When you press them | What happens |
 |---|---|
 | The folders are not there | they come |
 | They are there, but covered | they come to the front, just as you left them |
-| You are working in them | they go home, and on Windows you are back in the program you came from |
+| You are working in them | they go home, and you are back in the program you came from |
 
 Going home means what it says. What the preset opened is closed. What was open before returns to its old place, even into the group it was taken from.
 
 FoldCall tells you when Windows or another program already uses those keys, and warns you before you take away something you need, like `Ctrl+C`.
+
+## Point at the window. Skip the menu.
+
+Press 🔗 on a title bar, then point at another folder window. The half under your mouse lights up: left, right, top or bottom. Click, and the folder goes there. Press detach, and they all go home.
+
+<img src="docs/images/bind.gif" width="100%" alt="Three clicks join four folder windows into one, each on the side that lit up. One click on detach sends all four back to where they were.">
+
+Nothing to pick from a list, no layout to choose first: you build the shape by pointing. Or hold `Ctrl` and drag one folder window onto another.
 
 ## Small things that help
 
@@ -55,13 +70,17 @@ FoldCall tells you when Windows or another program already uses those keys, and 
 - **Out of the way.** Close the last window and it waits in the tray.
 - **Private.** No account, no telemetry, nothing leaves your computer.
 
-It is not a new file manager to move into. There are no tabs, no tree and no cloud, and your usual file manager stays just as it is.
+## What it will not do
+
+- **Reach into Explorer or other programs.** That is how tab add-ons break after updates.
+- **Tabs, a folder tree, cloud sync or plugins.** Each would make it a file manager like the others, only worse.
+- **Change your system for good.** Nothing is written to the Windows Registry, and Explorer stays exactly as it is.
 
 ## Try it
 
 **[Download the latest version](https://github.com/lead21pc/FoldCall/releases/latest)**, unpack it and start it. There is nothing else to install.
 
-The app is not signed with a paid certificate, so your system asks once whether you trust it. On Windows choose *More info*, then *Run anyway*. On a Mac go to *System Settings → Privacy & Security* and choose *Open Anyway*.
+The app is not signed with a paid certificate, so Windows asks once whether you trust it: choose *More info*, then *Run anyway*.
 
 Or build it yourself with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
 
@@ -75,9 +94,10 @@ dotnet run -c Release --project FoldCall/desktop/FoldCall.Desktop.csproj
 
 > **Coming from FolderWorkspace?** That was the name until version 0.3. Exit the old app from its tray icon, then start FoldCall. It takes over your presets, keys and settings.
 
-### What works where
+<details>
+<summary><b>Linux and macOS</b></summary>
 
-FoldCall is made for Windows, and that is where it is used every day. It runs on Linux and macOS too, with automatic tests, but nobody uses it there daily yet. If you do, [tell me](https://github.com/lead21pc/FoldCall/issues) what is odd, or send a fix.
+FoldCall is made for Windows, and that is where it is used every day. It also runs on Linux and macOS, with automatic tests, but nobody uses it there daily yet. If you do, [tell me](https://github.com/lead21pc/FoldCall/issues) what is odd, or send a fix.
 
 | | Windows 10 and 11 | Linux (X11 or XWayland) | macOS |
 |---|---|---|---|
@@ -87,6 +107,10 @@ FoldCall is made for Windows, and that is where it is used every day. It runs on
 | Blurred background | yes | if the desktop provides it | yes |
 | Start at sign-in | yes | yes | yes |
 | Open with `Win+E` | optional, off by default | no | no |
+
+On a Mac, the system asks once whether you trust the app: go to *System Settings → Privacy & Security* and choose *Open Anyway*.
+
+</details>
 
 <details>
 <summary><b>Keyboard shortcuts</b></summary>

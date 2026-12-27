@@ -22,6 +22,8 @@ internal sealed class Demo(Session app, string folder)
     {
         app.Host.SetTheme("Light");
         app.Host.SetGlass(GlassKind.Clear, 0.72);
+        await StoryAsync();
+        await app.ResetAsync();
         await BindAsync();
         await app.ResetAsync();
         await ButtonAsync();
@@ -30,6 +32,62 @@ internal sealed class Demo(Session app, string folder)
     private string Project(string name) => Path.Combine(folder, "Road trip", name);
 
     private FolderWindow WindowOf(string name) => app.Folders.Single(f => DirectoryOf(f.Pane) == Project(name));
+
+    /// <summary>The whole idea in one film: a key calls the folders, pointing adds one, the same key sends all home.</summary>
+    private async Task StoryAsync()
+    {
+        const KeyModifiers keys = KeyModifiers.Control | KeyModifiers.Alt;
+        var road = await app.OpenAsync(Path.Combine(folder, "Road trip"), 40, 400, 470, 220);
+        var export = await app.OpenAsync(Project("Export"), 790, 390, 450, 230);
+        var preset = app.Host.Workspace.SavePreset("Cut the film",
+            [new PresetItem { Directories = [Project("Footage"), Project("Music")], Shape = PaneLayout.Columns(2), Bounds = new WindowBounds(40, 30, 900, 340) }]);
+        var (verdict, reason) = app.Host.SetKey(preset, new Shortcut(3, 0x46), insist: true); // Ctrl+Alt+F
+        if (preset.Key is null)
+            throw new InvalidOperationException($"No key for the demo: {verdict} {reason}");
+        app.Host.ShowTool("RecordButton", false);
+
+        // Once off camera, so that the film shows no first-time delays.
+        await Input.PressAsync(Key.F, keys);
+        await WaitAsync(() => app.Group is { IsActive: true }, "the folders to come");
+        await ClickAsync(app.Group!, "ViewToggleButton");
+        await SettleAsync();
+        await Input.PressAsync(Key.F, keys);
+        await WaitAsync(() => app.Group is null && app.Folders.Count() == 2, "the folders to leave");
+        export = WindowOf("Export");
+        road.Activate();
+        await PlaceMouseAsync(new PixelPoint(640, 330));
+
+        using (var film = Film("story"))
+        {
+            await Task.Delay(600);
+            film.Say("Ctrl + Alt + F", 2600, key: true);
+            film.Say("One key calls the folders of a job", 2600);
+            await Task.Delay(500);
+            await Input.PressAsync(Key.F, keys);
+            await WaitAsync(() => app.Group is { IsActive: true }, "the folders to come");
+            await Task.Delay(1700);
+
+            film.Say("Need one more? Point at the window", 4200);
+            await PressAsync(export, "BindButton");
+            await Task.Delay(400);
+            await GlideAsync(app.Group!.PointToScreen(new Point(app.Group!.ClientSize.Width - 160, 180)));
+            await Task.Delay(600);
+            await Input.ClickAsync(_mouse);
+            await WaitAsync(() => app.Folders.Count() == 1, "the export to join");
+            await Input.PressAsync(Key.Escape);
+            await Task.Delay(1600);
+
+            film.Say("Ctrl + Alt + F", 3400, key: true);
+            film.Say("Press it again: everything goes home", 3400);
+            await Task.Delay(500);
+            await Input.PressAsync(Key.F, keys);
+            await WaitAsync(() => app.Group is null && app.Folders.Count() == 2, "everything to go home");
+            await GlideAsync(new PixelPoint(640, 330));
+            await Task.Delay(2200);
+        }
+
+        app.Host.ShowTool("RecordButton", true);
+    }
 
     private async Task BindAsync()
     {
@@ -148,19 +206,29 @@ internal sealed class Demo(Session app, string folder)
 
     private Recording Film(string name) => new(Path.Combine(folder, name + ".mkv"));
 
+    /// <summary>Films the screen. Captions said during the film go to a file beside it, for make-demo.sh to draw.</summary>
     private sealed class Recording : IDisposable
     {
         private readonly Process _ffmpeg;
+        private readonly string _file;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly List<string> _captions = [];
 
-        public Recording(string file) => _ffmpeg = Process.Start(new ProcessStartInfo(
+        /// <summary>Shows a line from now on, for a while. A key is drawn as a key cap above the line.</summary>
+        public void Say(string text, int milliseconds, bool key = false) =>
+            _captions.Add(FormattableString.Invariant($"{_clock.Elapsed.TotalSeconds:0.00} {_clock.Elapsed.TotalSeconds + milliseconds / 1000.0:0.00} {(key ? "key" : "line")} {text}"));
+
+        public Recording(string file) => (_file, _ffmpeg) = (file, Process.Start(new ProcessStartInfo(
             "ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "30", "-video_size", $"{ScreenWidth}x{ScreenHeight}",
-                "-i", Environment.GetEnvironmentVariable("DISPLAY")!, "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", file]) { RedirectStandardInput = true })!;
+                "-i", Environment.GetEnvironmentVariable("DISPLAY")!, "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", file]) { RedirectStandardInput = true })!);
 
         public void Dispose()
         {
             _ffmpeg.StandardInput.Write('q');
             _ffmpeg.StandardInput.Close();
             _ffmpeg.WaitForExit();
+            if (_captions.Count > 0)
+                File.WriteAllLines(Path.ChangeExtension(_file, ".captions"), _captions);
         }
     }
 }
