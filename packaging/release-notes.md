@@ -1,14 +1,21 @@
-**FoldCall v0.4.1.** Keys you can change, Vietnamese, and an exact `Ctrl+Z`.
+**FoldCall v0.4.2.** Sending home means one thing, and no preset button gets lost.
+
+## Changed
+
+- **Sending home means one thing.** Each folder goes back to where it was before a preset first used it. Moving, resizing or reshaping a called window meanwhile does not stay: it all goes home.
+- **Presets can share folders.** A folder that two called presets use stays with the one you called last. Send that one home and the folder goes back to the other one; send the other one home and it stays where it is. It goes home, or closes if a preset opened it, only when no called preset needs it any more.
+- **A group comes back whole.** A group that a preset took folders from is bound again exactly as it was, in its order, shape and place, once all of its folders are free.
+- **What you bind or detach is yours.** Bind a called folder to another one, or detach it, and no preset moves or closes it again, nor the rest of the group it was in.
+- **Minimised stays minimised.** A group window that was minimised before you called a preset is minimised again when it goes home, as a folder window already was.
+- **A preset saved from a window lives there.** Pressing it in that window steps aside instead of taking the group apart.
 
 ## New
 
-- **Change the keys.** **Settings → Change keys...** shows every key of FoldCall's windows in one table, with the keys of your presets and `Alt` with a pane's number. Click a key to press another one instead, right click to take it away, and ↺ puts back what it came with. A key that already does something is refused, and you are told why. A preset's key that FoldCall's windows use is pointed out before you take it.
-- **Tiếng Việt.** FoldCall speaks Vietnamese when Windows does, and **Settings → Language** chooses English or Vietnamese from the next start. A translation is one small file beside your settings, `languages\vi.json`: **Settings → Edit the translation** opens it, and a new file such as `de.json` adds a language.
+- **More presets.** When the title bar is too narrow for all your preset buttons, the ones that do not fit are behind **»**, in their order.
 
-## Fixed
+## Good to know
 
-- **`Ctrl+Z` takes back only what the copy made.** If another program, such as a browser or an unzipper, wrote a file into the same folder while FoldCall copied there, `Ctrl+Z` could put that file in the Recycle Bin too. Now it knows each item the copy made, also when Windows gave it a new name like "a (2).txt".
-- **A save that fails is told.** When the windows and settings cannot be saved, for example on a full or locked disk, every window says so, and again when saving works. On exit a message says that the changes since the last save are lost.
+- A preset that was called when you updated is no longer called, because older versions did not note enough to send it home exactly. Its folders stay where they are, and the windows tell you which preset it was, once.
 
 ## Install
 
