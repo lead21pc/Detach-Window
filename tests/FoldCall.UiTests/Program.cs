@@ -11,7 +11,7 @@ const uint TestModifiers = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_SHIF
 var tests = new (string Name, Action<AppSession> Run)[]
 {
     ("Opens the folder given on the command line", OpensFolder),
-    ("Copy error stays visible and the other files are copied", CopyErrorStaysVisible),
+    ("A locked file is asked about by Windows, and the other files are copied", LockedFileIsAskedAbout),
     ("Selection survives while a file keeps growing", SelectionSurvivesGrowingFile),
     ("List recovers after the folder is deleted and recreated", ListRecoversAfterRecreate),
     ("Back to a deleted folder reports it and keeps the current one", BackToDeletedFolder),
@@ -25,7 +25,12 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Unreadable state.json is kept as a backup", UnreadableStateIsKept),
     ("Drag between two app windows moves the file", DragBetweenAppWindows),
     ("Drag from Explorer on the same drive never deletes a file that failed to move", DragFromExplorerKeepsFailedFile),
-    ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies)
+    ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies),
+    ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
+    ("Alt+Enter shows the properties of Windows", PropertiesOpen),
+    ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
+    ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
+    ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
 };
 
 Native.EnableDpiAwareness();
@@ -122,7 +127,7 @@ static void OpensFolder(AppSession app)
     Check(window.ErrorBarText.Length == 0, $"Unexpected error: {window.ErrorBarText}");
 }
 
-static void CopyErrorStaysVisible(AppSession app)
+static void LockedFileIsAskedAbout(AppSession app)
 {
     var parent = app.Folder("copy source");
     var source = app.Folder(@"copy source\stuff", "a.txt", "locked.txt", "z.txt");
@@ -137,14 +142,24 @@ static void CopyErrorStaysVisible(AppSession app)
     window.Select("existing.txt");
     using (new FileStream(Path.Combine(source, "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
     {
+        var before = Native.TopLevelWindows(_ => true, app.ProcessId);
         window.Press(Native.VK_CONTROL, 'V');
-        Wait.Until(() => window.ErrorBarText.Contains("locked.txt", StringComparison.Ordinal), "the error bar to name the locked file");
+        // Windows says the file is in use and offers to try again, skip it or stop.
+        var question = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).Except(before).FirstOrDefault(), h => h != IntPtr.Zero, "Windows' question about the locked file", timeoutMs: 15000);
+        var skip = Wait.For(
+            () => AutomationElement.FromHandle(question).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Skip")),
+            e => e is not null, "the Skip button", timeoutMs: 10000,
+            describe: () =>
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(question), text, 1);
+                return text.ToString();
+            });
+        ((InvokePattern)skip!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.Until(() => window.ItemNames.Contains("stuff"), "the copied folder to be listed");
     }
 
-    // The folder watcher refreshes the list about 0.2 s after the copy; the error has to outlive that.
-    Thread.Sleep(2500);
-    Check(window.ErrorBarText.Contains("locked.txt", StringComparison.Ordinal), "The error disappeared by itself.");
-    Check(window.ItemNames.Contains("stuff"), "The copied folder is not listed.");
+    Thread.Sleep(1000);
     var copied = Directory.GetFiles(Path.Combine(target, "stuff")).Select(Path.GetFileName).Order().ToList();
     Check(copied.SequenceEqual(new[] { "a.txt", "z.txt" }), $"Copied files: {string.Join(", ", copied)}");
 }
@@ -443,6 +458,161 @@ static AppWindow DragFromExplorer(AppSession app, string from, string item, stri
     var end = target.Center("DetailsListView");
     Native.Drag((int)box.X + 40, (int)(box.Y + box.Height / 2), end.X, end.Y);
     return target;
+}
+
+static void WindowsMenuOpens(AppSession app)
+{
+    var window = app.OpenFolder(app.Folder("menu", "a.txt", "b.txt"));
+    Wait.Until(() => window.ItemNames.Count == 2, "the files");
+
+    foreach (var (what, where) in new[] { ("a file", AppWindow.CenterOf(window.Item("a.txt"))), ("the empty space", window.Center("DetailsListView")) })
+    {
+        Native.Activate(window.Hwnd);
+        Native.RightClick(where.X, where.Y, shift: true);
+        var menu = Wait.For(() => Native.TopLevelWindows("#32768", app.ProcessId).FirstOrDefault(), h => h != IntPtr.Zero, $"Windows' menu for {what}");
+        var items = Native.MenuItemCount(menu);
+        Native.Press(Native.VK_ESCAPE);
+        Wait.Until(() => Native.TopLevelWindows("#32768", app.ProcessId).Count == 0, "the menu to close");
+        Check(items >= 3, $"Windows' menu for {what} has only {items} entries.");
+        if (what == "a file")
+            Check(window.SelectedNames.SequenceEqual(["a.txt"]), "The file under the mouse is not the one chosen.");
+        else
+            Check(window.SelectedNames.Count == 0, "The empty space did not stand for the folder.");
+    }
+
+    Check(window.ErrorBarText.Length == 0, $"Unexpected error: {window.ErrorBarText}");
+}
+
+static void PropertiesOpen(AppSession app)
+{
+    var window = app.OpenFolder(app.Folder("properties", "report.txt"));
+    window.Select("report.txt");
+    window.Press(Native.VK_MENU, Native.VK_RETURN);
+    var sheet = Wait.For(
+        () => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h).StartsWith("report", StringComparison.Ordinal) && Native.Title(h).EndsWith("Properties", StringComparison.Ordinal)),
+        h => h != IntPtr.Zero, "the properties of report.txt", timeoutMs: 15000,
+        describe: () => $"Status: '{window.Status}', error: '{window.ErrorBarText}', windows of the app: " +
+            string.Join(" | ", Native.TopLevelWindows(_ => true, app.ProcessId).Select(h => $"'{Native.Title(h)}'")));
+    Native.CloseWindow(sheet);
+    Wait.Until(() => Native.TopLevelWindows(_ => true, app.ProcessId).All(h => h != sheet), "the properties to close");
+}
+
+static void CopyAsksAboutTakenName(AppSession app)
+{
+    var source = app.Folder("ask from", "same.txt");
+    var target = app.Folder("ask to");
+    File.WriteAllText(Path.Combine(target, "same.txt"), "keep me");
+
+    var window = app.OpenFolder(source);
+    window.Select("same.txt");
+    window.Press(Native.VK_CONTROL, 'C');
+    Wait.Until(() => window.Status.Contains("clipboard", StringComparison.Ordinal), "the copy to reach the clipboard");
+    window.NavigateAndWait(target);
+    window.Select("same.txt");
+    var before = Native.TopLevelWindows(_ => true, app.ProcessId);
+    window.Press(Native.VK_CONTROL, 'V');
+
+    // Windows asks in a window of its own: replace, skip, or compare.
+    var question = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).Except(before).FirstOrDefault(), h => h != IntPtr.Zero, "Windows' question", timeoutMs: 15000);
+    Native.CloseWindow(question);
+    Wait.Until(() => window.Status.Length > 0 || window.ErrorBarText.Length > 0, "the app to report how it went");
+    Thread.Sleep(500);
+    Check(File.ReadAllText(Path.Combine(target, "same.txt")) == "keep me", "The file was replaced although nobody said so.");
+}
+
+static void OpenDialogGoesToFolder(AppSession app)
+{
+    var folder = app.Folder("dialog target", "picked.txt");
+    app.OpenFolder(folder);
+    var notepadPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+    if (!File.Exists(notepadPath))
+        throw new TestSkipped("There is no Notepad here to open a dialog with.");
+
+    using var notepad = Process.Start(notepadPath)!;
+    try
+    {
+        var main = Wait.For(() => { notepad.Refresh(); return notepad.MainWindowHandle; }, h => h != IntPtr.Zero, "Notepad", timeoutMs: 15000);
+        // The Notepad of Windows 11 may hand over to another process: follow its window, wherever it lives.
+        Native.Activate(main);
+        Thread.Sleep(500);
+        Native.Press(Native.VK_CONTROL, 'O');
+        var dialog = Wait.For(() => Native.TopLevelWindows("#32770").FirstOrDefault(h => Native.Title(h) == "Open"), h => h != IntPtr.Zero, "the Open dialog", timeoutMs: 15000);
+        var strip = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "FoldCall dialog strip"), h => h != IntPtr.Zero, "the strip of FoldCall under the dialog",
+            describe: () => $"In front: '{Native.Title(Native.Foreground)}' (dialog: {Native.IsInFront(dialog)}). Controls of the dialog: " + Native.DescribeChildren(dialog));
+        var nameBox = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+            new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.NameProperty, "File name:")));
+        if (nameBox?.GetCurrentPattern(ValuePattern.Pattern) is ValuePattern value)
+            value.SetValue("keep this name");
+
+        var button = Wait.For(() => AutomationElement.FromHandle(strip).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "dialog target")),
+            e => e is not null, "the button of the folder on the strip");
+        // With the mouse, as a user does: an automation call would activate the strip itself.
+        var (x, y) = AppWindow.CenterOf(button!);
+        Native.LeftClick(x, y);
+        Wait.For(
+            // Its address bar names the folder; the file shows as "picked" where Windows hides extensions.
+            () => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, $"Address: {folder}")),
+            e => e is not null, "the dialog to show the folder", timeoutMs: 10000,
+            describe: () =>
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(dialog), text, 1);
+                return text.ToString();
+            });
+        Check(Native.IsInFront(dialog), $"The dialog lost the keyboard to '{Native.Title(Native.Foreground)}'.");
+        if (nameBox is not null)
+            Wait.Until(() => ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "keep this name", "the name typed before to come back", timeoutMs: 5000);
+
+        Native.CloseWindow(dialog);
+        Wait.Until(() => !Native.TopLevelWindows(_ => true, app.ProcessId).Any(h => Native.Title(h) == "FoldCall dialog strip"), "the strip to go with the dialog");
+    }
+    finally
+    {
+        foreach (var process in Process.GetProcessesByName("notepad"))
+        {
+            try
+            {
+                if (process.StartTime >= notepad.StartTime.AddSeconds(-1))
+                    process.Kill();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Gone already, or not ours to stop.
+            }
+        }
+    }
+}
+
+static void FolderComesToThisDesktop(AppSession app)
+{
+    var folder = app.Folder("desktops", "here.txt");
+    var window = app.OpenFolder(folder);
+    if (Native.IsOnCurrentDesktop(window.Hwnd) is not true)
+        throw new TestSkipped("Windows here cannot tell which virtual desktop a window is on.");
+
+    // A new desktop, which Windows switches to.
+    Native.Press(Native.VK_LWIN, Native.VK_CONTROL, 'D');
+    try
+    {
+        try
+        {
+            Wait.Until(() => Native.IsOnCurrentDesktop(window.Hwnd) == false, "a new virtual desktop", timeoutMs: 5000);
+        }
+        catch (TestFailure)
+        {
+            throw new TestSkipped("Win+Ctrl+D made no new virtual desktop here.");
+        }
+
+        app.StartSecond(folder, folder);
+        Wait.Until(() => Native.IsOnCurrentDesktop(window.Hwnd) == true, "the folder window to come to the new desktop");
+        Wait.Until(() => Native.IsInFront(window.Hwnd), "the folder window to be in front");
+    }
+    finally
+    {
+        // Closing the new desktop puts its windows on the one before.
+        Native.Press(Native.VK_LWIN, Native.VK_CONTROL, Native.VK_F4);
+        Thread.Sleep(800);
+    }
 }
 
 static void Run(string file, params string[] arguments)

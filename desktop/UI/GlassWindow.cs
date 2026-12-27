@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
@@ -8,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using FoldCall.Core;
+using FoldCall.Interop;
 using FoldCall.Platform;
 
 namespace FoldCall.UI;
@@ -45,6 +47,7 @@ public abstract class GlassWindow : Window
     private DropPlace? _place;
     private bool _recordingBounds;
     private bool _closeQuietly;
+    private string _shownTitle = "";
 
     protected GlassWindow(Guid id, WorkspaceCoordinator coordinator, WindowHost host)
     {
@@ -71,7 +74,9 @@ public abstract class GlassWindow : Window
         _settingsFlyout.Opening += (_, _) => _settingsFlyout.Content = new SettingsPanel(this, Coordinator, Host);
 
         _status.Classes.Add("subtle");
-        _surface.Child = new Panel { Children = { new DockPanel { Children = { BuildTitleBar(), Dock(_status, Avalonia.Controls.Dock.Bottom), _body } }, _hint } };
+        var band = Dock(new Border { Name = "TitleBand", Child = BuildTitleBar() }, Avalonia.Controls.Dock.Top);
+        band.Classes.Add("title");
+        _surface.Child = new Panel { Children = { new DockPanel { Children = { band, Dock(_status, Avalonia.Controls.Dock.Bottom), _body } }, _hint } };
         Content = _surface;
 
         AddHandler(PointerPressedEvent, OnPreviewPressed, RoutingStrategies.Tunnel);
@@ -84,11 +89,14 @@ public abstract class GlassWindow : Window
         };
         Host.BindingChanged += UpdateBinding;
         Host.ButtonsChanged += UpdateButtons;
+        Looks.Changed += ApplyLook;
         PositionChanged += (_, _) => QueueRecordBounds();
         if (OperatingSystem.IsWindows())
         {
             ResizeGuard.Attach(this);
             WindowDrag.Attach(this, Host);
+            Win32Properties.AddWndProcHookCallback(this, (IntPtr _, uint message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+                OperatingSystem.IsWindows() ? ShellMenu.OnMessage(message, wParam, lParam, ref handled) : IntPtr.Zero);
         }
 
         Resized += (_, _) => QueueRecordBounds();
@@ -116,7 +124,8 @@ public abstract class GlassWindow : Window
 
     protected void SetTitle(string shown, string windowTitle, string tip)
     {
-        _title.Text = shown;
+        _shownTitle = shown;
+        _title.Text = Looks.Current.CapitalTitle ? shown.ToUpper(CultureInfo.CurrentCulture) : shown;
         ToolTip.SetTip(_title, tip);
         Title = windowTitle;
     }
@@ -138,6 +147,7 @@ public abstract class GlassWindow : Window
     {
         Host.BindingChanged -= UpdateBinding;
         Host.ButtonsChanged -= UpdateButtons;
+        Looks.Changed -= ApplyLook;
         base.OnClosed(e);
         if (!_closeQuietly)
             OnClosedByUser();
@@ -167,14 +177,25 @@ public abstract class GlassWindow : Window
         base.OnKeyDown(e);
     }
 
-    /// <summary>Applies the user's choice of blur, clear or solid background.</summary>
+    /// <summary>Applies the style, and in a see-through one the user's choice of blur, clear or solid background.</summary>
     public void ApplyLook()
     {
-        var blur = Coordinator.Glass == GlassKind.Blur;
+        var style = Looks.Current;
+        foreach (var name in LookStyle.Names)
+            Classes.Set(name.ToLowerInvariant(), name == style.Name);
+        FontSize = style.FontSize;
+        _title.FontSize = style.FontSize;
+        _title.FontWeight = style.CapitalTitle ? FontWeight.ExtraBold : FontWeight.SemiBold;
+        _title.LetterSpacing = style.CapitalTitle ? style.FontSize * 0.06 : 0;
+        _title.Text = style.CapitalTitle ? _shownTitle.ToUpper(CultureInfo.CurrentCulture) : _shownTitle;
+        if (OperatingSystem.IsWindows())
+            WindowCorners.Set(Handle, style.WindowCorner);
+
+        var blur = Coordinator.Glass == GlassKind.Blur && style.SeeThrough;
         if (OperatingSystem.IsMacOS() && blur)
             MacShell.ShowEffectViews(this, show: true);
 
-        TransparencyLevelHint = Coordinator.Glass switch
+        TransparencyLevelHint = (style.SeeThrough ? Coordinator.Glass : GlassKind.Solid) switch
         {
             GlassKind.Solid => [WindowTransparencyLevel.None],
             GlassKind.Clear => [WindowTransparencyLevel.Transparent],
@@ -184,12 +205,13 @@ public abstract class GlassWindow : Window
         if (OperatingSystem.IsMacOS() && !blur)
             MacShell.ShowEffectViews(this, show: false);
         UpdateSurface();
+        UpdateMargin();
     }
 
     private void UpdateSurface()
     {
         // A see-through colour would be black where the desktop cannot draw what is behind the window.
-        var solid = Coordinator.Glass == GlassKind.Solid || ActualTransparencyLevel == WindowTransparencyLevel.None;
+        var solid = Coordinator.Glass == GlassKind.Solid || !Looks.Current.SeeThrough || ActualTransparencyLevel == WindowTransparencyLevel.None;
         // Text behind the window shows sharply where the desktop cannot blur, so let less of it through.
         var noBlur = Coordinator.Glass == GlassKind.Blur && ActualTransparencyLevel == WindowTransparencyLevel.Transparent;
         var opacity = noBlur ? Math.Max(Coordinator.GlassOpacity, 0.88) : Coordinator.GlassOpacity;
@@ -197,7 +219,7 @@ public abstract class GlassWindow : Window
         _surface.Background = new SolidColorBrush(color, solid ? 1 : opacity);
 
         var highlight = Host.CanBePicked(this);
-        _surface.BorderThickness = new Thickness(highlight ? 3 : 1);
+        _surface.BorderThickness = new Thickness(highlight ? 3 : Looks.Current.EdgeWidth);
         if (this.TryFindResource(highlight ? "BindBrush" : "GlassEdgeBrush", ActualThemeVariant, out var edge))
             _surface.BorderBrush = edge as IBrush;
     }
@@ -208,7 +230,7 @@ public abstract class GlassWindow : Window
         if (!OperatingSystem.IsLinux())
             return;
         _surface.Margin = new Thickness(WindowDecorationMargin.Left);
-        _surface.CornerRadius = new CornerRadius(WindowDecorationMargin.Left > 0 ? 8 : 0);
+        _surface.CornerRadius = new CornerRadius(WindowDecorationMargin.Left > 0 ? Looks.Current.WindowCorner : 0);
     }
 
     private void UpdateBinding()

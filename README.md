@@ -61,18 +61,23 @@ Press 🔗 on a title bar, then point at another folder window. The half under y
 
 Nothing to pick from a list, no layout to choose first: you build the shape by pointing. Or hold `Ctrl` and drag one folder window onto another.
 
+**Saving from another program?** Under its Save or Open dialog a strip lists the folders you have open in FoldCall and your presets. Click one and the dialog is there, with the file name it proposed. The key of a preset does the same while the dialog is in front.
+
+**In a group,** `Alt+2` moves what you chose to pane 2 and `Alt+Shift+2` copies it there.
+
 ## Small things that help
 
 - **It remembers.** Your windows are back the next time you start it. You can switch that off.
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
-- **See-through windows.** Blurred, clear or solid, with a slider.
-- **Everyday file work.** Copy, paste, rename, drag and drop, thumbnails, filter, delete to the bin.
+- **Three styles, light or dark.** *Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour.
+- **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives.
+- **Where you are.** A folder you call comes to the virtual desktop and the screen you work on.
 - **Out of the way.** Close the last window and it waits in the tray.
 - **Private.** No account, no telemetry, nothing leaves your computer.
 
 ## What it will not do
 
-- **Reach into Explorer or other programs.** That is how tab add-ons break after updates.
+- **Hook into Explorer or other programs.** That is how tab add-ons break after updates. With an Open or Save dialog it only does what you could do yourself, when you click: type the folder into its name box.
 - **Tabs, a folder tree, cloud sync or plugins.** Each would make it a file manager like the others, only worse.
 - **Change your system for good.** Nothing is written to the Windows Registry, and Explorer stays exactly as it is.
 
@@ -118,12 +123,21 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | Shortcut | Action |
 |---|---|
 | `Enter` / Double-click | Open selected folder or launch file |
-| `Backspace` | Go to parent folder |
+| `Backspace` / `Alt+Up` | Go to parent folder (above a drive is This PC) |
+| `Alt+Left` / `Alt+Right`, mouse side buttons | Back / Forward |
+| `Ctrl+L` / `Alt+D` / `F4` | Type a path; `Tab` completes it |
+| `Ctrl+F` / `F3` | Filter |
+| Type a name | Jump to it |
 | `F5` | Refresh folder |
 | `F2` | Rename selected item |
 | `Delete` | Delete to Recycle Bin (or prompt on removable/network drives) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste |
 | `Ctrl+Shift+N` | Create new folder |
+| `Ctrl+Shift+T` | Open the folder you closed last, where it was |
+| `Alt+1` … `Alt+9` | In a group: move the selection to that pane (`Alt+Shift` copies) |
+| `Ctrl+Z` | Undo the latest copy, move, rename, new folder or delete |
+| `Alt+Enter` | Properties |
+| `Shift` + right click | The right-click menu of Windows, with what other programs add |
 
 On a Mac, use `Cmd` instead of `Ctrl`.
 
@@ -133,6 +147,8 @@ On a Mac, use `Cmd` instead of `Ctrl`.
 <summary><b>Good to know</b></summary>
 
 - Settings live in one file on your computer, `state.json`. On Windows it is in `%LOCALAPPDATA%\FoldCall`.
+- **Your own colours and sizes:** every style is a small file in `styles` beside `state.json`. **Settings → Edit colours and sizes** opens it; save, and every window changes at once. Leave out what you do not change. A mistake is named in the settings, and the style looks as it came until it is fixed.
+- **Portable:** put an empty file named `portable` (or `portable.txt`) next to `FoldCall.exe`, and everything is kept in a `data` folder beside it instead, as on a USB stick.
 - Windows does not pass `Win+E` on while a window that runs as administrator has the focus.
 
 </details>

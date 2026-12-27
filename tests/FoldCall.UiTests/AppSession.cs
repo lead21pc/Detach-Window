@@ -83,6 +83,7 @@ public sealed class AppSession : IDisposable
     {
         var info = new ProcessStartInfo(_exe) { UseShellExecute = false, WorkingDirectory = workingDirectory ?? Root };
         info.Environment[DataDirectoryVariable] = ProfileDirectory;
+        info.Environment["FOLDCALL_TRACE"] = TracePath;
         foreach (var arg in args)
             info.ArgumentList.Add(arg);
         return Process.Start(info)!;
@@ -91,6 +92,8 @@ public sealed class AppSession : IDisposable
     public List<IntPtr> Windows() => Native.TopLevelWindows(IsAppWindow, _process!.Id);
 
     private static bool IsAppWindow(string className) => className.StartsWith("Avalonia-", StringComparison.Ordinal);
+
+    public int ProcessId => _process!.Id;
 
     public AppWindow WaitForWindow(string titleStart)
     {
@@ -111,6 +114,8 @@ public sealed class AppSession : IDisposable
         return WaitForWindow(Path.GetFileName(directory));
     }
 
+    private string TracePath => Path.Combine(ProfileDirectory, "trace.log");
+
     public string Describe()
     {
         if (_process is null)
@@ -119,6 +124,8 @@ public sealed class AppSession : IDisposable
             return $"(app exited with code 0x{_process.ExitCode:X8})";
 
         var text = new StringBuilder();
+        if (File.Exists(TracePath))
+            text.AppendLine("Trace of the app:").AppendLine(File.ReadAllText(TracePath).TrimEnd());
         foreach (var hwnd in Windows())
         {
             text.AppendLine($"Window '{Native.Title(hwnd)}' {Native.GetBounds(hwnd)}");
@@ -307,7 +314,8 @@ public static class Wait
     public static void Until(Func<bool> condition, string what, int timeoutMs = 10000) =>
         For(condition, ok => ok, what, timeoutMs);
 
-    public static T For<T>(Func<T> read, Func<T, bool> accept, string what, int timeoutMs = 10000)
+    /// <param name="describe">What to add to the failure, such as the window that did not have what was waited for.</param>
+    public static T For<T>(Func<T> read, Func<T, bool> accept, string what, int timeoutMs = 10000, Func<string>? describe = null)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (true)
@@ -324,7 +332,7 @@ public static class Wait
             }
 
             if (Environment.TickCount64 > deadline)
-                throw new TestFailure($"Timed out waiting for {what}.");
+                throw new TestFailure($"Timed out waiting for {what}." + (describe is null ? "" : Environment.NewLine + describe()));
             Thread.Sleep(100);
         }
     }

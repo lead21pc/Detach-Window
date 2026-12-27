@@ -1,5 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:FoldCall.UI"
              x:Class="FoldCall.App">
   <Application.Resources>
     <ResourceDictionary>
@@ -7,6 +8,18 @@
       <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="Transparent"/>
       <SolidColorBrush x:Key="BindBrush" Color="#F08A24"/>
       <SolidColorBrush x:Key="ErrorBrush" Color="#C42B1C"/>
+      <!-- Until a style is applied: Looks fills these from the style's file. -->
+      <CornerRadius x:Key="StyleCorner">6</CornerRadius>
+      <CornerRadius x:Key="PopupCorner">10</CornerRadius>
+      <CornerRadius x:Key="PresetCorner">12</CornerRadius>
+      <CornerRadius x:Key="PaneCorner">8</CornerRadius>
+      <x:Double x:Key="BaseFontSize">13</x:Double>
+      <x:Double x:Key="SmallFontSize">12</x:Double>
+      <x:Double x:Key="RowHeight">28</x:Double>
+      <Thickness x:Key="FieldBorderThickness">0</Thickness>
+      <FontFamily x:Key="NameFont">$Default</FontFamily>
+      <FontFamily x:Key="PathFont">$Default</FontFamily>
+      <FontFamily x:Key="TitleFont">$Default</FontFamily>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
           <Color x:Key="GlassColor">#FFFFFF</Color>
@@ -16,6 +29,12 @@
           <SolidColorBrush x:Key="LineBrush" Color="#24000000"/>
           <SolidColorBrush x:Key="FieldBrush" Color="#73FFFFFF"/>
           <SolidColorBrush x:Key="PopupBrush" Color="#F7F7F9"/>
+          <SolidColorBrush x:Key="FieldBorderBrush" Color="#B0FFFFFF"/>
+          <SolidColorBrush x:Key="SelectionTextBrush" Color="#000000"/>
+          <SolidColorBrush x:Key="TitleBarBrush" Color="Transparent"/>
+          <SolidColorBrush x:Key="TitleTextBrush" Color="#000000"/>
+          <SolidColorBrush x:Key="TitleChipBrush" Color="#24000000"/>
+          <SolidColorBrush x:Key="StripeBrush" Color="Transparent"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <Color x:Key="GlassColor">#1B1D22</Color>
@@ -25,6 +44,12 @@
           <SolidColorBrush x:Key="LineBrush" Color="#2EFFFFFF"/>
           <SolidColorBrush x:Key="FieldBrush" Color="#33000000"/>
           <SolidColorBrush x:Key="PopupBrush" Color="#2A2C32"/>
+          <SolidColorBrush x:Key="FieldBorderBrush" Color="#40FFFFFF"/>
+          <SolidColorBrush x:Key="SelectionTextBrush" Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="TitleBarBrush" Color="Transparent"/>
+          <SolidColorBrush x:Key="TitleTextBrush" Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="TitleChipBrush" Color="#2EFFFFFF"/>
+          <SolidColorBrush x:Key="StripeBrush" Color="Transparent"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
@@ -39,7 +64,7 @@
       <Setter Property="Padding" Value="0"/>
       <Setter Property="Width" Value="32"/>
       <Setter Property="Height" Value="28"/>
-      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource StyleCorner}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -71,8 +96,8 @@
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
       <Setter Property="Template">
         <ControlTemplate TargetType="RadioButton">
-          <Border Name="Segment" Background="{DynamicResource LineBrush}" CornerRadius="6" Padding="6,5">
-            <ContentPresenter Content="{TemplateBinding Content}" FontSize="12" HorizontalContentAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+          <Border Name="Segment" Background="{DynamicResource LineBrush}" CornerRadius="{DynamicResource StyleCorner}" Padding="6,5">
+            <ContentPresenter Content="{TemplateBinding Content}" FontSize="{DynamicResource SmallFontSize}" HorizontalContentAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
           </Border>
         </ControlTemplate>
       </Setter>
@@ -95,12 +120,13 @@
     </Style>
 
     <Style Selector="Button.preset">
-      <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource TitleChipBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="Padding" Value="10,4"/>
       <Setter Property="Margin" Value="0,0,6,0"/>
-      <Setter Property="CornerRadius" Value="12"/>
-      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource PresetCorner}"/>
+      <Setter Property="FontSize" Value="{DynamicResource SmallFontSize}"/>
       <Setter Property="MaxWidth" Value="180"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Focusable" Value="False"/>
@@ -117,7 +143,7 @@
       <Setter Property="Background" Value="#59F08A24"/>
       <Setter Property="BorderBrush" Value="{StaticResource BindBrush}"/>
       <Setter Property="BorderThickness" Value="2"/>
-      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource PaneCorner}"/>
       <Setter Property="Transitions">
         <Transitions>
           <DoubleTransition Property="Canvas.Left" Duration="0:0:0.09"/>
@@ -130,29 +156,133 @@
 
     <Style Selector="TextBox.field">
       <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
-      <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="BorderThickness" Value="{DynamicResource FieldBorderThickness}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource FieldBorderBrush}"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource StyleCorner}"/>
       <Setter Property="MinHeight" Value="28"/>
       <Setter Property="Padding" Value="8,4"/>
-      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontSize" Value="{DynamicResource BaseFontSize}"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
 
     <Style Selector="TextBlock.subtle">
       <Setter Property="Foreground" Value="{DynamicResource SubtleTextBrush}"/>
-      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontSize" Value="{DynamicResource SmallFontSize}"/>
     </Style>
     <Style Selector="TextBlock.heading">
       <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontSize" Value="{DynamicResource BaseFontSize}"/>
     </Style>
 
     <Style Selector="FlyoutPresenter.panel">
       <Setter Property="Background" Value="{DynamicResource PopupBrush}"/>
-      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource PopupCorner}"/>
       <Setter Property="Padding" Value="14"/>
       <Setter Property="MaxWidth" Value="420"/>
       <Setter Property="MaxHeight" Value="620"/>
+    </Style>
+
+    <!-- The title bar of every style: its own band, text and buttons. -->
+    <Style Selector="Border.title">
+      <Setter Property="Background" Value="{DynamicResource TitleBarBrush}"/>
+    </Style>
+    <Style Selector="Border.title TextBlock">
+      <Setter Property="FontFamily" Value="{DynamicResource TitleFont}"/>
+    </Style>
+    <Style Selector="Border.title Button.tool">
+      <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}"/>
+    </Style>
+    <Style Selector="Border.title > DockPanel > TextBlock, Border.title ui|OverflowPanel > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}"/>
+    </Style>
+    <Style Selector="TextBox#AddressBox, Button.crumb">
+      <Setter Property="FontFamily" Value="{DynamicResource PathFont}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected TextBlock.name">
+      <Setter Property="Foreground" Value="{DynamicResource SelectionTextBrush}"/>
+    </Style>
+
+    <!-- The number of a pane in its group; styles below change it. -->
+    <Style Selector="Border#SlotBadge">
+      <Setter Property="Background" Value="{DynamicResource SystemAccentColor}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColor}"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource StyleCorner}"/>
+    </Style>
+    <Style Selector="TextBlock#SlotText">
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+
+    <!-- Paper: hairlines, an underlined address, a ringed pane number, a mark beside chosen rows. -->
+    <Style Selector="Window.paper Border.title">
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+    <Style Selector="Window.paper ui|PaneSplitter > Border.upright">
+      <Setter Property="Width" Value="1"/>
+      <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+    </Style>
+    <Style Selector="Window.paper ui|PaneSplitter > Border.level">
+      <Setter Property="Height" Value="1"/>
+      <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+    </Style>
+    <Style Selector="Window.paper TextBox#AddressBox">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+    </Style>
+    <Style Selector="Window.paper Border#SlotBadge">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+    </Style>
+    <Style Selector="Window.paper TextBlock#SlotText">
+      <Setter Property="Foreground" Value="{DynamicResource SystemAccentColor}"/>
+      <Setter Property="FontFamily" Value="{DynamicResource NameFont}"/>
+    </Style>
+    <Style Selector="Window.paper ListBox#DetailsListView ListBoxItem:nth-child(2n)">
+      <Setter Property="Background" Value="{DynamicResource StripeBrush}"/>
+    </Style>
+    <Style Selector="Window.paper ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColor}"/>
+      <Setter Property="BorderThickness" Value="3,0,0,0"/>
+    </Style>
+    <Style Selector="Window.paper TextBlock#StatusText">
+      <Setter Property="FontStyle" Value="Italic"/>
+      <Setter Property="FontFamily" Value="{DynamicResource NameFont}"/>
+    </Style>
+
+    <!-- Ink: strong lines, a boxed address, square marks, chosen rows in the one bright colour. -->
+    <Style Selector="Window.ink Border.title">
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+    <Style Selector="Window.ink Border.title Button.tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource TitleChipBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}"/>
+    </Style>
+    <Style Selector="Window.ink ui|PaneSplitter > Border.upright">
+      <Setter Property="Width" Value="2"/>
+      <Setter Property="Background" Value="{DynamicResource GlassEdgeBrush}"/>
+    </Style>
+    <Style Selector="Window.ink ui|PaneSplitter > Border.level">
+      <Setter Property="Height" Value="2"/>
+      <Setter Property="Background" Value="{DynamicResource GlassEdgeBrush}"/>
+    </Style>
+    <Style Selector="Window.ink Border#DetailsHeader">
+      <Setter Property="BorderBrush" Value="{DynamicResource GlassEdgeBrush}"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1.5"/>
+    </Style>
+    <Style Selector="Window.ink TextBlock#SlotText, Window.ink TextBlock.date, Window.ink TextBlock#StatusText">
+      <Setter Property="FontFamily" Value="{DynamicResource PathFont}"/>
+    </Style>
+    <Style Selector="Window.ink Button.header">
+      <Setter Property="FontWeight" Value="Bold"/>
+    </Style>
+    <Style Selector="Window.ink ListBoxItem:selected TextBlock.subtle">
+      <Setter Property="Foreground" Value="{DynamicResource SelectionTextBrush}"/>
+    </Style>
+    <Style Selector="Window.ink TextBlock#StatusText">
+      <Setter Property="Margin" Value="10,4,10,6"/>
     </Style>
   </Application.Styles>
 </Application>

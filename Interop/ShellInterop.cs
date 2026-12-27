@@ -5,7 +5,12 @@ namespace FoldCall.Interop;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class ShellInterop
 {
+    private const uint FO_MOVE = 0x0001;
+    private const uint FO_COPY = 0x0002;
     private const uint FO_DELETE = 0x0003;
+    private const ushort FOF_MULTIDESTFILES = 0x0001;
+    private const ushort FOF_RENAMEONCOLLISION = 0x0008;
+    private const ushort FOF_NOCONFIRMMKDIR = 0x0200;
     private const ushort FOF_SILENT = 0x0004;
     private const ushort FOF_NOCONFIRMATION = 0x0010;
     private const ushort FOF_ALLOWUNDO = 0x0040;
@@ -186,6 +191,48 @@ public static class ShellInterop
             error = op.fAnyOperationsAborted
                 ? "Delete operation was cancelled."
                 : $"Recycle Bin delete failed (Win32 code {result}).";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Copies or moves with Windows' own file operation, as Explorer does: its progress window, its question when a name
+    /// is taken, and its speed. <paramref name="destinations"/> is one folder, or one full path for each source.
+    /// Copies into the folder they come from get a new name, like "a - Copy.txt".
+    /// </summary>
+    public static bool Transfer(IReadOnlyList<string> sources, IReadOnlyList<string> destinations, bool move, IntPtr ownerHwnd, out string? error)
+    {
+        error = null;
+        if (sources.Count == 0)
+            return true;
+
+        var intoOne = destinations.Count == 1 && sources.Count >= 1 && Directory.Exists(destinations[0]);
+        var flags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | (intoOne ? 0 : FOF_MULTIDESTFILES));
+        if (!move && intoOne && sources.Any(s => string.Equals(Path.GetDirectoryName(s), destinations[0].TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
+            flags |= FOF_RENAMEONCOLLISION;
+
+        var op = new SHFILEOPSTRUCT
+        {
+            hwnd = ownerHwnd,
+            wFunc = move ? FO_MOVE : FO_COPY,
+            pFrom = string.Join('\0', sources) + "\0\0",
+            pTo = string.Join('\0', destinations) + "\0\0",
+            fFlags = flags
+        };
+
+        var result = SHFileOperationW(ref op);
+        if (op.fAnyOperationsAborted)
+        {
+            error = "Stopped before everything was done.";
+            return false;
+        }
+
+        if (result != 0)
+        {
+            // Windows has already shown its own message for most problems.
+            error = $"Windows could not finish it (code {result}).";
             return false;
         }
 

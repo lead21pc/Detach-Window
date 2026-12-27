@@ -10,9 +10,54 @@ public readonly record struct Bounds(int X, int Y, int Width, int Height);
 public static class Native
 {
     public const ushort VK_RETURN = 0x0D;
+    public const ushort VK_ESCAPE = 0x1B;
     public const ushort VK_SHIFT = 0x10;
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_MENU = 0x12;
+    public const ushort VK_LWIN = 0x5B;
+
+    public static IntPtr Foreground => GetForegroundWindow();
+
+    /// <summary>Class, control number and visibility of every window inside, for a failure message.</summary>
+    public static string DescribeChildren(IntPtr window)
+    {
+        var parts = new List<string>();
+        EnumChildWindows(window, (child, _) =>
+        {
+            parts.Add($"{ClassName(child)}#{GetDlgCtrlID(child)}{(IsWindowVisible(child) ? "" : "(hidden)")}");
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", parts);
+    }
+
+    private delegate bool ChildProc(IntPtr window, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, ChildProc proc, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDlgCtrlID(IntPtr window);
+    public const ushort VK_F4 = 0x73;
+
+    /// <summary>Null when Windows cannot say, such as on a server without virtual desktops.</summary>
+    public static bool? IsOnCurrentDesktop(IntPtr window)
+    {
+        try
+        {
+            var manager = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"))!)!;
+            return manager.IsWindowOnCurrentVirtualDesktop(window, out var here) >= 0 ? here : null;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException)
+        {
+            return null;
+        }
+    }
+
+    [ComImport, Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IVirtualDesktopManager
+    {
+        [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+    }
     public const ushort VK_F7 = 0x76;
     public const ushort VK_F8 = 0x77;
     public const ushort VK_F9 = 0x78;
@@ -27,6 +72,9 @@ public static class Native
     private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MN_GETHMENU = 0x01E1;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const int SM_CXSCREEN = 0;
@@ -73,6 +121,8 @@ public static class Native
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -171,6 +221,30 @@ public static class Native
         Thread.Sleep(700);
         Mouse(MOUSEEVENTF_LEFTUP);
     }
+
+    /// <summary>A right click, with Shift held if asked.</summary>
+    public static void LeftClick(int x, int y)
+    {
+        MoveMouse(x, y);
+        Thread.Sleep(100);
+        Mouse(MOUSEEVENTF_LEFTDOWN);
+        Mouse(MOUSEEVENTF_LEFTUP);
+    }
+
+    public static void RightClick(int x, int y, bool shift = false)
+    {
+        MoveMouse(x, y);
+        Thread.Sleep(100);
+        if (shift)
+            Key(VK_SHIFT, down: true);
+        Mouse(MOUSEEVENTF_RIGHTDOWN);
+        Mouse(MOUSEEVENTF_RIGHTUP);
+        if (shift)
+            Key(VK_SHIFT, down: false);
+    }
+
+    /// <summary>How many entries an open Win32 menu window has.</summary>
+    public static int MenuItemCount(IntPtr menuWindow) => GetMenuItemCount(SendMessageW(menuWindow, MN_GETHMENU, IntPtr.Zero, IntPtr.Zero));
 
     public static IDisposable OccupyHotkey(uint modifiers, uint vk)
     {

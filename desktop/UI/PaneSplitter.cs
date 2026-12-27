@@ -29,6 +29,11 @@ public sealed class PaneSplitter : Border
             Width = 8;
         else
             Height = 8;
+
+        // A line in the middle, which only some styles draw.
+        var line = new Border { IsHitTestVisible = false };
+        line.Classes.Add(orientation == Orientation.Vertical ? "upright" : "level");
+        Child = line;
     }
 
     public event EventHandler? DragCompleted;

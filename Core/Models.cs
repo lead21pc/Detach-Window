@@ -54,6 +54,9 @@ public sealed class FolderGroupState
 public sealed class WorkspacePersistedState
 {
     public string Theme { get; set; } = "System";
+
+    /// <summary>Glass, Paper or Ink: see <see cref="LookStyle"/>.</summary>
+    public string Style { get; set; } = LookStyle.Glass;
     public const double DefaultGlassOpacity = 0.6;
 
     public bool InterceptWinE { get; set; }
@@ -63,6 +66,9 @@ public sealed class WorkspacePersistedState
 
     /// <summary>Whether the next start opens the windows of this one again.</summary>
     public bool RememberWindows { get; set; } = true;
+
+    /// <summary>Whether Open and Save dialogs of other programs get a strip with the folders of FoldCall.</summary>
+    public bool HelpFileDialogs { get; set; } = true;
     public List<FolderWindowState> Windows { get; set; } = new();
     public List<FolderGroupState> ActiveGroups { get; set; } = new();
     public List<CalledPreset> Called { get; set; } = new();
@@ -82,4 +88,5 @@ public sealed record FileEntry(
     DateTime ModifiedUtc,
     string TypeLabel,
     string Extension,
-    bool IsHidden = false);
+    bool IsHidden = false,
+    string? Note = null);

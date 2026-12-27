@@ -37,9 +37,14 @@ public sealed class WindowHost
         {
             _winEHook = new WinEHookHost();
             _winEHook.WinEPressed += (_, _) => Dispatcher.UIThread.Post(OnWinEPressed);
+            // Made now, so that the first call of a folder does not wait for Windows to make it.
+            _ = VirtualDesktops.IsAvailable;
+            _dialogStrip = new DialogStrip(this);
+            _dialogStrip.SetEnabled(coordinator.HelpFileDialogs);
         }
 
         _tray = new AppTray(this);
+        Looks.Apply(coordinator.Style);
         ApplyTheme();
     }
 
@@ -55,6 +60,8 @@ public sealed class WindowHost
 
     public void InitializeOnStartup(StartupCommand startup)
     {
+        // Before any window shows: a key pressed as soon as one is there must already work.
+        RebindHotkeys();
         if (!_coordinator.RememberWindows)
             _coordinator.ClearActiveSession();
         if (startup.StartInTray)
@@ -71,7 +78,6 @@ public sealed class WindowHost
         }
 
         SaveState();
-        RebindHotkeys();
         if (_hotkeyErrors.Count > 0)
         {
             var inactive = _coordinator.Presets.Where(p => _hotkeyErrors.ContainsKey(p.Id)).Select(p => $"{p.Key} ({p.Name}): {_hotkeyErrors[p.Id]}").ToList();
@@ -92,7 +98,7 @@ public sealed class WindowHost
         // Checked away from the UI and pipe threads: an unreachable network path can take many seconds.
         _ = Task.Run(() =>
         {
-            var target = !string.IsNullOrWhiteSpace(command.TargetDirectory) && Directory.Exists(command.TargetDirectory)
+            var target = !string.IsNullOrWhiteSpace(command.TargetDirectory) && (PathResolver.IsThisPc(command.TargetDirectory) || Directory.Exists(command.TargetDirectory))
                 ? command.TargetDirectory
                 : null;
 
@@ -126,6 +132,34 @@ public sealed class WindowHost
         var existing = await Task.Run(() => ResolveInitialDirectory(directory));
         if (!_exiting)
             OpenFolder(existing);
+    }
+
+    // Folders the user closed, the latest last, for Ctrl+Shift+T. Not kept after the app ends.
+    private readonly List<(string Directory, WindowBounds Bounds)> _closed = new();
+
+    private void RememberClosed(Guid windowId)
+    {
+        if (_exiting || _coordinator.FindWindow(windowId) is not { } window)
+            return;
+        _closed.Add((window.Directory, window.DetachedBounds));
+        if (_closed.Count > 20)
+            _closed.RemoveAt(0);
+    }
+
+    /// <summary>Opens the folder closed last, where it was, as Ctrl+Shift+T does in a browser. False when there is none.</summary>
+    public async Task<bool> ReopenClosedAsync()
+    {
+        while (_closed.Count > 0)
+        {
+            var (directory, bounds) = _closed[^1];
+            _closed.RemoveAt(_closed.Count - 1);
+            if (!await Task.Run(() => PathResolver.IsThisPc(directory) || Directory.Exists(directory)) || _exiting)
+                continue;
+            OpenFolder(directory, bounds);
+            return true;
+        }
+
+        return false;
     }
 
     private void OpenFolder(string directory, WindowBounds? bounds = null)
@@ -239,6 +273,7 @@ public sealed class WindowHost
 
     public void ClosePane(Guid windowId)
     {
+        RememberClosed(windowId);
         _coordinator.CloseWindow(windowId);
         Sync();
         SaveState();
@@ -447,6 +482,7 @@ public sealed class WindowHost
     public void OnFolderWindowClosedByUser(FolderWindow window)
     {
         _windows.Remove(window.Id);
+        RememberClosed(window.Id);
         _coordinator.CloseWindow(window.Id);
         AfterClosedByUser();
     }
@@ -456,7 +492,10 @@ public sealed class WindowHost
         _windows.Remove(window.Id);
         window.ReleasePanes();
         foreach (var member in _coordinator.FoldersIn(window.Id).ToList())
+        {
+            RememberClosed(member);
             _coordinator.CloseWindow(member);
+        }
         AfterClosedByUser();
     }
 
@@ -496,8 +535,13 @@ public sealed class WindowHost
     /// Opens, rebuilds and closes windows until they match the workspace. Panes move from window to window, so a
     /// folder keeps its history, selection and scroll position.
     /// </summary>
+    // Windows made by the latest Sync: they are on the desktop the user is on already.
+    private readonly HashSet<Guid> _fresh = new();
+    private Window? _desktopProbe;
+
     private void Sync()
     {
+        _fresh.Clear();
         var retired = new List<GlassWindow>();
         var outdated = new List<GroupWindow>();
         foreach (var window in _windows.Values.ToList())
@@ -533,6 +577,7 @@ public sealed class WindowHost
         {
             var window = new GroupWindow(group.Id, _coordinator, this);
             _windows[group.Id] = window;
+            _fresh.Add(group.Id);
             window.Rebuild();
             window.ShowAt(group.GroupBounds);
         }
@@ -541,6 +586,7 @@ public sealed class WindowHost
         {
             var window = new FolderWindow(PaneFor(folder.Id), _coordinator, this);
             _windows[folder.Id] = window;
+            _fresh.Add(folder.Id);
             window.ShowAt(folder.DetachedBounds);
         }
 
@@ -561,6 +607,10 @@ public sealed class WindowHost
             return;
 
         window.ShowAt(_coordinator.FindGroup(id)?.GroupBounds ?? _coordinator.FindWindow(id)!.DetachedBounds);
+        // On another virtual desktop it would take the user there: it comes to the user instead. After the place is
+        // set, because Windows may take a moment to answer, and the user may already be moving the window.
+        if (OperatingSystem.IsWindows() && !_fresh.Remove(id) && !VirtualDesktops.IsOnCurrent(window.Handle))
+            BringToUsersDesktop(window);
         window.Activate();
         if (OperatingSystem.IsWindows())
             ShellInterop.BringWindowToFront(window.Handle);
@@ -575,19 +625,74 @@ public sealed class WindowHost
 
     private GlassWindow? MainWindow => _windows.Values.OfType<GroupWindow>().FirstOrDefault() ?? _windows.Values.FirstOrDefault();
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private void BringToUsersDesktop(GlassWindow window)
+    {
+        var here = WindowOnUsersDesktop();
+        if (here != IntPtr.Zero && VirtualDesktops.BringHere(window.Handle, here) && VirtualDesktops.IsOnCurrent(window.Handle))
+            return;
+        // A window shown on all desktops answers with the desktop it was made on, so ask one of the app's own.
+        {
+            // Nothing is in front, as on a desktop that was just made. A window shown now is on the user's desktop.
+            _desktopProbe ??= new Window
+            {
+                Title = "FoldCall desktop probe",
+                WindowDecorations = WindowDecorations.None,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Position = new PixelPoint(-32000, -32000),
+                Width = 1,
+                Height = 1,
+                ShowActivated = false,
+                Opacity = 0,
+                CanResize = false
+            };
+            _desktopProbe.Show();
+            here = _desktopProbe.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        }
+
+        VirtualDesktops.BringHere(window.Handle, here);
+        TraceLog.Line($"desktops: after the probe {window.Handle:X} is here: {VirtualDesktops.IsOnCurrent(window.Handle)}");
+        if (_desktopProbe?.IsVisible == true)
+            _desktopProbe.Hide();
+    }
+
+    /// <summary>A window on the virtual desktop the user is on: the one in front, or else one of this app.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private IntPtr WindowOnUsersDesktop()
+    {
+        var front = Foreground.Current;
+        if (VirtualDesktops.DesktopOf(front) is not null)
+            return front;
+        return _windows.Values.FirstOrDefault(w => w.IsVisible && VirtualDesktops.DesktopOf(w.Handle) is not null)?.Handle ?? IntPtr.Zero;
+    }
+
+    /// <summary>The screen the user works on: the one with the mouse pointer, where that is known.</summary>
+    private Avalonia.Platform.Screen? UsersScreen(GlassWindow? near)
+    {
+        if ((near ?? _windows.Values.FirstOrDefault()) is not { } any)
+            return null;
+        if (Foreground.Pointer is var (x, y) && any.Screens.ScreenFromPoint(new PixelPoint(x, y)) is { } pointed)
+            return pointed;
+        return near is null ? null : near.Screens.ScreenFromWindow(near) ?? near.Screens.Primary;
+    }
+
+    /// <summary>A new folder window comes on the screen with the mouse pointer, a little below the last one.</summary>
     private WindowBounds DefaultFolderBounds()
     {
         var bounds = WorkspaceCoordinator.ComputeDefaultWindowBounds(_coordinator.Windows.Count);
         var scale = _windows.Values.FirstOrDefault()?.DesktopScaling ?? 1;
-        return bounds with { Width = (int)(bounds.Width * scale), Height = (int)(bounds.Height * scale) };
+        bounds = bounds with { Width = (int)(bounds.Width * scale), Height = (int)(bounds.Height * scale) };
+        if (UsersScreen(null) is { } screen && !screen.WorkingArea.Contains(new PixelPoint(bounds.X, bounds.Y)))
+            bounds = bounds with { X = screen.WorkingArea.X + bounds.X, Y = screen.WorkingArea.Y + bounds.Y };
+        return bounds;
     }
 
-    /// <summary>In the middle of the screen that the given window is on.</summary>
+    /// <summary>In the middle of the screen with the mouse pointer, or that the given window is on.</summary>
     private WindowBounds DefaultGroupBounds(GlassWindow? near)
     {
         var fallback = new WindowBounds(80, 60, 1280, 820);
         near ??= _windows.Values.FirstOrDefault();
-        if (near is null || (near.Screens.ScreenFromWindow(near) ?? near.Screens.Primary) is not { } screen)
+        if (near is null || (Foreground.Pointer is null ? near.Screens.ScreenFromWindow(near) ?? near.Screens.Primary : UsersScreen(near)) is not { } screen)
             return fallback;
 
         var area = screen.WorkingArea;
@@ -610,6 +715,7 @@ public sealed class WindowHost
         }
 
         _hotkeyErrors = errors;
+        TraceLog.Line($"hotkey: {_coordinator.Presets.Count(p => p.Key is not null)} key(s) of presets, {errors.Count} refused");
     }
 
     /// <summary>Lets the keys of all presets through to the window that is asking for a new one.</summary>
@@ -617,13 +723,22 @@ public sealed class WindowHost
 
     private void OnHotkeyPressed(Guid presetId)
     {
-        if (!_exiting)
-            Press(presetId, _windows.Values.FirstOrDefault(w => w.IsActive)?.Id);
+        TraceLog.Line($"hotkey: {_coordinator.FindPreset(presetId)?.Name}");
+        if (_exiting)
+            return;
+        // With an Open or Save dialog in front, the key sends the dialog to the preset's folder instead.
+        if (OperatingSystem.IsWindows() && _dialogStrip?.Dialog is { } dialog && dialog != IntPtr.Zero && dialog == Foreground.Current &&
+            _coordinator.FindPreset(presetId)?.Directories.FirstOrDefault() is { } folder && _dialogStrip.SendDialogTo(folder))
+            return;
+        Press(presetId, _windows.Values.FirstOrDefault(w => w.IsActive)?.Id);
     }
 
     internal IHotkeyHost HotkeyHost => _hotkeyHost;
 
     internal WorkspaceCoordinator Workspace => _coordinator;
+
+    /// <summary>File work that Ctrl+Z can take back, for all windows together.</summary>
+    public UndoHistory History { get; } = new();
 
     public bool SupportsWinE => _winEHook is not null;
 
@@ -658,6 +773,31 @@ public sealed class WindowHost
         MainWindow?.ShowSettings();
     }
 
+    private readonly DialogStrip? _dialogStrip;
+
+    /// <summary>Open and Save dialogs of other programs get a strip with the folders of FoldCall. Windows only.</summary>
+    public bool SupportsFileDialogs => _dialogStrip is not null;
+
+    public bool HelpFileDialogs
+    {
+        get => _coordinator.HelpFileDialogs;
+        set
+        {
+            _coordinator.HelpFileDialogs = value;
+            if (OperatingSystem.IsWindows())
+                _dialogStrip?.SetEnabled(value);
+            SaveState();
+        }
+    }
+
+    /// <summary>The folders on screen now, in the order of their windows, each once.</summary>
+    public List<string> ShownFolders() =>
+        _coordinator.Windows
+            .Where(w => _panes.TryGetValue(w.Id, out var pane) && pane.IsEffectivelyVisible && !PathResolver.IsThisPc(w.Directory))
+            .Select(w => w.Directory)
+            .Distinct(PathResolver.Comparer)
+            .ToList();
+
     public bool RememberWindows
     {
         get => _coordinator.RememberWindows;
@@ -681,6 +821,16 @@ public sealed class WindowHost
         "Dark" => ThemeVariant.Dark,
         _ => ThemeVariant.Default
     };
+
+    /// <summary>Glass, Paper or Ink; every window changes at once.</summary>
+    public void SetStyle(string name)
+    {
+        if (!LookStyle.IsName(name))
+            return;
+        _coordinator.Style = name;
+        Looks.Apply(name);
+        SaveState();
+    }
 
     public void SetGlass(GlassKind kind, double opacity)
     {
@@ -728,6 +878,13 @@ public sealed class WindowHost
         SaveState();
         _tray.Dispose();
         _winEHook?.Dispose();
+        if (OperatingSystem.IsWindows() && _dialogStrip is not null)
+        {
+            _dialogStrip.SetEnabled(false);
+            _dialogStrip.Close();
+        }
+
+        _desktopProbe?.Close();
         _hotkeyHost.Dispose();
         foreach (var pane in _panes.Values)
             pane.Dispose();
@@ -736,7 +893,7 @@ public sealed class WindowHost
 
     private static string ResolveInitialDirectory(string? candidate)
     {
-        if (!string.IsNullOrWhiteSpace(candidate) && Directory.Exists(candidate))
+        if (!string.IsNullOrWhiteSpace(candidate) && (PathResolver.IsThisPc(candidate) || Directory.Exists(candidate)))
             return candidate;
 
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);

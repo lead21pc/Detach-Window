@@ -34,6 +34,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A preset uses the group that is already open", Sync(TestCallReusesOpenGroup)),
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
+    ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
+    ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
+    ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
+    ("A style file is written once, may leave things out, and a broken one gives the defaults", Sync(TestLookStyles)),
+    ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
     ("FolderWatcher recovers after the watched folder is deleted and recreated", TestFolderWatcherRecoversAsync),
@@ -962,6 +967,150 @@ static void TestListReconciler()
         AssertTrue(current.SequenceEqual(target), $"Random round {round}");
     }
 }
+
+static void TestLookStyles() => WithTempDirectory(root =>
+{
+    LookStyle.WriteMissing(root);
+    AssertEqual(3, Directory.GetFiles(root, "*.json").Length, "One file for each style");
+    var ink = LookStyle.Load(root, LookStyle.Ink, out var error);
+    AssertEqual(null, error, "The written file reads back");
+    AssertEqual(0.0, ink.Corner, "Ink is square");
+    AssertEqual(false, ink.SeeThrough, "Ink is not see-through");
+
+    // Only what the user changed: the rest stays as it was.
+    File.WriteAllText(LookStyle.FileFor(root, LookStyle.Paper), "{ // warmer\n \"fontSize\": 15, \"light\": { \"accent\": \"#123456\" }, }");
+    var paper = LookStyle.Load(root, LookStyle.Paper, out error);
+    AssertEqual(null, error, "Comments and a trailing comma are fine");
+    AssertEqual(15.0, paper.FontSize, "The size the user wrote");
+    AssertEqual("#123456", paper.Light.Accent, "The colour the user wrote");
+    AssertEqual("#F7F2E8", paper.Light.Surface, "What was left out comes from the defaults");
+    AssertEqual("Georgia, DejaVu Serif, serif", paper.NameFont, "Also outside the colours");
+
+    File.WriteAllText(LookStyle.FileFor(root, LookStyle.Glass), "{ \"light\": { \"text\": \"blue\" } }");
+    var glass = LookStyle.Load(root, LookStyle.Glass, out error);
+    AssertEqual(true, error?.Contains("blue", StringComparison.Ordinal) == true, "A wrong colour is named");
+    AssertEqual("#000000", glass.Light.Text, "and the defaults are used");
+    File.WriteAllText(LookStyle.FileFor(root, LookStyle.Glass), "{ nope");
+    LookStyle.Load(root, LookStyle.Glass, out error);
+    AssertEqual(true, error is not null, "A file that is not JSON is reported");
+    LookStyle.WriteMissing(root);
+    AssertEqual("{ nope", File.ReadAllText(LookStyle.FileFor(root, LookStyle.Glass)), "and left for the user to repair");
+});
+
+static void TestPortable() => WithTempDirectory(root =>
+{
+    AssertEqual(null, WorkspaceStorage.PortableDirectory(root), "Without the file the data stays in the profile");
+    File.WriteAllText(Path.Combine(root, "portable.txt"), "");
+    AssertEqual(Path.Combine(root, "data"), WorkspaceStorage.PortableDirectory(root), "With it, beside the app");
+    File.Delete(Path.Combine(root, "portable.txt"));
+    File.WriteAllText(Path.Combine(root, "portables.txt"), "");
+    AssertEqual(null, WorkspaceStorage.PortableDirectory(root), "Only that very name counts");
+});
+
+static void TestAddressSteps() => WithTempDirectory(root =>
+{
+    var deep = Directory.CreateDirectory(Path.Combine(root, "a", "b")).FullName;
+    var steps = PathResolver.StepsTo(deep);
+    AssertEqual(deep, steps[^1].Path, "The last step is the folder itself");
+    AssertEqual("b", steps[^1].Name, "It is named by its last part");
+    AssertEqual("a", steps[^2].Name, "Above it, its parent");
+    var top = steps[0];
+    if (OperatingSystem.IsWindows())
+    {
+        AssertEqual(PathResolver.ThisPc, top.Path, "On Windows the steps start with This PC");
+        AssertEqual(Path.GetPathRoot(deep)!.TrimEnd('\\'), steps[1].Name, "Then the drive, as C:");
+        AssertEqual(PathResolver.ThisPc, PathResolver.ParentOf(Path.GetPathRoot(deep)!), "Up from a drive is This PC");
+    }
+    else
+    {
+        AssertEqual("/", top.Path, "Elsewhere they start at the root");
+        AssertEqual(null, PathResolver.ParentOf("/"), "Nothing is above the root");
+    }
+
+    AssertEqual(null, PathResolver.ParentOf(PathResolver.ThisPc), "Nothing is above This PC");
+    AssertEqual(PathResolver.ThisPc, PathResolver.ToAbsolute(" this pc ", root), "Typed as words it is understood");
+    AssertEqual(PathResolver.ThisPc, WorkspaceCoordinator.NormalizeDirectory("This PC"), "And kept in one spelling");
+    AssertEqual("This PC", PathResolver.NameOf(PathResolver.ThisPc), "It has a name for the title");
+    var drives = FileOperationService.Drives();
+    AssertEqual(true, drives.Count > 0 && drives.All(d => d.IsDirectory && d.Note!.Contains(" free of ", StringComparison.Ordinal)), "The drives are listed with their space");
+});
+
+static void TestUndoHistory() => WithTempDirectory(root =>
+{
+    var (from, to) = (Path.Combine(root, "from"), Path.Combine(root, "to"));
+    Directory.CreateDirectory(from);
+    Directory.CreateDirectory(to);
+    foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+        File.WriteAllText(Path.Combine(from, name), name);
+    File.WriteAllText(Path.Combine(to, "c.txt"), "old");
+    var sources = new[] { "a.txt", "b.txt", "c.txt" }.Select(n => Path.Combine(from, n)).ToList();
+
+    // A copy: a and b are new, c replaced what was there.
+    var before = UndoHistory.NamesIn(to);
+    foreach (var source in sources)
+        File.Copy(source, Path.Combine(to, Path.GetFileName(source)), overwrite: true);
+    var copy = UndoHistory.ForTransfer(before, sources, to, move: false) as CreatedStep;
+    AssertEqual("a.txt,b.txt", string.Join(",", copy!.Paths.Select(Path.GetFileName).Order()), "Only new items are taken back");
+
+    // A move: a moved, b stayed (it failed), c replaced the old one.
+    foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+        File.Delete(Path.Combine(to, name));
+    File.WriteAllText(Path.Combine(to, "c.txt"), "old");
+    before = UndoHistory.NamesIn(to);
+    File.Move(sources[0], Path.Combine(to, "a.txt"));
+    File.Move(sources[2], Path.Combine(to, "c.txt"), overwrite: true);
+    var move = UndoHistory.ForTransfer(before, sources, to, move: true) as MovedStep;
+    AssertEqual(1, move!.Items.Count, "One item moved without replacing");
+    AssertEqual(sources[0], move.Items[0].From, "It knows where it came from");
+
+    AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), sources, to, move: false) is null, "Nothing changed, nothing to undo");
+
+    var history = new UndoHistory();
+    for (var i = 0; i < UndoHistory.Limit + 5; i++)
+        history.Push(new RenamedStep($"{i}", $"{i}!", $"Rename {i}"));
+    history.Push(null);
+    AssertEqual(UndoHistory.Limit, history.Count, "The history keeps the latest steps");
+    AssertTrue(history.TryPop(out var latest) && latest.Description == $"Rename {UndoHistory.Limit + 4}", "Newest first");
+});
+
+static void TestRecycleBin() => WithTempDirectory(root =>
+{
+    var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+    var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
+    var (file, folder) = (Path.Combine(home, "notes.txt"), Path.Combine(home, "Photos"));
+    var deleted = DateTime.UtcNow;
+
+    void Put(string id, string original, DateTime when, bool isFolder)
+    {
+        File.WriteAllBytes(Path.Combine(bin, "$I" + id), RecycleBin.WriteInfo(original, 5, when));
+        if (isFolder)
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(bin, "$R" + id)).FullName, "1.jpg"), "photo");
+        else
+            File.WriteAllText(Path.Combine(bin, "$R" + id), id);
+    }
+
+    Put("OLD.txt", file, deleted.AddDays(-2), isFolder: false);
+    Put("NEW.txt", file, deleted.AddSeconds(1), isFolder: false);
+    Put("ABC", folder, deleted, isFolder: true);
+    AssertEqual(3, RecycleBin.Read(bin).Count, "The bin is read");
+    AssertEqual(file, RecycleBin.ReadInfo(RecycleBin.WriteInfo(file, 5, deleted))!.Value.OriginalPath, "The path is read back");
+
+    var version1 = new byte[24 + 520];
+    BitConverter.GetBytes(1L).CopyTo(version1, 0);
+    BitConverter.GetBytes(deleted.ToFileTimeUtc()).CopyTo(version1, 16);
+    System.Text.Encoding.Unicode.GetBytes(@"C:\old.txt").CopyTo(version1, 24);
+    AssertEqual(@"C:\old.txt", RecycleBin.ReadInfo(version1)?.OriginalPath, "Files of Windows 8 are read too");
+    AssertTrue(RecycleBin.ReadInfo(new byte[10]) is null, "Rubbish is not read");
+
+    var problems = RecycleBin.Restore([file, folder], deleted, _ => bin);
+    AssertEqual(0, problems.Count, $"Everything came back: {string.Join("; ", problems)}");
+    AssertEqual("NEW.txt", File.ReadAllText(file), "The newest copy came back");
+    AssertTrue(File.Exists(Path.Combine(folder, "1.jpg")), "The folder came back with its content");
+    AssertTrue(File.Exists(Path.Combine(bin, "$ROLD.txt")), "The older copy stays in the bin");
+    AssertEqual(1, RecycleBin.Restore([file], deleted, _ => bin).Count, "Something is in the way the second time");
+    File.Delete(file);
+    AssertEqual(1, RecycleBin.Restore([file], deleted, _ => bin).Count, "An old copy is not taken for the one just deleted");
+});
 
 static void TestSummarizeErrors()
 {
