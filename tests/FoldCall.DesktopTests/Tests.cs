@@ -3,6 +3,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FoldCall.Core;
@@ -38,11 +39,20 @@ internal static class Tests
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
         ("Copy, cut and paste with the keyboard", CopyCutPaste),
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
+        ("Ctrl+Z takes back a paste, a move, a new folder and a delete", UndoFileWork),
+        ("Typing the start of a name selects it", TypeToSelect),
+        ("The address shows steps to click, and a click beside them lets you type", AddressSteps),
+        ("Typing a path suggests folders, and Tab completes it", AddressSuggestions),
+        ("This PC lists the drives, and Up from a drive goes there", ThisPc),
+        ("Alt and the arrows, and Ctrl+L, move around as in Explorer", ExplorerKeys),
+        ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
+        ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
         ("A preset copes with deleted folders and with folders bound elsewhere", PresetAfterChanges),
         ("Shape, presets and background can be set from the title bar", Settings),
+        ("Glass, Paper and Ink change every window, and their file can be edited while the app runs", Styles),
         ("The key of a preset calls its folders and sends them home", PresetKeys),
         ("The windows are remembered for the next start", Remember),
         ("A global hotkey calls its group from another window", GlobalHotkey),
@@ -469,6 +479,194 @@ internal static class Tests
         }
     }
 
+    private static async Task UndoFileWork(Session app)
+    {
+        var from = app.Folder("undo/from", "copied", "moved");
+        var to = app.Folder("undo/to", "there");
+        var target = await app.OpenAsync(to, 620, 60);
+        var source = await app.OpenAsync(from, 60, 60);
+
+        async Task UndoAsync(FolderWindow where)
+        {
+            await Input.ClickAsync(CenterOf(List(where.Pane)));
+            await Input.PressAsync(Key.Z, Command);
+        }
+
+        // A copy goes, the original stays.
+        await ClickRowAsync(source.Pane, "copied");
+        await Input.PressAsync(Key.C, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(target.Pane) is ["copied", "there"], "the copy");
+        await UndoAsync(target);
+        await WaitAsync(() => Names(target.Pane) is ["there"], "the copy to be taken back");
+        Check(File.Exists(Path.Combine(from, "copied")), "Undoing the copy removed the original.");
+
+        // A move goes home, even when Ctrl+Z is pressed in the other window.
+        await ClickRowAsync(source.Pane, "moved");
+        await Input.PressAsync(Key.X, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(source.Pane) is ["copied"], "the move");
+        await UndoAsync(source);
+        await WaitAsync(() => Names(source.Pane) is ["copied", "moved"] && Names(target.Pane) is ["there"], "the file to move back");
+
+        // A new folder goes to the bin.
+        await ClickRowAsync(target.Pane, "there");
+        await Input.PressAsync(Key.N, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Selected(target.Pane) is ["New folder"], "the new folder");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(target.Pane) is ["there"], "the new folder to be taken back");
+
+        // Only Windows' bin gives things back, and on a computer where somebody lives its bin is left alone.
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("CI") is null)
+            return;
+        await ClickRowAsync(target.Pane, "there");
+        await Input.PressAsync(Key.Delete);
+        await WaitAsync(() => Names(target.Pane).Count == 0, "the delete");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(target.Pane) is ["there"], "the file to come back from the bin");
+        Check(File.Exists(Path.Combine(to, "there")), "The file is not back.");
+    }
+
+    private static async Task TypeToSelect(Session app)
+    {
+        var dir = app.Folder("type", "apple.txt", "banana.txt", "blue.txt", "cherry.txt");
+        var window = await app.OpenAsync(dir, 60, 60);
+        await ClickRowAsync(window.Pane, "cherry.txt");
+        await Input.PressAsync(Key.B);
+        await WaitAsync(() => Selected(window.Pane) is ["banana.txt"], "the first name with b");
+        await Input.PressAsync(Key.L);
+        await WaitAsync(() => Selected(window.Pane) is ["blue.txt"], "the name that starts with bl");
+        await Task.Delay(1500);
+        await Input.PressAsync(Key.A);
+        await WaitAsync(() => Selected(window.Pane) is ["apple.txt"], "a new search after a pause");
+    }
+
+    private static async Task AddressSteps(Session app)
+    {
+        var deep = app.Folder("steps/middle/deep");
+        var window = await app.OpenAsync(deep, 60, 60, 720);
+        var crumbs = Find<CrumbBar>(window.Pane, "Crumbs");
+        string StepName(Button b) => Avalonia.Automation.AutomationProperties.GetName(b) ?? "";
+        await WaitAsync(() => crumbs.IsEffectivelyVisible && crumbs.Children.OfType<Button>().Any(b => StepName(b) == "middle"), "the steps");
+        await app.ScreenshotAsync("steps");
+        var middle = crumbs.Children.OfType<Button>().Single(b => StepName(b) == "middle");
+        await Input.ClickAsync(CenterOf(middle));
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "middle", "the step to be opened");
+
+        // Beside the last step the user can type.
+        await WaitAsync(() => crumbs.Children.OfType<Button>().LastOrDefault() is { } last && StepName(last) == "middle", "the steps of the new folder");
+        Check(crumbs.Children.OfType<Button>().Any(b => ((TextBlock)b.Content!).Text!.Contains('_')), "A name with an underscore lost it.");
+        await Input.ClickAsync(crumbs.PointToScreen(new Point(crumbs.Bounds.Width - 12, crumbs.Bounds.Height / 2)));
+        var box = Find<TextBox>(window.Pane, "AddressBox");
+        await WaitAsync(() => box.IsKeyboardFocusWithin && !crumbs.IsVisible, "the box to be typed in");
+        Check(box.SelectionEnd - box.SelectionStart == box.Text!.Length, "The whole path should be chosen, ready to be replaced.");
+        await Input.PressAsync(Key.Escape);
+        await WaitAsync(() => crumbs.IsVisible && !box.IsKeyboardFocusWithin, "the steps to come back");
+    }
+
+    private static async Task AddressSuggestions(Session app)
+    {
+        var root = app.Folder("suggest");
+        foreach (var name in new[] { "alpha", "alpine", "beta" })
+            app.Folder($"suggest/{name}");
+        var window = await app.OpenAsync(root, 60, 60, 720);
+        await ClickAsync(window.Pane, "UpButton");
+        await WaitAsync(() => !PathResolver.Comparer.Equals(DirectoryOf(window.Pane), root), "the parent folder");
+        await Input.ClickAsync(CenterOf(List(window.Pane)));
+        await Input.PressAsync(Key.L, Command);
+        var box = Find<TextBox>(window.Pane, "AddressBox");
+        await WaitAsync(() => box.IsKeyboardFocusWithin, "the address box");
+        await Input.TypeAsync(Path.Combine(root, "al"));
+        var popup = window.Pane.GetLogicalDescendants().OfType<Popup>().Single(p => p.Name == "SuggestionPopup");
+        var list = (ListBox)((Border)popup.Child!).Child!;
+        await WaitAsync(() => popup.IsOpen && list.ItemsSource is List<string> { Count: 2 }, "two suggestions");
+        await app.ScreenshotAsync("suggestions");
+        await Input.PressAsync(Key.Tab);
+        await WaitAsync(() => box.Text == Path.Combine(root, "alpha") + Path.DirectorySeparatorChar, "the path to be completed");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "alpha", "the completed folder to open");
+        Check(!popup.IsOpen, "The suggestions stayed open.");
+    }
+
+    private static async Task ThisPc(Session app)
+    {
+        var window = await app.OpenAsync(app.Folder("pc"), 60, 60, 720);
+        await Input.ClickAsync(CenterOf(List(window.Pane)));
+        await Input.PressAsync(Key.L, Command);
+        await Input.TypeAsync("This PC");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => (window.Title ?? "").StartsWith("This PC", StringComparison.Ordinal) && Names(window.Pane).Count > 0, "the drives");
+        Check(!Find<Button>(window.Pane, "UpButton").IsEnabled, "There is nothing above This PC.");
+        await app.ScreenshotAsync("this-pc");
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var system = Path.GetPathRoot(Environment.SystemDirectory)!;
+        window.Pane.NavigateTo(system);
+        await WaitAsync(() => PathResolver.Comparer.Equals(DirectoryOf(window.Pane), system), "the system drive");
+        await ClickAsync(window.Pane, "UpButton");
+        await WaitAsync(() => (window.Title ?? "").StartsWith("This PC", StringComparison.Ordinal), "This PC above the drive");
+        Check(Names(window.Pane).Any(n => n.Contains($"({system.TrimEnd('\\')})", StringComparison.Ordinal)), $"The drive is not listed: {string.Join(", ", Names(window.Pane))}");
+    }
+
+    private static async Task ExplorerKeys(Session app)
+    {
+        var inner = app.Folder("keys2/inner", "x.txt");
+        var window = await app.OpenAsync(inner, 60, 60, 720);
+        await ClickRowAsync(window.Pane, "x.txt");
+        await Input.PressAsync(Key.Up, KeyModifiers.Alt);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "keys2", "Alt+Up");
+        await Input.PressAsync(Key.Left, KeyModifiers.Alt);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "inner", "Alt+Left");
+        await Input.PressAsync(Key.L, Command);
+        await WaitAsync(() => Find<TextBox>(window.Pane, "AddressBox").IsKeyboardFocusWithin, "Ctrl+L");
+    }
+
+    private static async Task SendToPane(Session app)
+    {
+        var (from, to) = (app.Folder("send/from", "one.txt", "two.txt"), app.Folder("send/to"));
+        var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (panes.Single(p => DirectoryOf(p) == from), panes.Single(p => DirectoryOf(p) == to));
+
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => File.Exists(Path.Combine(to, "one.txt")) && File.Exists(Path.Combine(from, "one.txt")), "the copy");
+        await WaitAsync(() => Selected(right) is ["one.txt"], "the copy to be chosen where it arrived");
+
+        await ClickRowAsync(left, "two.txt");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt);
+        await WaitAsync(() => File.Exists(Path.Combine(to, "two.txt")) && !File.Exists(Path.Combine(from, "two.txt")), "the move");
+
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.D3, KeyModifiers.Alt);
+        await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "StatusText" && (t.Text ?? "").Contains("no pane 3", StringComparison.Ordinal)), "the answer that there is no pane 3");
+    }
+
+    private static async Task ReopenClosed(Session app)
+    {
+        var keep = await app.OpenAsync(app.Folder("reopen/keep"), 60, 60);
+        var gone = app.Folder("reopen/gone");
+        var closing = await app.OpenAsync(gone, 420, 140);
+        var place = closing.ReadBounds();
+        closing.Close();
+        await WaitAsync(() => app.Folders.All(w => DirectoryOf(w.Pane) != gone), "the window to close");
+
+        keep.Activate();
+        await WaitAsync(() => keep.IsActive, "the other window");
+        await Input.ClickAsync(CenterOf(List(keep.Pane)));
+        await Input.PressAsync(Key.T, Command | KeyModifiers.Shift);
+        await WaitAsync(() => app.Folders.Any(w => DirectoryOf(w.Pane) == gone), "the closed folder to come back");
+        var back = app.Folders.Single(w => DirectoryOf(w.Pane) == gone);
+        await SettleAsync();
+        Check(back.ReadBounds() == place, $"It came back at {back.ReadBounds()}, not at {place}.");
+    }
+
     private static async Task TilesAreVirtual(Session app)
     {
         var dir = app.Folder("tiles");
@@ -632,6 +830,63 @@ internal static class Tests
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
         await WaitAsync(() => !Find<Button>(app.Group!, "RecordButton").IsVisible, "the record button to leave the title bar");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
+    }
+
+    private static async Task Styles(Session app)
+    {
+        var dirs = new[] { app.Folder("styles/Reports", "budget 2027.xlsx", "notes.txt", "plan.docx"), app.Folder("styles/Photos", "beach.jpg", "city.png") };
+        Directory.CreateDirectory(Path.Combine(dirs[0], "Archive"));
+        await app.GatherAsync(PaneLayout.Columns(2), dirs);
+        var group = app.Group!;
+        var first = group.GetVisualDescendants().OfType<FolderPane>().First(p => DirectoryOf(p) == dirs[0]);
+        var list = Find<ListBox>(first, "DetailsListView");
+        await WaitAsync(() => list.ItemCount == 4, "the files to show");
+        list.SelectedIndex = 2;
+        var panel = await OpenSettingsAsync(group);
+
+        foreach (var name in LookStyle.Names.Reverse().Append(LookStyle.Glass))
+        {
+            await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, $"Style{name}")));
+            await WaitAsync(() => Looks.Current.Name == name && group.Classes.Contains(name.ToLowerInvariant()), $"the group to be in {name}");
+            Check(Find<RadioButton>(panel, "BackgroundBlur").IsEffectivelyEnabled == (name == LookStyle.Glass), $"The background choice is {(name == LookStyle.Glass ? "off" : "on")} in {name}.");
+            foreach (var theme in new[] { "Light", "Dark" })
+            {
+                await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, $"Theme{theme}")));
+                await SettleAsync();
+                group.HideSettings();
+                await Task.Delay(300);
+                await app.ScreenshotAsync($"style-{name.ToLowerInvariant()}-{theme.ToLowerInvariant()}", group.ReadBounds());
+                panel = await OpenSettingsAsync(group);
+            }
+        }
+
+        Check(File.Exists(Looks.FileOf(LookStyle.Ink)), "Each style has a file to edit.");
+        Check(WorkspaceStorage.Load().Style == LookStyle.Glass, "The choice is kept.");
+
+        // A saved file shows at once, and a broken one is reported in the settings.
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "StyleInk")));
+        var file = Looks.FileOf(LookStyle.Ink);
+        var kept = await File.ReadAllTextAsync(file);
+        try
+        {
+            await File.WriteAllTextAsync(file, "{ \"fontSize\": 16, \"dark\": { \"accent\": \"#3366FF\" } }");
+            await WaitAsync(() => Looks.Current.FontSize == 16 && group.FontSize == 16, "the edited file to apply");
+            await File.WriteAllTextAsync(file, "{ \"light\": { \"text\": \"red\" } }");
+            await WaitAsync(() => Looks.Error?.Contains("red", StringComparison.Ordinal) == true, "the broken file to be reported");
+            Check(Looks.Current.FontSize == 12.5, "A broken file gives the defaults.");
+            group.HideSettings();
+            panel = await OpenSettingsAsync(group);
+            Check(Find<TextBlock>(panel, "StyleError").IsVisible, "The settings do not say what is wrong with the file.");
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(file, kept);
+        }
+
+        await WaitAsync(() => Looks.Error is null, "the repaired file to apply");
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "StyleGlass")));
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "ThemeSystem")));
+        group.HideSettings();
     }
 
     /// <summary>Where a folder is inside the group, from 0 to 1.</summary>

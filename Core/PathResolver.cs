@@ -8,9 +8,46 @@ public static class PathResolver
 
     public static StringComparer Comparer { get; } = StringComparer.FromComparison(Comparison);
 
+    /// <summary>The place that lists the drives, written as Windows names it, so Windows' own menus understand it too.</summary>
+    public const string ThisPc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+    public const string ThisPcName = "This PC";
+
+    public static bool IsThisPc(string? path) =>
+        path?.Trim() is { } p && (string.Equals(p, ThisPc, StringComparison.OrdinalIgnoreCase) || string.Equals(p, ThisPcName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>One level up. From the root of a drive that is This PC on Windows, and from This PC nowhere.</summary>
+    public static string? ParentOf(string directory)
+    {
+        if (IsThisPc(directory))
+            return null;
+        if (Directory.GetParent(directory) is { } parent)
+            return parent.FullName;
+        return OperatingSystem.IsWindows() && Path.IsPathFullyQualified(directory) && !directory.StartsWith(@"\\", StringComparison.Ordinal) ? ThisPc : null;
+    }
+
     /// <summary>The last part of the path, or the whole path for a root such as "C:\" or "/".</summary>
     public static string NameOf(string path) =>
-        Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+        IsThisPc(path) ? ThisPcName : Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+
+    /// <summary>
+    /// The steps from the top to a folder, each with its path and its name, as the address bar shows them.
+    /// On Windows a drive starts with This PC.
+    /// </summary>
+    public static List<(string Path, string Name)> StepsTo(string directory)
+    {
+        var steps = new List<(string, string)>();
+        for (var current = directory; current is not null; current = ParentOf(current))
+        {
+            var name = IsThisPc(current) ? ThisPcName
+                : Path.GetFileName(Path.TrimEndingDirectorySeparator(current)) is { Length: > 0 } n ? n
+                // A root: "C:" as Explorer writes it, but "/" stays.
+                : current.Length > 1 ? current.TrimEnd('\\', '/') : current;
+            steps.Insert(0, (current, name));
+        }
+
+        return steps;
+    }
 
     /// <summary>The drive or, where there are no drive letters, the mount point that holds the path.</summary>
     public static string? VolumeOf(string path) => VolumesOf([path])[0];
@@ -31,6 +68,8 @@ public static class PathResolver
     public static string ToAbsolute(string input, string baseDirectory)
     {
         var path = CompleteBareDrive(input.Trim().Trim('"').Trim());
+        if (IsThisPc(path))
+            return ThisPc;
         if (path.Length == 0 || Path.IsPathFullyQualified(path))
             return path;
 

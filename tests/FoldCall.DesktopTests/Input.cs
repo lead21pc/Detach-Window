@@ -107,6 +107,15 @@ internal static partial class Input
     private static KeyCode KeyOf(Key key) => key switch
     {
         Key.A => new("a", 0x41, 0),
+        Key.B => new("b", 0x42, 11),
+        Key.L => new("l", 0x4C, 37),
+        Key.Tab => new("Tab", 0x09, 48),
+        Key.D2 => new("2", 0x32, 19),
+        Key.D3 => new("3", 0x33, 20),
+        Key.Up => new("Up", 0x26, 126),
+        Key.Left => new("Left", 0x25, 123),
+        Key.Z => new("z", 0x5A, 6),
+        Key.T => new("t", 0x54, 17),
         Key.C => new("c", 0x43, 8),
         Key.F => new("f", 0x46, 3),
         Key.N => new("n", 0x4E, 45),
@@ -124,6 +133,31 @@ internal static partial class Input
         Key.End => new("End", 0x23, 119),
         _ => throw new ArgumentOutOfRangeException(nameof(key))
     };
+
+    /// <summary>Types text as a user would. Letters, digits and the usual signs of a path.</summary>
+    public static Task TypeAsync(string text) => Task.Run(() =>
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            Xdotool("type", "--delay", "20", text);
+            return;
+        }
+
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Typing is done on Linux and Windows only.");
+        foreach (var c in text)
+        {
+            var scan = VkKeyScanW(c);
+            var (code, shift) = ((byte)(scan & 0xFF), (scan & 0x100) != 0);
+            if (shift)
+                keybd_event(0x10, 0, 0, 0);
+            keybd_event(code, 0, 0, 0);
+            keybd_event(code, 0, 2, 0);
+            if (shift)
+                keybd_event(0x10, 0, 2, 0);
+            Thread.Sleep(20);
+        }
+    });
 
     /// <summary>Windows only.</summary>
     internal static void HoldControl(bool down) => keybd_event(0x11, 0, down ? 0 : 2, 0);
@@ -195,6 +229,9 @@ internal static partial class Input
 
     [LibraryImport("user32.dll")]
     private static partial void keybd_event(byte code, byte scan, int flags, nint extra);
+
+    [LibraryImport("user32.dll")]
+    private static partial short VkKeyScanW(ushort c);
 
     [LibraryImport("user32.dll")]
     private static partial int GetSystemMetrics(int index);
