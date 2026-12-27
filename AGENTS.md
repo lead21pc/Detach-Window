@@ -77,6 +77,7 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - Virtual desktops go only through the documented `IVirtualDesktopManager`: a called window of the app is moved to the desktop the user is on before it is shown. Never make, switch or name desktops.
 - Ctrl+Shift+T reopens folders closed by the user in this run, latest first, at their place. Closing by a preset going home does not count.
 - A file named `portable` next to the app moves all data to `data` beside it (`WorkspaceStorage.PortableDirectory`).
+- The look comes from a style, Glass, Paper or Ink (`LookStyle`, `Looks`): colours, corners, sizes and fonts are resources filled from `styles/<name>.json`, which the user may edit; what a file leaves out comes from the defaults, and a broken file gives the defaults and is reported, never rewritten. Write colours, corners and font sizes in new UI as `DynamicResource` from the style, not as fixed values. What is drawn differently per style goes in `App.axaml` under `Window.paper` or `Window.ink`. Only Glass is see-through.
 - `PathResolver.ThisPc` lists the drives. It is above every drive on Windows, and nothing can be pasted or dropped there.
 
 ## Generated files

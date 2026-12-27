@@ -52,6 +52,7 @@ internal static class Tests
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
         ("A preset copes with deleted folders and with folders bound elsewhere", PresetAfterChanges),
         ("Shape, presets and background can be set from the title bar", Settings),
+        ("Glass, Paper and Ink change every window, and their file can be edited while the app runs", Styles),
         ("The key of a preset calls its folders and sends them home", PresetKeys),
         ("The windows are remembered for the next start", Remember),
         ("A global hotkey calls its group from another window", GlobalHotkey),
@@ -829,6 +830,63 @@ internal static class Tests
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
         await WaitAsync(() => !Find<Button>(app.Group!, "RecordButton").IsVisible, "the record button to leave the title bar");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
+    }
+
+    private static async Task Styles(Session app)
+    {
+        var dirs = new[] { app.Folder("styles/Reports", "budget 2027.xlsx", "notes.txt", "plan.docx"), app.Folder("styles/Photos", "beach.jpg", "city.png") };
+        Directory.CreateDirectory(Path.Combine(dirs[0], "Archive"));
+        await app.GatherAsync(PaneLayout.Columns(2), dirs);
+        var group = app.Group!;
+        var first = group.GetVisualDescendants().OfType<FolderPane>().First(p => DirectoryOf(p) == dirs[0]);
+        var list = Find<ListBox>(first, "DetailsListView");
+        await WaitAsync(() => list.ItemCount == 4, "the files to show");
+        list.SelectedIndex = 2;
+        var panel = await OpenSettingsAsync(group);
+
+        foreach (var name in LookStyle.Names.Reverse().Append(LookStyle.Glass))
+        {
+            await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, $"Style{name}")));
+            await WaitAsync(() => Looks.Current.Name == name && group.Classes.Contains(name.ToLowerInvariant()), $"the group to be in {name}");
+            Check(Find<RadioButton>(panel, "BackgroundBlur").IsEffectivelyEnabled == (name == LookStyle.Glass), $"The background choice is {(name == LookStyle.Glass ? "off" : "on")} in {name}.");
+            foreach (var theme in new[] { "Light", "Dark" })
+            {
+                await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, $"Theme{theme}")));
+                await SettleAsync();
+                group.HideSettings();
+                await Task.Delay(300);
+                await app.ScreenshotAsync($"style-{name.ToLowerInvariant()}-{theme.ToLowerInvariant()}", group.ReadBounds());
+                panel = await OpenSettingsAsync(group);
+            }
+        }
+
+        Check(File.Exists(Looks.FileOf(LookStyle.Ink)), "Each style has a file to edit.");
+        Check(WorkspaceStorage.Load().Style == LookStyle.Glass, "The choice is kept.");
+
+        // A saved file shows at once, and a broken one is reported in the settings.
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "StyleInk")));
+        var file = Looks.FileOf(LookStyle.Ink);
+        var kept = await File.ReadAllTextAsync(file);
+        try
+        {
+            await File.WriteAllTextAsync(file, "{ \"fontSize\": 16, \"dark\": { \"accent\": \"#3366FF\" } }");
+            await WaitAsync(() => Looks.Current.FontSize == 16 && group.FontSize == 16, "the edited file to apply");
+            await File.WriteAllTextAsync(file, "{ \"light\": { \"text\": \"red\" } }");
+            await WaitAsync(() => Looks.Error?.Contains("red", StringComparison.Ordinal) == true, "the broken file to be reported");
+            Check(Looks.Current.FontSize == 12.5, "A broken file gives the defaults.");
+            group.HideSettings();
+            panel = await OpenSettingsAsync(group);
+            Check(Find<TextBlock>(panel, "StyleError").IsVisible, "The settings do not say what is wrong with the file.");
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(file, kept);
+        }
+
+        await WaitAsync(() => Looks.Error is null, "the repaired file to apply");
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "StyleGlass")));
+        await Input.ClickAsync(CenterOf(Find<RadioButton>(panel, "ThemeSystem")));
+        group.HideSettings();
     }
 
     /// <summary>Where a folder is inside the group, from 0 to 1.</summary>
