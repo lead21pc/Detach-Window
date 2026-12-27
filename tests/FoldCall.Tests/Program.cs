@@ -54,6 +54,17 @@ var tests = new (string Name, Func<Task> Run)[]
     ("ShouldMoveOnDrop moves only within one drive and when the source allows it", Sync(TestShouldMoveOnDrop)),
     ("KeepReachable restores visible windows exactly and rescues unreachable ones", Sync(TestKeepReachable)),
     ("SingleInstanceGuard backs off while its pipe name is taken, then recovers", TestPipeBackoffAsync),
+    ("A preset sends home a group that was there in its order, shape and place", Sync(TestReturnRestoresAGroupThatWasThere)),
+    ("Presets sharing folders send them home in any order, each folder where the latest of them put it", Sync(TestSharedFoldersInEveryOrder)),
+    ("Binding a called group with another folder, either way round, keeps what the user made", Sync(TestBindingInEitherDirectionKeepsTheUsersGroup)),
+    ("A folder the user bound goes back to that group after later presets, in either order", Sync(TestUsersBindOutlivesThePresets)),
+    ("Detaching frees the detached folder and the rest of the group", Sync(TestDetachingFreesBothSides)),
+    ("Moving and reshaping a called window still sends it home", Sync(TestMovingAndReshapingStillGoHome)),
+    ("An old group is bound again only once all its folders are free", Sync(TestOldGroupWaitsForAllItsFolders)),
+    ("Folder and group windows that were minimised are minimised again", Sync(TestMinimisedWindowsAreMinimisedAgain)),
+    ("Calls and their homes survive a restart", Sync(TestCallsSurviveARestart)),
+    ("Calls of older versions are let go, and the user is told", Sync(TestOldCallsAreLetGo)),
+    ("Sending home what was arranged by hand changes nothing", Sync(TestSendingHomeWithoutACall)),
     ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync)
 };
 
@@ -203,6 +214,12 @@ static WindowBounds Somewhere() => new(100, 80, 900, 620);
 
 static PresetItem Group(PaneLayout shape, params string[] directories) => new() { Directories = directories.ToList(), Shape = shape };
 
+static PresetItem At(PresetItem item, WindowBounds bounds)
+{
+    item.Bounds = bounds;
+    return item;
+}
+
 static void TestCallGathersAndSendsHome()
 {
     var c = new WorkspaceCoordinator();
@@ -217,8 +234,8 @@ static void TestCallGathersAndSendsHome()
     var place = new WindowBounds(5, 6, 700, 500);
     var preset = c.SavePreset("Job", [Group(PaneLayout.Columns(2), @"C:\Work\A", @"C:\Work\C"), new PresetItem { Directories = [@"C:\Work\Alone"], Bounds = place }]);
     var called = c.Call(preset, Somewhere, Somewhere);
-    AssertEqual(2, called.Windows.Count, "A group and a folder were called");
-    AssertEqual(called.Windows[0], wA.GroupId, "wA was taken from the old group");
+    AssertEqual(2, called.Count, "A group and a folder were called");
+    AssertEqual(called[0], wA.GroupId, "wA was taken from the old group");
     AssertTrue(wB.GroupId is null, "wB is left alone and therefore free");
     AssertEqual(bA, wA.DetachedBounds, "wA keeps its DetachedBounds");
     AssertEqual(place, wAlone.DetachedBounds, "The single folder came to its place");
@@ -227,15 +244,15 @@ static void TestCallGathersAndSendsHome()
 
     // Called again after a part was closed: the way home stays the first one.
     c.CloseWindow(c.Windows.Single(w => w.Directory.EndsWith('C')).Id);
-    called = c.Call(preset, Somewhere, Somewhere);
+    c.Call(preset, Somewhere, Somewhere);
 
-    c.TakeBack(called);
+    c.TakeBack(preset.Id);
     AssertEqual(3, c.Windows.Count, "C is closed again");
     AssertEqual(bA, wAlone.DetachedBounds, "The single folder is back in its place");
     AssertTrue(c.ActiveGroups is [var again] && again.Id == oldGroup.Id && again.MemberIds.SequenceEqual([wA.Id, wB.Id]), "The old group is whole again");
     AssertEqual(bG, c.ActiveGroups[0].GroupBounds, "In its old place");
     AssertEqual(PaneLayout.Rows(2).ToString(), c.ActiveGroups[0].Shape.ToString(), "And its old shape");
-    AssertTrue(c.FindCalled(preset.Id) is null, "Nothing is called any more");
+    AssertTrue(!c.IsCalled(preset.Id), "Nothing is called any more");
 }
 
 static void TestPaneLayout()
@@ -371,7 +388,7 @@ static void TestStorageRoundTripAndSanitize()
         group.Shape.SetSizes([3, 1]);
         var preset = c.SavePreset("DevPair", [Group(PaneLayout.Columns(2), @"C:\One", @"C:\Two")]);
         preset.Key = new Shortcut(3, 0x44);
-        c.NoteCalled(new WorkspaceSnapshot(c).WayBack(preset.Id, [group.Id]));
+        c.NoteRecorded(preset.Id, new WorkspaceSnapshot(c), [group.Id]);
 
         WorkspaceStorage.Save(c.ToPersistedState(), path);
         var loaded = WorkspaceStorage.Load(path);
@@ -384,7 +401,7 @@ static void TestStorageRoundTripAndSanitize()
         AssertEqual(b1, loaded.Windows[0].DetachedBounds, "DetachedBounds persisted");
         AssertEqual(group.Shape.ToString(), loaded.ActiveGroups[0].Shape.ToString(), "Shape persisted");
         AssertEqual(preset.Key, loaded.Presets!.Single().Key, "Preset and key persisted");
-        AssertEqual(group.Id, loaded.Called.Single().Windows.Single(), "The way home persisted");
+        AssertEqual(group.Id, loaded.Calls.Single().Windows.Single().Id, "The way home persisted");
 
         // Corrupt JSON must fall back cleanly instead of throwing.
         File.WriteAllText(path, "{ not valid json !!!");
@@ -418,15 +435,14 @@ static void TestSnapshot()
 
     // The first press already sends home what was just recorded.
     var preset = c.SavePreset("Work", changed.Select(w => w.Item).ToList());
-    c.NoteCalled(before.WayBack(preset.Id, changed.Select(w => w.Id)));
-    c.TakeBack(c.FindCalled(preset.Id)!);
+    c.NoteRecorded(preset.Id, before, changed.Select(w => w.Id));
+    c.TakeBack(preset.Id);
     AssertTrue(c.ActiveGroups.Count == 0 && c.Windows.Count == 3, "Bound folders are apart and the new one is closed");
     AssertEqual(home, first.DetachedBounds, "In the old place");
 
     c.HiddenTools.Add("RecordButton");
     AssertTrue(c.RenamePreset(preset.Id, " Render ") && !c.RenamePreset(preset.Id, "  "), "Renames, but not to nothing");
     AssertEqual("Render (2)", c.UnusedName("Render"), "A name that is still free");
-    c.NoteCalled(new CalledPreset { Groups = [null!, new FolderGroupState { MemberIds = null! }] });
     c.SavePreset("Empty", [new PresetItem { Directories = null! }, null!]);
 
     var path = Path.Combine(Path.GetTempPath(), $"fw_presets_{Guid.NewGuid():N}.json");
@@ -435,7 +451,6 @@ static void TestSnapshot()
         WorkspaceStorage.Save(c.ToPersistedState(), path);
         var loaded = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(path));
         AssertEqual(1, loaded.Presets.Count, "The preset without folders is dropped");
-        AssertEqual(0, loaded.ToPersistedState().Called.Sum(called => called.Groups.Count), "Damaged groups are dropped");
         AssertEqual("Render", loaded.Presets[0].Name, "Name persisted");
         AssertEqual(place, loaded.Presets[0].Items[1].Bounds, "Place persisted");
         AssertTrue(loaded.HiddenTools.Contains("RecordButton"), "Hidden buttons persisted");
@@ -930,19 +945,20 @@ static void TestCallReusesOpenGroup()
 
     // An independent duplicate of a member folder must not pull the open group apart.
     c.CreateWindow(@"C:\Work\A");
+    var before = Look(c);
 
     var shape = PaneLayout.Columns(2);
     shape.SetSizes([1, 3]);
     var called = c.Call(c.SavePreset("Pair", [Group(shape, @"C:\Work\B", @"C:\Work\A")]), Somewhere, Somewhere);
-    AssertTrue(c.ActiveGroups is [var only] && only == group && called.Windows is [var id] && id == group.Id, "Same group reused");
+    AssertTrue(c.ActiveGroups is [var only] && only == group && called is [var id] && id == group.Id, "Same group reused");
     AssertEqual(3, c.Windows.Count, "No window created");
     AssertEqual(bounds, group.GroupBounds, "A preset without a place leaves the group where it is");
     AssertTrue(group.MemberIds.SequenceEqual([b.Id, a.Id]), "The folders are in the order of the preset");
     AssertEqual(shape.ToString(), group.Shape.ToString(), "In its shape");
 
-    // They belong together anyway, so sending them home means apart.
-    c.TakeBack(called);
-    AssertEqual(0, c.ActiveGroups.Count, "Apart");
+    // They were together before, so they stay together, as they were.
+    c.TakeBack(c.Presets.Single().Id);
+    AssertEqual(before, Look(c), "Back in the old order, shape and place");
 }
 
 static void TestListReconciler()
@@ -1656,6 +1672,308 @@ static async Task TestSaveWhileFileIsHeldAsync()
 }
 
 /// <summary>Plain file work with a bin of its own; another program may write into the target while it copies.</summary>
+// "Send home": every folder goes back to where it was before a preset first used it. Moving, resizing and reshaping do
+// not count; binding or detaching by the user frees the folders it touches from the presets called at that moment.
+
+/// <summary>The workspace as the user sees it: groups with their folders, shape and place, and single folders.</summary>
+static string Look(WorkspaceCoordinator c)
+{
+    var groups = c.ActiveGroups.Select(g =>
+        $"[{string.Join(" ", g.MemberIds.Select(id => PathResolver.NameOf(c.FindWindow(id)!.Directory)))}] {g.Shape} {g.GroupBounds}");
+    var single = c.Windows.Where(w => w.GroupId is null).Select(w => $"{PathResolver.NameOf(w.Directory)} {w.DetachedBounds}");
+    return string.Join("\n", groups.Concat(single).Order(StringComparer.Ordinal));
+}
+
+/// <summary>Every folder a preset uses sits where the latest of them put it, with the others it put there.</summary>
+static void CheckPlacements(WorkspaceCoordinator c, string when)
+{
+    foreach (var window in c.Windows)
+    {
+        if (c.TopUseOf(window.Id) is not { } top)
+            continue;
+        var together = c.Windows.Where(w => c.TopUseOf(w.Id) is { } other && other.PresetId == top.PresetId && other.Item == top.Item).Select(w => w.Id).ToHashSet();
+        var shown = c.FoldersIn(window.GroupId ?? window.Id).ToHashSet();
+        AssertTrue(together.SetEquals(shown), $"{when}: {PathResolver.NameOf(window.Directory)} is not with the folders its preset put there");
+    }
+}
+
+static void TestReturnRestoresAGroupThatWasThere()
+{
+    var c = new WorkspaceCoordinator();
+    var (a, b) = (c.CreateWindow(@"C:\Work\A"), c.CreateWindow(@"C:\Work\B"));
+    var bounds = new WindowBounds(500, 300, 1000, 700);
+    var group = c.Attach([a.Id, b.Id], PaneLayout.Rows(2), bounds);
+    var before = Look(c);
+
+    var shape = PaneLayout.Columns(2);
+    shape.SetSizes([1, 3]);
+    var pair = c.SavePreset("Pair", [At(Group(shape, @"C:\Work\B", @"C:\Work\A"), new WindowBounds(10, 10, 800, 600))]);
+    c.Call(pair, Somewhere, Somewhere);
+    AssertTrue(c.ActiveGroups is [var only] && only.MemberIds.SequenceEqual([b.Id, a.Id]), "The preset has them in its order");
+    AssertEqual(shape.ToString(), c.ActiveGroups[0].Shape.ToString(), "In its shape");
+
+    c.TakeBack(pair.Id);
+    AssertEqual(before, Look(c), "The group is back as it was: order, shape and place");
+    AssertTrue(c.FindGroup(group.Id) is not null, "It is the same group");
+    AssertTrue(!c.IsCalled(pair.Id), "Nothing is called any more");
+}
+
+static void TestSharedFoldersInEveryOrder()
+{
+    var px = new WindowBounds(30, 30, 600, 400);
+    var presets = new Func<WorkspaceCoordinator, Preset>[]
+    {
+        c => c.SavePreset("P", [new PresetItem { Directories = [@"C:\Work\X"], Bounds = px }]),
+        c => c.SavePreset("Q", [At(Group(PaneLayout.Columns(2), @"C:\Work\X", @"C:\Work\Y"), new WindowBounds(100, 100, 1000, 600))]),
+        c => c.SavePreset("R", [At(Group(PaneLayout.Rows(2), @"C:\Work\Y", @"C:\Work\Z"), new WindowBounds(200, 150, 900, 700))])
+    };
+    var starts = new (string Name, Action<WorkspaceCoordinator> Arrange)[]
+    {
+        ("nothing open", _ => { }),
+        ("X and Y bound, Z alone", c =>
+        {
+            var (x, y) = (c.CreateWindow(@"C:\Work\X", new(1, 1, 500, 400)), c.CreateWindow(@"C:\Work\Y", new(2, 2, 500, 400)));
+            c.CreateWindow(@"C:\Work\Z", new(3, 3, 500, 400));
+            c.Attach([y.Id, x.Id], PaneLayout.Rows(2), new WindowBounds(50, 60, 1100, 800));
+        }),
+        ("X alone and minimised", c => c.CreateWindow(@"C:\Work\X", new(9, 9, 500, 400)))
+    };
+
+    int[][] orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    foreach (var (name, arrange) in starts)
+    {
+        foreach (var order in orders)
+        {
+            var c = new WorkspaceCoordinator();
+            arrange(c);
+            var minimised = name.Contains("minimised", StringComparison.Ordinal) ? c.Windows.Select(w => w.Id).ToHashSet() : [];
+            var before = Look(c);
+            var called = presets.Select(make => make(c)).ToList();
+            foreach (var preset in called)
+            {
+                c.Call(preset, Somewhere, Somewhere, minimised.Contains);
+                CheckPlacements(c, $"{name}: after calling {preset.Name}");
+            }
+
+            var closed = new List<Guid>();
+            var opened = 0;
+            c.WindowClosed += closed.Add;
+            c.WindowOpened += _ => opened++;
+            var minimiseAtTheEnd = new HashSet<Guid>();
+            foreach (var index in order)
+            {
+                var when = $"{name}, sent home in the order {string.Join("", order.Select(i => called[i].Name))}: after {called[index].Name}";
+                var stillUsed = c.Windows.Where(w => c.UsesOf(w.Id).Any(p => p != called[index].Id)).Select(w => w.Id).ToList();
+                var home = c.TakeBack(called[index].Id);
+                minimiseAtTheEnd.UnionWith(home.Minimise);
+                AssertTrue(!stillUsed.Exists(closed.Contains), $"{when}: a folder another preset uses was closed");
+                AssertTrue(stillUsed.TrueForAll(id => c.FindWindow(id) is not null), $"{when}: a folder another preset uses is gone");
+                AssertEqual(0, opened, $"{when}: nothing is opened when sending home");
+                CheckPlacements(c, when);
+            }
+
+            AssertEqual(before, Look(c), $"{name}, sent home in the order {string.Join("", order.Select(i => called[i].Name))}: as before");
+            AssertTrue(minimised.SetEquals(minimiseAtTheEnd), $"{name}: minimised again exactly what was minimised");
+        }
+    }
+}
+
+static void TestBindingInEitherDirectionKeepsTheUsersGroup()
+{
+    foreach (var callIntoC in new[] { false, true })
+    {
+        var c = new WorkspaceCoordinator();
+        var preset = c.SavePreset("AB", [Group(PaneLayout.Columns(2), @"C:\Work\A", @"C:\Work\B")]);
+        c.Call(preset, Somewhere, Somewhere);
+        var group = c.ActiveGroups[0];
+        var cWindow = c.CreateWindow(@"C:\Work\C");
+        var closed = new List<Guid>();
+        c.WindowClosed += closed.Add;
+        // Dragging C onto the group, or the group onto C: one bind that touches A and B.
+        var joined = callIntoC ? c.Join(group.Id, cWindow.Id, default, Somewhere) : c.Join(cWindow.Id, group.Id, default, Somewhere);
+        var look = Look(c);
+        AssertTrue(!c.IsCalled(preset.Id), $"Bound {(callIntoC ? "onto C" : "C onto it")}: the preset lets go of them");
+
+        c.TakeBack(preset.Id);
+        AssertEqual(0, closed.Count, "Nothing that the user bound is closed");
+        AssertEqual(look, Look(c), "The group the user made stays");
+        AssertEqual(3, joined.MemberIds.Count, "With all three");
+    }
+}
+
+static void TestUsersBindOutlivesThePresets()
+{
+    // P opens X, the user binds X with C, Q uses X: in either order X stays open and goes back to the user's group.
+    foreach (var pFirst in new[] { true, false })
+    {
+        var c = new WorkspaceCoordinator();
+        var p = c.SavePreset("P", [new PresetItem { Directories = [@"C:\Work\X"] }]);
+        var q = c.SavePreset("Q", [new PresetItem { Directories = [@"C:\Work\X"], Bounds = new WindowBounds(700, 50, 500, 400) }]);
+        c.Call(p, Somewhere, Somewhere);
+        var x = c.Windows.Single();
+        var cWindow = c.CreateWindow(@"C:\Work\C", new WindowBounds(5, 5, 400, 300));
+        c.Join(cWindow.Id, x.Id, new DropPlace(Side.Right), Somewhere);
+        var users = Look(c);
+        c.Call(q, Somewhere, Somewhere);
+        AssertTrue(x.GroupId is null, "Q takes X out to its own place");
+
+        var closed = new List<Guid>();
+        c.WindowClosed += closed.Add;
+        foreach (var preset in pFirst ? new[] { p, q } : [q, p])
+            c.TakeBack(preset.Id);
+        AssertEqual(0, closed.Count, $"{(pFirst ? "P first" : "Q first")}: X stays open");
+        AssertEqual(users, Look(c), $"{(pFirst ? "P first" : "Q first")}: back in the group the user made with C");
+    }
+}
+
+static void TestDetachingFreesBothSides()
+{
+    var c = new WorkspaceCoordinator();
+    var preset = c.SavePreset("ABC", [Group(PaneLayout.Auto(3), @"C:\Work\A", @"C:\Work\B", @"C:\Work\C")]);
+    c.Call(preset, Somewhere, Somewhere);
+    var cWindow = c.Windows.Single(w => w.Directory.EndsWith('C'));
+    var closed = new List<Guid>();
+    c.WindowClosed += closed.Add;
+    c.DetachMember(cWindow.Id);
+    var look = Look(c);
+    AssertTrue(!c.IsCalled(preset.Id), "Detaching C frees C and what stays of the group");
+    c.TakeBack(preset.Id);
+    AssertEqual(0, closed.Count, "Neither the detached folder nor the rest is closed");
+    AssertEqual(look, Look(c), "Nothing moves");
+}
+
+static void TestMovingAndReshapingStillGoHome()
+{
+    var c = new WorkspaceCoordinator();
+    var a = c.CreateWindow(@"C:\Work\A", new WindowBounds(1, 2, 300, 200));
+    var before = Look(c);
+    var preset = c.SavePreset("AB", [Group(PaneLayout.Columns(2), @"C:\Work\A", @"C:\Work\B")]);
+    c.Call(preset, Somewhere, Somewhere);
+    var group = c.ActiveGroups[0];
+    c.SetShape(group.Id, PaneLayout.Rows(2));
+    c.UpdateGroupBounds(group.Id, new WindowBounds(400, 400, 700, 500));
+    AssertTrue(c.IsCalled(preset.Id), "Reshaping and moving is using the preset");
+
+    c.TakeBack(preset.Id);
+    AssertEqual(before, Look(c), "B closes, A is back alone where it was");
+    AssertEqual(new WindowBounds(1, 2, 300, 200), a.DetachedBounds, "At its old place");
+}
+
+static void TestOldGroupWaitsForAllItsFolders()
+{
+    foreach (var pFirst in new[] { true, false })
+    {
+        var c = new WorkspaceCoordinator();
+        var (a, b) = (c.CreateWindow(@"C:\Work\A", new(1, 1, 400, 300)), c.CreateWindow(@"C:\Work\B", new(2, 2, 400, 300)));
+        var group = c.Attach([a.Id, b.Id], PaneLayout.Columns(2), new WindowBounds(10, 10, 900, 600));
+        var before = Look(c);
+        var p = c.SavePreset("P", [new PresetItem { Directories = [@"C:\Work\A"], Bounds = new(500, 500, 400, 300) }]);
+        var q = c.SavePreset("Q", [new PresetItem { Directories = [@"C:\Work\B"], Bounds = new(600, 600, 400, 300) }]);
+        c.Call(p, Somewhere, Somewhere);
+        c.Call(q, Somewhere, Somewhere);
+
+        var (first, second, freed) = pFirst ? (p, q, a) : (q, p, b);
+        c.TakeBack(first.Id);
+        AssertTrue(c.FindGroup(group.Id) is null, $"{first.Name} first: the old group waits for the other folder");
+        AssertTrue(freed.GroupId is null && freed.DetachedBounds == new WindowBounds(freed == a ? 1 : 2, freed == a ? 1 : 2, 400, 300), "The freed folder is at its own place meanwhile");
+        c.TakeBack(second.Id);
+        AssertEqual(before, Look(c), $"{first.Name} first: then the old group is whole again");
+        AssertTrue(c.FindGroup(group.Id) is not null, "The same group");
+    }
+
+    // What stayed of the old group was changed by the user: it is not put together again.
+    {
+        var c = new WorkspaceCoordinator();
+        var ids = new[] { "A", "B", "C" }.Select(n => c.CreateWindow($@"C:\Work\{n}").Id).ToList();
+        var group = c.Attach(ids, PaneLayout.Auto(3), new WindowBounds(10, 10, 900, 600));
+        var p = c.SavePreset("P", [new PresetItem { Directories = [@"C:\Work\A"], Bounds = new(500, 500, 400, 300) }]);
+        c.Call(p, Somewhere, Somewhere);
+        var d = c.CreateWindow(@"C:\Work\D");
+        c.Join(d.Id, group.Id, default, Somewhere);
+        c.TakeBack(p.Id);
+        AssertTrue(c.FindWindow(ids[0])!.GroupId is null, "A stays alone: its old group is another one now");
+        AssertEqual(3, c.FindGroup(group.Id)!.MemberIds.Count, "B, C and D stay as the user made them");
+    }
+}
+
+static void TestMinimisedWindowsAreMinimisedAgain()
+{
+    var c = new WorkspaceCoordinator();
+    var (a, b) = (c.CreateWindow(@"C:\Work\A"), c.CreateWindow(@"C:\Work\B"));
+    var group = c.Attach([a.Id, b.Id], PaneLayout.Columns(2), new WindowBounds(10, 10, 900, 600));
+    var alone = c.CreateWindow(@"C:\Work\Alone");
+    var minimised = new HashSet<Guid> { group.Id, alone.Id };
+    var preset = c.SavePreset("Two", [new PresetItem { Directories = [@"C:\Work\A"] }, new PresetItem { Directories = [@"C:\Work\Alone"] }]);
+    c.Call(preset, Somewhere, Somewhere, minimised.Contains);
+    var home = c.TakeBack(preset.Id);
+    AssertTrue(home.Minimise.ToHashSet().SetEquals(minimised), "The group window and the folder window are minimised again");
+}
+
+static void TestCallsSurviveARestart() => WithTempDirectory(root =>
+{
+    var c = new WorkspaceCoordinator();
+    c.CreateWindow(@"C:\Work\X", new WindowBounds(1, 1, 400, 300));
+    var before = Look(c);
+    var p = c.SavePreset("P", [Group(PaneLayout.Columns(2), @"C:\Work\X", @"C:\Work\Y")]);
+    var q = c.SavePreset("Q", [new PresetItem { Directories = [@"C:\Work\Y"], Bounds = new(800, 10, 400, 300) }]);
+    c.Call(p, Somewhere, Somewhere);
+    c.Call(q, Somewhere, Somewhere);
+    var file = Path.Combine(root, "state.json");
+    WorkspaceStorage.Save(c.ToPersistedState(), file);
+
+    var again = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(file));
+    AssertTrue(again.IsCalled(p.Id) && again.IsCalled(q.Id), "Both are still called after a restart");
+    again.TakeBack(p.Id);
+    AssertEqual(1, again.Windows.Count(w => w.Directory.EndsWith('Y')), "Y stays for Q");
+    again.TakeBack(q.Id);
+    AssertEqual(before, Look(again), "And all goes home as before the restart");
+});
+
+static void TestOldCallsAreLetGo() => WithTempDirectory(root =>
+{
+    // As 0.4.1 saved it.
+    var (window, preset) = (Guid.NewGuid(), Guid.NewGuid());
+    var file = Path.Combine(root, "state.json");
+    File.WriteAllText(file, $$"""
+        {
+          "Windows": [{ "Id": "{{window}}", "Directory": "C:\\Work\\X", "DetachedBounds": { "X": 1, "Y": 1, "Width": 400, "Height": 300 } }],
+          "Presets": [{ "Id": "{{preset}}", "Name": "Old", "Items": [{ "Directories": ["C:\\Work\\X"] }] }],
+          "Called": [{ "PresetId": "{{preset}}", "Windows": ["{{window}}"], "Opened": ["{{window}}"], "Homes": {}, "Groups": [], "Minimised": [] }]
+        }
+        """);
+    var c = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(file));
+    AssertTrue(!c.IsCalled(preset), "A call of an older version cannot be sent home exactly, so it is not called any more");
+    AssertTrue(c.LetGo is ["Old"], "and the user is told which one");
+    AssertEqual(1, c.Windows.Count, "Its folders stay open");
+    WorkspaceStorage.Save(c.ToPersistedState(), file);
+    AssertTrue(!File.ReadAllText(file).Contains("\"Called\"", StringComparison.Ordinal), "and it is not saved again");
+    AssertEqual(0, WorkspaceCoordinator.FromState(WorkspaceStorage.Load(file)).LetGo.Count, "so it is told only once");
+
+    // Damaged calls must neither crash nor be kept.
+    File.WriteAllText(file, $$"""
+        { "Windows": [{ "Id": "{{window}}", "Directory": "C:\\Work\\X" }], "Presets": [{ "Id": "{{preset}}", "Name": "P", "Items": [{ "Directories": ["C:\\Work\\X"] }] }],
+          "Calls": [null, { "PresetId": "{{preset}}", "Windows": [null, { "Folders": null }, { "Id": "{{window}}", "Folders": ["{{window}}", "{{Guid.NewGuid()}}"], "Shape": null, "Name": null }] }],
+          "Homes": [null, { "Folder": "{{Guid.NewGuid()}}" }], "HomeGroups": [null, { "Group": null }, { "Group": { "MemberIds": null } }] }
+        """);
+    var damaged = WorkspaceCoordinator.FromState(WorkspaceStorage.Load(file));
+    AssertTrue(damaged.IsCalled(preset) && damaged.UsesOf(window).Count == 1, "What is whole stays");
+    damaged.TakeBack(preset);
+    AssertEqual(1, damaged.Windows.Count, "A folder without a home stays where it is");
+});
+
+static void TestSendingHomeWithoutACall()
+{
+    var c = new WorkspaceCoordinator();
+    var (a, b) = (c.CreateWindow(@"C:\Work\A"), c.CreateWindow(@"C:\Work\B"));
+    c.Attach([a.Id, b.Id], PaneLayout.Columns(2), new WindowBounds(10, 10, 900, 600));
+    var look = Look(c);
+    var preset = c.SavePreset("By hand", [Group(PaneLayout.Columns(2), @"C:\Work\A", @"C:\Work\B")]);
+    AssertTrue(c.FindShown(preset) is not null && !c.IsCalled(preset.Id), "Arranged by hand, saved, not called");
+    var home = c.TakeBack(preset.Id);
+    AssertEqual(look, Look(c), "With nothing called there is nowhere to go: nothing is taken apart");
+    AssertTrue(!home.Changed, "and it says so");
+}
+
 sealed class TestShell(string bin) : IFileShell
 {
     private readonly PlainFileShell _plain = new(paths =>

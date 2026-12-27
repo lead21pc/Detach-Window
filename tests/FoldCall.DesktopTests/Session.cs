@@ -42,7 +42,7 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
     {
         var preset = Host.Workspace.SavePreset("Gathered", [new PresetItem { Directories = directories.ToList(), Shape = shape }]);
         Host.Press(preset.Id);
-        var id = Host.Workspace.FindCalled(preset.Id)!.Windows[0];
+        var id = Host.Workspace.ShownBy(preset.Id)[0];
         Host.DeletePreset(preset.Id);
         await SettleAsync();
         return Host.Windows.OfType<GroupWindow>().Single(w => w.Id == id);

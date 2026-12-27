@@ -48,8 +48,13 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 ### Presets
 
 - Recorded arrangements, saved groups and saved folders are all a `Preset`. It stores the result (folders, shape, places), never the clicks. A key belongs to a preset.
-- Calling reuses open windows (`Reuse & Gather`), keeping `DetachedBounds`. `CalledPreset` remembers the way home: what was opened closes, the rest returns to its place, its group and its minimised state.
-- Pressed while its folders are in use, a preset sends them home and the focus returns to the program used before (Windows only). While they are covered, it only brings them to the front as they are. The first press after recording or saving sends home.
+- Calling reuses open windows (`Reuse & Gather`), keeping `DetachedBounds`. One meaning of sending home, in `WorkspaceCoordinator.TakeBack`, proven by the core tests "Presets sharing folders ..." and the ones after it:
+  - Every called preset is a layer on the folders it uses (`CalledPreset`, `CalledWindow`); a folder sits where the latest of them put it. Sending one home takes its layer away: the folder goes to the preset below, stays put if this one was not on top, and with no layer left goes home.
+  - Home (`FolderHome`) is noted when the first preset starts using a folder and kept until it is home again: a later call never moves it. A call that opened the folder closes it; a group a call took folders from (`HomeGroup`) is bound again exactly, with its id, once all of it is free, never in part.
+  - Moving, resizing and reshaping a called window do not stay. Binding or detaching by the user (`Attach`, `Join`, `DetachMember`, `DetachGroup`) frees the folders on both sides, the rest of a group included, from the presets called then, and forgets their homes (`Forget`). Internal changes use `Bind`, `Detach`, `Dissolve`, `Close`, which do not.
+  - Folder and group windows minimised before the call are minimised again (`SentHome.Minimise`). Sending home never opens a window; `WindowOpened` and `WindowClosed` let tests see that.
+  - Calls saved before 0.4.2 (`OldCall`) cannot be sent home exactly; they are let go once, with a note (`LetGo`), and nothing moves.
+- Pressed while its folders are in use, a preset sends them home and the focus returns to the program used before (Windows only). While they are covered, it only brings them to the front as they are. The first press after recording sends home what was recorded; a preset saved from a window has that window as its home, so pressing it there only steps aside.
 - `Shortcut.Judge` decides whether a key is fine, doubtful (the user must insist) or impossible. Windows refuses only keys that another program has registered, never those that programs use by themselves, such as Ctrl+C.
 - Settings of versions before 0.3 are converted by `OldSettings`, once.
 
@@ -103,6 +108,6 @@ Expected ignored paths include:
 1. Independent `FolderWindow` creation and `DetachedBounds` tracking.
 2. `Attach` preserves every member's `DetachedBounds` and hosts all panes in one `FolderGroupWindow`.
 3. `DetachMember` and `DetachGroup` restore exact pre-attach `DetachedBounds` (and dissolve when `< 2` remain).
-4. `SummonDirectory` and `Call` reuse open windows, and `TakeBack` restores every place and group.
+4. `SummonDirectory` and `Call` reuse open windows, and `TakeBack` follows the layers of the presets that share folders and restores every place and group.
 5. `PaneLayout` without holes, and atomic JSON state persistence/recovery including the conversion of old settings.
 6. Async directory enumeration, filtering/sorting, copy/move/rename/new-folder/cycle-guard, and debounced watching.

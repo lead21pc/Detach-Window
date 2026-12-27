@@ -250,13 +250,20 @@ public static class WorkspaceStorage
         state.ActiveGroups ??= new();
         state.Presets = SanitizePresets(state.Presets ?? new());
         state.HiddenTools ??= new();
-        state.Called = (state.Called ?? new())
-            .Where(c => c is { Windows: not null, Opened: not null, Homes: not null, Groups: not null, Minimised: not null })
-            .ToList();
-        foreach (var called in state.Called)
-            called.Groups.RemoveAll(g => g?.MemberIds is null);
-        foreach (var group in state.Called.SelectMany(c => c.Groups))
-            group.Shape = PaneLayout.For(group.MemberIds.Count, group.Shape);
+        state.Called = state.Called?.Where(c => c is not null).ToList();
+        state.Calls = (state.Calls ?? new()).Where(c => c?.Windows is not null).ToList();
+        foreach (var call in state.Calls)
+            call.Windows.RemoveAll(w => w?.Folders is null);
+        foreach (var window in state.Calls.SelectMany(c => c.Windows))
+        {
+            window.Shape = PaneLayout.For(window.Folders.Count, window.Shape);
+            window.Name ??= "";
+        }
+
+        state.Homes = (state.Homes ?? new()).Where(h => h is not null).ToList();
+        state.HomeGroups = (state.HomeGroups ?? new()).Where(h => h?.Group?.MemberIds is not null).ToList();
+        foreach (var home in state.HomeGroups)
+            home.Group.Shape = PaneLayout.For(home.Group.MemberIds.Count, home.Group.Shape);
 
         var validWindows = state.Windows
             .Where(w => w is not null && w.Id != Guid.Empty && !string.IsNullOrWhiteSpace(w.Directory))
