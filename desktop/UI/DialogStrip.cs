@@ -180,7 +180,14 @@ internal sealed class DialogStrip : Window
         };
         ToolTip.SetTip(button, tip);
         Avalonia.Automation.AutomationProperties.SetName(button, PathResolver.NameOf(folder));
-        button.Click += (_, _) => SendDialogTo(folder);
+        button.Click += (_, _) =>
+        {
+            var dialog = Dialog;
+            SendDialogTo(folder);
+            // Should the strip have got the keyboard all the same, it goes straight back.
+            if (dialog != IntPtr.Zero && FoldCall.Platform.Foreground.Current == TryGetPlatformHandle()?.Handle)
+                FoldCall.Platform.Foreground.TryReturnTo(dialog);
+        };
         return button;
     }
 
