@@ -83,6 +83,7 @@ public sealed class AppSession : IDisposable
     {
         var info = new ProcessStartInfo(_exe) { UseShellExecute = false, WorkingDirectory = workingDirectory ?? Root };
         info.Environment[DataDirectoryVariable] = ProfileDirectory;
+        info.Environment["FOLDCALL_TRACE"] = TracePath;
         foreach (var arg in args)
             info.ArgumentList.Add(arg);
         return Process.Start(info)!;
@@ -113,6 +114,8 @@ public sealed class AppSession : IDisposable
         return WaitForWindow(Path.GetFileName(directory));
     }
 
+    private string TracePath => Path.Combine(ProfileDirectory, "trace.log");
+
     public string Describe()
     {
         if (_process is null)
@@ -121,6 +124,8 @@ public sealed class AppSession : IDisposable
             return $"(app exited with code 0x{_process.ExitCode:X8})";
 
         var text = new StringBuilder();
+        if (File.Exists(TracePath))
+            text.AppendLine("Trace of the app:").AppendLine(File.ReadAllText(TracePath).TrimEnd());
         foreach (var hwnd in Windows())
         {
             text.AppendLine($"Window '{Native.Title(hwnd)}' {Native.GetBounds(hwnd)}");

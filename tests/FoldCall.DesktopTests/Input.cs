@@ -115,6 +115,7 @@ internal static partial class Input
         Key.Up => new("Up", 0x26, 126),
         Key.Left => new("Left", 0x25, 123),
         Key.Z => new("z", 0x5A, 6),
+        Key.T => new("t", 0x54, 17),
         Key.C => new("c", 0x43, 8),
         Key.F => new("f", 0x46, 3),
         Key.N => new("n", 0x4E, 45),

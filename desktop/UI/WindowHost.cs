@@ -37,6 +37,8 @@ public sealed class WindowHost
         {
             _winEHook = new WinEHookHost();
             _winEHook.WinEPressed += (_, _) => Dispatcher.UIThread.Post(OnWinEPressed);
+            // Made now, so that the first call of a folder does not wait for Windows to make it.
+            _ = VirtualDesktops.IsAvailable;
             _dialogStrip = new DialogStrip(this);
             _dialogStrip.SetEnabled(coordinator.HelpFileDialogs);
         }
@@ -128,6 +130,34 @@ public sealed class WindowHost
         var existing = await Task.Run(() => ResolveInitialDirectory(directory));
         if (!_exiting)
             OpenFolder(existing);
+    }
+
+    // Folders the user closed, the latest last, for Ctrl+Shift+T. Not kept after the app ends.
+    private readonly List<(string Directory, WindowBounds Bounds)> _closed = new();
+
+    private void RememberClosed(Guid windowId)
+    {
+        if (_exiting || _coordinator.FindWindow(windowId) is not { } window)
+            return;
+        _closed.Add((window.Directory, window.DetachedBounds));
+        if (_closed.Count > 20)
+            _closed.RemoveAt(0);
+    }
+
+    /// <summary>Opens the folder closed last, where it was, as Ctrl+Shift+T does in a browser. False when there is none.</summary>
+    public async Task<bool> ReopenClosedAsync()
+    {
+        while (_closed.Count > 0)
+        {
+            var (directory, bounds) = _closed[^1];
+            _closed.RemoveAt(_closed.Count - 1);
+            if (!await Task.Run(() => PathResolver.IsThisPc(directory) || Directory.Exists(directory)) || _exiting)
+                continue;
+            OpenFolder(directory, bounds);
+            return true;
+        }
+
+        return false;
     }
 
     private void OpenFolder(string directory, WindowBounds? bounds = null)
@@ -241,6 +271,7 @@ public sealed class WindowHost
 
     public void ClosePane(Guid windowId)
     {
+        RememberClosed(windowId);
         _coordinator.CloseWindow(windowId);
         Sync();
         SaveState();
@@ -449,6 +480,7 @@ public sealed class WindowHost
     public void OnFolderWindowClosedByUser(FolderWindow window)
     {
         _windows.Remove(window.Id);
+        RememberClosed(window.Id);
         _coordinator.CloseWindow(window.Id);
         AfterClosedByUser();
     }
@@ -458,7 +490,10 @@ public sealed class WindowHost
         _windows.Remove(window.Id);
         window.ReleasePanes();
         foreach (var member in _coordinator.FoldersIn(window.Id).ToList())
+        {
+            RememberClosed(member);
             _coordinator.CloseWindow(member);
+        }
         AfterClosedByUser();
     }
 
@@ -562,10 +597,11 @@ public sealed class WindowHost
         if (!_windows.TryGetValue(id, out var window))
             return;
 
-        // On another virtual desktop it would take the user there: it comes to the user instead.
-        if (OperatingSystem.IsWindows() && window.IsVisible)
-            VirtualDesktops.BringHere(window.Handle, WindowOnUsersDesktop());
         window.ShowAt(_coordinator.FindGroup(id)?.GroupBounds ?? _coordinator.FindWindow(id)!.DetachedBounds);
+        // On another virtual desktop it would take the user there: it comes to the user instead. After the place is
+        // set, because Windows may take a moment to answer, and the user may already be moving the window.
+        if (OperatingSystem.IsWindows())
+            VirtualDesktops.BringHere(window.Handle, WindowOnUsersDesktop());
         window.Activate();
         if (OperatingSystem.IsWindows())
             ShellInterop.BringWindowToFront(window.Handle);

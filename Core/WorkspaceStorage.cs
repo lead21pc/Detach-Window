@@ -24,7 +24,30 @@ public static class WorkspaceStorage
     public const string DataDirectoryVariable = "FOLDCALL_DATA_DIR";
 
     public static string? DataDirectoryOverride =>
-        Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : null;
+        Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : PortableDirectory();
+
+    /// <summary>The name of the file that, next to the app, makes it keep everything beside itself, as on a USB stick.</summary>
+    public const string PortableMarker = "portable";
+
+    /// <summary>
+    /// The "data" folder next to the app when a file named <see cref="PortableMarker"/> (with or without an extension
+    /// such as .txt) is there too, as Notepad++ does with its own file. Then nothing is written to the user's profile.
+    /// </summary>
+    public static string? PortableDirectory(string? appDirectory = null)
+    {
+        appDirectory ??= AppContext.BaseDirectory;
+        try
+        {
+            return Directory.EnumerateFiles(appDirectory, PortableMarker + "*")
+                .Any(f => Path.GetFileNameWithoutExtension(f).Equals(PortableMarker, StringComparison.OrdinalIgnoreCase))
+                ? Path.Combine(appDirectory, "data")
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     public static string DefaultStatePath => Path.Combine(
         DataDirectoryOverride ?? Path.Combine(

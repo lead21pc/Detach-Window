@@ -99,6 +99,8 @@ internal sealed class DialogStrip : Window
 
     private void OnForeground(IntPtr window)
     {
+        if (TraceLog.IsOn)
+            TraceLog.Line($"strip: in front {window:X} dialog box {FileDialogs.IsDialogBox(window)}, file dialog {FileDialogs.IsFileDialog(window)}");
         if (window == IntPtr.Zero || window == TryGetPlatformHandle()?.Handle)
             return;
         _maybe = IntPtr.Zero;
@@ -152,6 +154,8 @@ internal sealed class DialogStrip : Window
 
     private void Fill()
     {
+        if (TraceLog.IsOn)
+            TraceLog.Line($"strip: folders {string.Join(" | ", _host.ShownFolders())}; presets {_host.Presets.Count}");
         _buttons.Children.Clear();
         foreach (var folder in _host.ShownFolders().Take(8))
             _buttons.Children.Add(Button(PathResolver.NameOf(folder), folder, folder));
@@ -194,7 +198,10 @@ internal sealed class DialogStrip : Window
         }
 
         if (!IsVisible)
+        {
+            TraceLog.Line($"strip: shown under {r}");
             Show();
+        }
         var height = (int)Math.Ceiling(Bounds.Height * DesktopScaling);
         var screen = Screens.ScreenFromPoint(new PixelPoint(r.Left, r.Top));
         var bottom = screen?.WorkingArea.Bottom ?? int.MaxValue;

@@ -46,6 +46,7 @@ internal static class Tests
         ("This PC lists the drives, and Up from a drive goes there", ThisPc),
         ("Alt and the arrows, and Ctrl+L, move around as in Explorer", ExplorerKeys),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
+        ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
@@ -644,6 +645,25 @@ internal static class Tests
         await ClickRowAsync(left, "one.txt");
         await Input.PressAsync(Key.D3, KeyModifiers.Alt);
         await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "StatusText" && (t.Text ?? "").Contains("no pane 3", StringComparison.Ordinal)), "the answer that there is no pane 3");
+    }
+
+    private static async Task ReopenClosed(Session app)
+    {
+        var keep = await app.OpenAsync(app.Folder("reopen/keep"), 60, 60);
+        var gone = app.Folder("reopen/gone");
+        var closing = await app.OpenAsync(gone, 420, 140);
+        var place = closing.ReadBounds();
+        closing.Close();
+        await WaitAsync(() => app.Folders.All(w => DirectoryOf(w.Pane) != gone), "the window to close");
+
+        keep.Activate();
+        await WaitAsync(() => keep.IsActive, "the other window");
+        await Input.ClickAsync(CenterOf(List(keep.Pane)));
+        await Input.PressAsync(Key.T, Command | KeyModifiers.Shift);
+        await WaitAsync(() => app.Folders.Any(w => DirectoryOf(w.Pane) == gone), "the closed folder to come back");
+        var back = app.Folders.Single(w => DirectoryOf(w.Pane) == gone);
+        await SettleAsync();
+        Check(back.ReadBounds() == place, $"It came back at {back.ReadBounds()}, not at {place}.");
     }
 
     private static async Task TilesAreVirtual(Session app)

@@ -73,6 +73,10 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - Drops are copied or moved by the app itself, which always answers "copied" to the source, so no other program deletes a file that failed to arrive.
 - On Windows, copy and move go through `SHFileOperation` (`FileWork`, on its own STA thread), so the user gets Windows' progress window and its question about taken names.
 - Every copy, move, rename, new folder and delete is pushed to `WindowHost.History`; Ctrl+Z takes back the latest one in any window. Undo touches only what the step made: never a file it replaced.
+- The only thing done in another program is in its Open or Save dialog, on a click or a preset key: the folder is typed into its file name box, Open is pressed, and the name that was there is put back (`FileDialogs`, `DialogStrip`). The strip never takes the keyboard (`WS_EX_NOACTIVATE`).
+- Virtual desktops go only through the documented `IVirtualDesktopManager`: a called window of the app is moved to the desktop the user is on before it is shown. Never make, switch or name desktops.
+- Ctrl+Shift+T reopens folders closed by the user in this run, latest first, at their place. Closing by a preset going home does not count.
+- A file named `portable` next to the app moves all data to `data` beside it (`WorkspaceStorage.PortableDirectory`).
 - `PathResolver.ThisPc` lists the drives. It is above every drive on Windows, and nothing can be pasted or dropped there.
 
 ## Generated files
