@@ -108,6 +108,7 @@ internal static partial class Input
     {
         Key.A => new("a", 0x41, 0),
         Key.C => new("c", 0x43, 8),
+        Key.F => new("f", 0x46, 3),
         Key.N => new("n", 0x4E, 45),
         Key.V => new("v", 0x56, 9),
         Key.X => new("x", 0x58, 7),
