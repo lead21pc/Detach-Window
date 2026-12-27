@@ -49,7 +49,7 @@ Then right click the preset and press the keys you want for it. They work from a
 | They are there, but covered | they come to the front, just as you left them |
 | You are working in them | they go home, and you are back in the program you came from |
 
-Going home means what it says. What the preset opened is closed. What was open before returns to its old place, even into the group it was taken from.
+Going home means what it says. What the preset opened is closed. What was open before returns to its old place, even into the group it was taken from. Two presets can share a folder: it stays with the one you called last, and goes home only when neither needs it. Bind or detach a folder yourself, and it is yours: no preset moves it again.
 
 FoldCall tells you when Windows or another program already uses those keys, and warns you before you take away something you need, like `Ctrl+C`.
 

@@ -11,6 +11,9 @@ public sealed class OverflowPanel : Panel
 {
     private const double ShortestTitle = 48;
 
+    public Button? MoreButton { get; set; }
+    public int HiddenCount { get; private set; }
+
     protected override Size MeasureOverride(Size available)
     {
         var unlimited = new Size(double.PositiveInfinity, available.Height);
@@ -18,7 +21,8 @@ public sealed class OverflowPanel : Panel
         foreach (var button in Children.Skip(1))
         {
             button.Measure(unlimited);
-            buttons += button.DesiredSize.Width;
+            if (button != MoreButton)
+                buttons += button.DesiredSize.Width;
             height = Math.Max(height, button.DesiredSize.Height);
         }
 
@@ -31,16 +35,38 @@ public sealed class OverflowPanel : Panel
 
     protected override Size ArrangeOverride(Size final)
     {
-        double x = 0;
-        var full = false;
-        foreach (var child in Children)
+        if (Children.Count == 0)
+            return final;
+
+        var title = Children[0];
+        var buttons = Children.Skip(1).Where(child => child != MoreButton);
+        var width = final.Width;
+        var overflow = title.DesiredSize.Width + buttons.Sum(b => b.DesiredSize.Width) > width;
+        if (overflow && MoreButton != null)
+            width -= MoreButton.DesiredSize.Width;
+
+        var x = Math.Clamp(width, 0, title.DesiredSize.Width);
+        title.Arrange(new Rect(0, 0, x, final.Height));
+        HiddenCount = 0;
+        foreach (var button in buttons)
         {
-            full |= child != Children[0] && x + child.DesiredSize.Width > final.Width + 0.5;
-            child.Arrange(full ? default : new Rect(x, 0, child.DesiredSize.Width, final.Height));
-            child.Opacity = full ? 0 : 1;
-            x += child.DesiredSize.Width;
+            var fits = HiddenCount == 0 && x + button.DesiredSize.Width <= width;
+            Place(button, fits);
+            if (!fits)
+                HiddenCount++;
         }
 
+        if (MoreButton != null)
+            Place(MoreButton, HiddenCount > 0);
         return final;
+
+        void Place(Control button, bool show)
+        {
+            button.Arrange(show ? new Rect(x, 0, button.DesiredSize.Width, final.Height) : default);
+            button.Opacity = show ? 1 : 0;
+            button.IsHitTestVisible = show;
+            if (show)
+                x += button.DesiredSize.Width;
+        }
     }
 }

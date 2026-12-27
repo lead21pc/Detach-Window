@@ -91,8 +91,23 @@ public sealed class WindowHost
                 pane.ReportError(FileOperationService.SummarizeErrors(inactive), Tr("Some preset keys do not work now"));
         }
 
+        TellLetGo();
         if (_coordinator.InterceptWinE)
             _winEHook?.TrySetEnabled(true, out _);
+    }
+
+    private bool _toldLetGo;
+
+    /// <summary>Once, as soon as a window shows: presets that an older version called are no longer called.</summary>
+    private void TellLetGo()
+    {
+        if (_toldLetGo || _coordinator.LetGo.Count == 0 || _panes.Count == 0)
+            return;
+        _toldLetGo = true;
+        var text = string.Join(Environment.NewLine, _coordinator.LetGo.Select(name =>
+            Tr("'{0}' was called by an older version and cannot be sent home exactly; its folders stay where they are.", name)));
+        foreach (var pane in _panes.Values)
+            pane.ReportError(text, Tr("Presets let go"));
     }
 
     /// <summary>Another start of the app handed its folder over. Called on the pipe's thread.</summary>
@@ -127,6 +142,7 @@ public sealed class WindowHost
 
         if (_coordinator.Wake())
             Sync();
+        TellLetGo();
         if (MainWindow is { } window)
             Summon(window.Id);
         else
@@ -182,6 +198,7 @@ public sealed class WindowHost
             Sync();
         var window = _coordinator.SummonDirectory(directory, DefaultFolderBounds);
         Sync();
+        TellLetGo();
         Summon(window.GroupId ?? window.Id);
         SaveState();
     }
@@ -294,13 +311,12 @@ public sealed class WindowHost
 
     // Presets
 
-    /// <summary>Saves what this window shows. Pressing the new preset right away sends its folders home.</summary>
+    /// <summary>Saves what this window shows. This is where its folders live, so sending it home leaves them here.</summary>
     public Preset SavePreset(GlassWindow window, string name)
     {
         var group = _coordinator.FindGroup(window.Id);
         var directories = _coordinator.FoldersIn(window.Id).Select(id => _coordinator.FindWindow(id)!.Directory).ToList();
         var preset = _coordinator.SavePreset(name, [new PresetItem { Directories = directories, Shape = group?.Shape.Clone() ?? new() }]);
-        _coordinator.NoteCalled(new CalledPreset { PresetId = preset.Id, Windows = [window.Id] });
         if (group is not null)
         {
             group.Name = preset.Name;
@@ -322,7 +338,7 @@ public sealed class WindowHost
 
         if (_recording is null)
         {
-            _recording = new WorkspaceSnapshot(_coordinator);
+            _recording = new WorkspaceSnapshot(_coordinator, IsMinimised);
             window.SetStatus(Tr("Recording: open, bind and arrange folders, then press the button again."));
         }
         else
@@ -336,7 +352,7 @@ public sealed class WindowHost
             {
                 var name = _coordinator.UnusedName(Preset.SuggestName(changed.SelectMany(w => w.Item.Directories)));
                 var preset = _coordinator.SavePreset(name, changed.Select(w => w.Item).ToList());
-                _coordinator.NoteCalled(_recording.WayBack(preset.Id, changed.Select(w => w.Id)));
+                _coordinator.NoteRecorded(preset.Id, _recording, changed.Select(w => w.Id));
                 SaveState();
                 window.SetStatus(Tr("'{0}' is now on the title bar. Press it to send these folders home, and again to call them.", name));
             }
@@ -348,7 +364,9 @@ public sealed class WindowHost
     }
 
     /// <summary>Whether what this preset called is on screen now.</summary>
-    public bool IsCalled(Guid presetId) => _coordinator.FindCalled(presetId) is not null;
+    public bool IsCalled(Guid presetId) => _coordinator.IsCalled(presetId);
+
+    private bool IsMinimised(Guid id) => _windows.TryGetValue(id, out var window) && window.WindowState == WindowState.Minimized;
 
     /// <summary>
     /// Calls the folders of a preset. Pressed while one of them is in use, it sends them home instead.
@@ -362,17 +380,18 @@ public sealed class WindowHost
         foreach (var window in _windows.Values)
             window.RecordBoundsNow();
 
-        var called = _coordinator.FindCalled(presetId);
+        var called = _coordinator.IsCalled(presetId);
         // The user may have arranged the same folders by hand, which counts as well.
         var shown = _coordinator.FindShown(preset);
-        if (from is { } id && (called?.Windows ?? shown ?? []).Contains(id))
+        var windows = called ? _coordinator.ShownBy(presetId) : shown ?? [];
+        if (from is { } id && windows.Contains(id))
         {
-            SendHome(called ?? new CalledPreset { PresetId = presetId, Windows = shown!.ToList() });
+            SendHome(presetId, windows);
         }
         else
         {
             var foreground = Foreground.Current;
-            if (called is not null && shown is not null)
+            if (called && shown is not null)
                 shown.ToList().ForEach(Summon); // Only covered by something else: leave the arrangement alone.
             else
                 Call(preset);
@@ -385,36 +404,35 @@ public sealed class WindowHost
 
     private void Call(Preset preset)
     {
-        var minimised = _windows.Values.OfType<FolderWindow>().Where(w => w.WindowState == WindowState.Minimized).Select(w => w.Id).ToList();
-        var again = _coordinator.FindCalled(preset.Id) is not null;
-        var called = _coordinator.Call(preset, DefaultFolderBounds, () => DefaultGroupBounds(null));
-        if (!again)
-            called.Minimised = minimised.Where(called.Homes.ContainsKey).ToList();
+        var windows = _coordinator.Call(preset, DefaultFolderBounds, () => DefaultGroupBounds(null), IsMinimised);
         Sync();
-        called.Windows.ForEach(Summon);
+        foreach (var id in windows)
+            Summon(id);
     }
 
-    private void SendHome(CalledPreset called)
+    /// <param name="windows">The windows that show the preset now.</param>
+    private void SendHome(Guid presetId, IReadOnlyList<Guid> windows)
     {
-        var places = _coordinator.Windows.ToDictionary(w => w.Id, w => (w.DetachedBounds, w.GroupId));
-        _coordinator.TakeBack(called);
+        var folders = windows.SelectMany(_coordinator.FoldersIn).ToList();
+        var home = _coordinator.TakeBack(presetId);
         Sync();
-        var changed = _coordinator.Windows.Count != places.Count || _coordinator.Windows.Any(w => places[w.Id] != (w.DetachedBounds, w.GroupId));
 
-        var home = called.Windows.Concat(called.Homes.Keys).Where(_windows.ContainsKey).Distinct().ToList();
-        foreach (var id in home)
+        // Where its folders are now, and the windows that were minimised before it was called.
+        var shown = folders.Select(_coordinator.FindWindow).OfType<FolderWindowState>().Select(w => w.GroupId ?? w.Id)
+            .Concat(home.Minimise).Where(_windows.ContainsKey).Distinct().ToList();
+        foreach (var id in shown)
         {
-            if (called.Minimised.Contains(id))
+            if (home.Minimise.Contains(id))
                 _windows[id].WindowState = WindowState.Minimized;
-            else if (changed)
+            else if (home.Changed)
                 Summon(id);
         }
 
-        _calledFrom.Remove(called.PresetId, out var from);
-        if (Foreground.TryReturnTo(from) || changed)
+        _calledFrom.Remove(presetId, out var from);
+        if (Foreground.TryReturnTo(from) || home.Changed)
             return;
         // Nothing to close and nothing to move: these folders were already where they belong, so just step aside.
-        foreach (var id in home)
+        foreach (var id in shown)
             _windows[id].WindowState = WindowState.Minimized;
     }
 

@@ -32,33 +32,75 @@ public sealed class PresetItem
     public WindowBounds Bounds { get; set; }
 }
 
-/// <summary>What calling a preset changed, which is what sending it home takes back.</summary>
+/// <summary>
+/// One call of a preset: where it put its folders. A folder used by several presets sits where the latest of them put it;
+/// see <see cref="WorkspaceCoordinator.TakeBack"/>.
+/// </summary>
 public sealed class CalledPreset
 {
     public Guid PresetId { get; set; }
-
-    /// <summary>The folder windows and groups that it called.</summary>
-    public List<Guid> Windows { get; set; } = new();
-
-    /// <summary>Folders that were not open before.</summary>
-    public List<Guid> Opened { get; set; } = new();
-
-    /// <summary>Where the folders were that were open before.</summary>
-    public Dictionary<Guid, WindowBounds> Homes { get; set; } = new();
-
-    /// <summary>Groups that had to give folders away.</summary>
-    public List<FolderGroupState> Groups { get; set; } = new();
-
-    /// <summary>Folder windows that were minimised.</summary>
-    public List<Guid> Minimised { get; set; } = new();
+    public List<CalledWindow> Windows { get; set; } = new();
 }
 
-/// <summary>Notes how the workspace looks, and later tells what has changed since.</summary>
-public sealed class WorkspaceSnapshot(WorkspaceCoordinator coordinator)
+/// <summary>A window as a call made it: a group of folders, or a single folder.</summary>
+public sealed class CalledWindow
 {
-    private readonly Dictionary<Guid, WindowBounds> _places = coordinator.Windows.ToDictionary(w => w.Id, w => w.DetachedBounds);
-    private readonly List<FolderGroupState> _groups = coordinator.ActiveGroups.Select(g => g.Clone()).ToList();
+    /// <summary>The group, or the folder window.</summary>
+    public Guid Id { get; set; }
+
+    public List<Guid> Folders { get; set; } = new();
+    public PaneLayout Shape { get; set; } = new();
+    public WindowBounds Bounds { get; set; }
+    public string Name { get; set; } = "";
+}
+
+/// <summary>A preset that uses a folder, and the window it put the folder in.</summary>
+public readonly record struct FolderUse(Guid PresetId, CalledWindow Item);
+
+/// <summary>
+/// Where a folder was before a preset first used it. It is kept while any preset uses the folder, and dropped when the folder
+/// is home again or when the user binds or detaches it.
+/// </summary>
+public sealed class FolderHome
+{
+    public Guid Folder { get; set; }
+    public WindowBounds Bounds { get; set; }
+
+    /// <summary>Not open before: sending home closes it.</summary>
+    public bool Opened { get; set; }
+
+    public bool Minimised { get; set; }
+}
+
+/// <summary>A group that a call took folders from. It is bound again, as it was, once none of its folders is used.</summary>
+public sealed class HomeGroup
+{
+    public FolderGroupState Group { get; set; } = new();
+    public bool Minimised { get; set; }
+}
+
+/// <summary>A call saved by a version before 0.4.2: it lacks what is needed to send it home exactly.</summary>
+public sealed class OldCall
+{
+    public Guid PresetId { get; set; }
+}
+
+/// <summary>What sending home did: which windows to minimise again, and whether anything moved, opened or closed.</summary>
+public sealed record SentHome(IReadOnlyList<Guid> Minimise, bool Changed);
+
+/// <summary>Notes how the workspace looks, and later tells what has changed since.</summary>
+public sealed class WorkspaceSnapshot(WorkspaceCoordinator coordinator, Func<Guid, bool>? isMinimised = null)
+{
+    private readonly Dictionary<Guid, (WindowBounds Bounds, Guid? Group)> _places =
+        coordinator.Windows.ToDictionary(w => w.Id, w => (w.DetachedBounds, w.GroupId));
+    private readonly Dictionary<Guid, FolderGroupState> _groups = coordinator.ActiveGroups.ToDictionary(g => g.Id, g => g.Clone());
+    private readonly HashSet<Guid> _minimised = coordinator.Windows.Select(w => w.GroupId ?? w.Id).Distinct().Where(id => isMinimised?.Invoke(id) == true).ToHashSet();
     private readonly Dictionary<Guid, string> _looks = Describe(coordinator).ToDictionary(w => w.Id, w => w.Look);
+
+    public bool Had(Guid folder) => _places.ContainsKey(folder);
+    public WindowBounds? BoundsOf(Guid folder) => _places.TryGetValue(folder, out var place) ? place.Bounds : null;
+    public FolderGroupState? GroupOf(Guid folder) => _places.TryGetValue(folder, out var place) && place.Group is { } id ? _groups.GetValueOrDefault(id) : null;
+    public bool WasMinimised(Guid windowOrGroup) => _minimised.Contains(windowOrGroup);
 
     /// <summary>Every window that is new or looks different, as it is now.</summary>
     public List<(Guid Id, PresetItem Item)> ChangedWindows() => Describe(coordinator)
@@ -66,23 +108,9 @@ public sealed class WorkspaceSnapshot(WorkspaceCoordinator coordinator)
         .Select(w => (w.Id, w.Item))
         .ToList();
 
-    /// <summary>What has to be undone to send these windows back to how they were.</summary>
-    public CalledPreset WayBack(Guid presetId, IEnumerable<Guid> shown)
-    {
-        var windows = shown.Where(id => coordinator.FindGroup(id) is not null || coordinator.FindWindow(id) is not null).Distinct().ToList();
-        var folders = windows.SelectMany(coordinator.FoldersIn).ToList();
-        return new CalledPreset
-        {
-            PresetId = presetId,
-            Windows = windows,
-            Opened = folders.Where(id => !_places.ContainsKey(id)).ToList(),
-            Homes = folders.Where(_places.ContainsKey).ToDictionary(id => id, id => _places[id]),
-            // Folders that were already bound to each other and nothing else are at home when they are apart.
-            Groups = _groups
-                .Where(g => g.MemberIds.Exists(folders.Contains) && !windows.Exists(id => coordinator.FoldersIn(id).ToHashSet().SetEquals(g.MemberIds)))
-                .ToList()
-        };
-    }
+    /// <summary>All of it in one text, to tell whether anything changed.</summary>
+    public static string Look(WorkspaceCoordinator coordinator) =>
+        string.Join("\n", Describe(coordinator).Select(w => $"{w.Id}|{w.Look}").Order(StringComparer.Ordinal));
 
     private static List<(Guid Id, PresetItem Item, string Look)> Describe(WorkspaceCoordinator coordinator)
     {

@@ -78,7 +78,19 @@ public sealed class WorkspacePersistedState
     public bool HelpFileDialogs { get; set; } = true;
     public List<FolderWindowState> Windows { get; set; } = new();
     public List<FolderGroupState> ActiveGroups { get; set; } = new();
-    public List<CalledPreset> Called { get; set; } = new();
+
+    /// <summary>The presets that are called, the latest last: see <see cref="WorkspaceCoordinator.TakeBack"/>.</summary>
+    public List<CalledPreset> Calls { get; set; } = new();
+
+    /// <summary>Where the folders that called presets use were before.</summary>
+    public List<FolderHome> Homes { get; set; } = new();
+
+    /// <summary>Groups that calls took folders from, to be bound again when those are free.</summary>
+    public List<HomeGroup> HomeGroups { get; set; } = new();
+
+    /// <summary>Calls saved before 0.4.2, which are only read: see <see cref="WorkspaceCoordinator.LetGo"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<OldCall>? Called { get; set; }
 
     /// <summary>Missing in the settings of versions before 0.3.</summary>
     public List<Preset>? Presets { get; set; }

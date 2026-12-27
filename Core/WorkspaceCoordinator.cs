@@ -8,7 +8,10 @@ public sealed class WorkspaceCoordinator
 {
     private readonly List<FolderWindowState> _windows = new();
     private readonly List<FolderGroupState> _groups = new();
+    // The presets that are called, the latest last, with where each put its folders, and where those were before.
     private readonly List<CalledPreset> _called = new();
+    private readonly List<FolderHome> _homes = new();
+    private readonly List<HomeGroup> _homeGroups = new();
     private readonly List<Preset> _presets = new();
     private WorkspacePersistedState? _asleep;
 
@@ -29,6 +32,12 @@ public sealed class WorkspaceCoordinator
     public IReadOnlyList<Preset> Presets => _presets;
     public HashSet<string> HiddenTools { get; } = new();
 
+    /// <summary>Presets that an older version called: they cannot be sent home exactly, so they are let go.</summary>
+    public IReadOnlyList<string> LetGo { get; private set; } = [];
+
+    /// <summary>A folder window was opened or closed: what the user sees come and go.</summary>
+    public event Action<Guid>? WindowOpened, WindowClosed;
+
     public static WorkspaceCoordinator FromState(WorkspacePersistedState state)
     {
         var coordinator = new WorkspaceCoordinator
@@ -46,9 +55,13 @@ public sealed class WorkspaceCoordinator
         };
         coordinator._windows.AddRange(state.Windows);
         coordinator._groups.AddRange(state.ActiveGroups);
-        coordinator._called.AddRange(state.Called);
         coordinator._presets.AddRange(state.Presets ?? []);
+        coordinator._called.AddRange(state.Calls);
+        coordinator._homes.AddRange(state.Homes);
+        coordinator._homeGroups.AddRange(state.HomeGroups);
+        coordinator.LetGo = (state.Called ?? []).Select(c => coordinator.FindPreset(c.PresetId)?.Name).OfType<string>().Distinct().ToList();
         coordinator.HiddenTools.UnionWith(state.HiddenTools);
+        coordinator.Tidy();
         return coordinator;
     }
 
@@ -66,7 +79,9 @@ public sealed class WorkspaceCoordinator
         Language = Language,
         Windows = [.. _windows, .. _asleep?.Windows ?? []],
         ActiveGroups = [.. _groups, .. _asleep?.ActiveGroups ?? []],
-        Called = [.. _called, .. _asleep?.Called ?? []],
+        Calls = [.. _asleep?.Calls ?? [], .. _called],
+        Homes = [.. _homes, .. _asleep?.Homes ?? []],
+        HomeGroups = [.. _homeGroups, .. _asleep?.HomeGroups ?? []],
         Presets = _presets.ToList(),
         HiddenTools = HiddenTools.ToList()
     };
@@ -76,12 +91,14 @@ public sealed class WorkspaceCoordinator
         _windows.Clear();
         _groups.Clear();
         _called.Clear();
+        _homes.Clear();
+        _homeGroups.Clear();
     }
 
     /// <summary>Started into the tray, the app keeps the windows of last time to itself until somebody asks for a window.</summary>
     public void PutToSleep()
     {
-        _asleep = new() { Windows = _windows.ToList(), ActiveGroups = _groups.ToList(), Called = _called.ToList() };
+        _asleep = new() { Windows = _windows.ToList(), ActiveGroups = _groups.ToList(), Calls = _called.ToList(), Homes = _homes.ToList(), HomeGroups = _homeGroups.ToList() };
         ClearActiveSession();
     }
 
@@ -95,7 +112,11 @@ public sealed class WorkspaceCoordinator
         // A preset may have opened some of these folders in the meantime.
         _windows.AddRange(asleep.Windows.Where(w => w.GroupId is not null || !_windows.Exists(open => PathsEqual(open.Directory, w.Directory))));
         _groups.AddRange(asleep.ActiveGroups);
-        _called.AddRange(asleep.Called.Where(c => !_called.Exists(open => open.PresetId == c.PresetId)));
+        // Called before the sleep, so below what was called since.
+        _called.InsertRange(0, asleep.Calls.Where(c => !IsCalled(c.PresetId)));
+        _homes.AddRange(asleep.Homes.Where(h => !_homes.Exists(open => open.Folder == h.Folder)));
+        _homeGroups.AddRange(asleep.HomeGroups);
+        Tidy();
         return asleep.Windows.Count > 0;
     }
 
@@ -115,13 +136,22 @@ public sealed class WorkspaceCoordinator
             DetachedBounds = detachedBounds is { IsValidSize: true } bounds ? bounds : ComputeDefaultWindowBounds(_windows.Count)
         };
         _windows.Add(window);
+        WindowOpened?.Invoke(window.Id);
         return window;
     }
 
+    /// <summary>Closed by the user: no preset puts it anywhere any more, and the group it came from cannot be whole again.</summary>
     public void CloseWindow(Guid windowId)
     {
-        DetachMember(windowId);
-        _windows.RemoveAll(w => w.Id == windowId);
+        Forget([windowId]);
+        Close(windowId);
+    }
+
+    private void Close(Guid windowId)
+    {
+        Detach(windowId);
+        if (_windows.RemoveAll(w => w.Id == windowId) > 0)
+            WindowClosed?.Invoke(windowId);
     }
 
     public bool NavigateWindow(Guid windowId, string newDirectory)
@@ -158,16 +188,24 @@ public sealed class WorkspaceCoordinator
 
     // Groups
 
+    /// <summary>Binds folders, as the user does: see <see cref="Forget"/>.</summary>
     public FolderGroupState Attach(IReadOnlyList<Guid> windowIds, PaneLayout? shape = null, WindowBounds? groupBounds = null, string? name = null)
+    {
+        Forget(Touched(windowIds));
+        return Bind(windowIds, shape, groupBounds, name);
+    }
+
+    private FolderGroupState Bind(IReadOnlyList<Guid> windowIds, PaneLayout? shape, WindowBounds? groupBounds, string? name, Guid? id = null)
     {
         var members = windowIds.Distinct().Where(id => FindWindow(id) is not null).ToList();
         if (members.Count < 2)
             throw new ArgumentException("At least 2 distinct windows are required to attach a group.", nameof(windowIds));
 
         foreach (var member in members)
-            DetachMember(member);
+            Detach(member);
         var group = new FolderGroupState
         {
+            Id = id ?? Guid.NewGuid(),
             Name = string.IsNullOrWhiteSpace(name) ? $"Group ({members.Count})" : name.Trim(),
             GroupBounds = groupBounds is { IsValidSize: true } bounds ? bounds : new WindowBounds(80, 60, 1280, 820)
         };
@@ -182,10 +220,11 @@ public sealed class WorkspaceCoordinator
     /// </summary>
     public FolderGroupState Join(Guid source, Guid target, DropPlace place, Func<WindowBounds> newGroupBounds)
     {
+        Forget(Touched([source, target]));
         var (members, shape) = Combine(source, target, place);
         var group = FindGroup(target) ?? FindGroup(source);
         if (group is null)
-            return Attach(members, shape, newGroupBounds());
+            return Bind(members, shape, newGroupBounds(), null);
 
         _groups.RemoveAll(g => g != group && (g.Id == source || g.Id == target));
         SetMembers(group, members, shape);
@@ -243,8 +282,22 @@ public sealed class WorkspaceCoordinator
             FindWindow(member)!.GroupId = group.Id;
     }
 
-    /// <summary>Frees one folder. A group that is left with a single folder frees that one too.</summary>
+    /// <summary>The user frees one folder: see <see cref="Forget"/>.</summary>
     public void DetachMember(Guid windowId)
+    {
+        Forget(Touched([windowId]));
+        Detach(windowId);
+    }
+
+    /// <summary>The user takes a group apart: see <see cref="Forget"/>.</summary>
+    public void DetachGroup(Guid groupId)
+    {
+        Forget(Touched([groupId]));
+        Dissolve(groupId);
+    }
+
+    /// <summary>Frees one folder. A group that is left with a single folder frees that one too.</summary>
+    private void Detach(Guid windowId)
     {
         if (FindWindow(windowId) is not { GroupId: { } groupId } window || FindGroup(groupId) is not { } group)
             return;
@@ -253,10 +306,10 @@ public sealed class WorkspaceCoordinator
         group.MemberIds.Remove(windowId);
         window.GroupId = null;
         if (group.MemberIds.Count < 2)
-            DetachGroup(groupId);
+            Dissolve(groupId);
     }
 
-    public void DetachGroup(Guid groupId)
+    private void Dissolve(Guid groupId)
     {
         if (FindGroup(groupId) is not { } group)
             return;
@@ -290,20 +343,34 @@ public sealed class WorkspaceCoordinator
         var members = new List<Guid>();
         foreach (var directory in item.Directories)
             members.Add((_windows.Find(w => PathsEqual(w.Directory, directory) && !members.Contains(w.Id)) ?? CreateWindow(directory, folderBounds())).Id);
-        return Attach(members, item.Shape, groupBounds(), name);
+        return Bind(members, item.Shape, groupBounds(), name);
     }
 
     // Presets
 
-    /// <summary>What a preset called, as long as some of it is still there.</summary>
-    public CalledPreset? FindCalled(Guid presetId) =>
-        _called.Find(c => c.PresetId == presetId && c.Windows.Exists(id => FindWindow(id) is not null || FindGroup(id) is not null));
+    public bool IsCalled(Guid presetId) => _called.Exists(c => c.PresetId == presetId);
 
-    public void NoteCalled(CalledPreset called)
+    /// <summary>The presets that use this folder, the one it follows last.</summary>
+    public IReadOnlyList<Guid> UsesOf(Guid folder) =>
+        _called.Where(c => c.Windows.Exists(w => w.Folders.Contains(folder))).Select(c => c.PresetId).ToList();
+
+    /// <summary>The latest called preset that uses this folder: the folder sits where it put it.</summary>
+    public FolderUse? TopUseOf(Guid folder)
     {
-        _called.RemoveAll(c => c.PresetId == called.PresetId);
-        _called.Add(called);
+        for (var i = _called.Count - 1; i >= 0; i--)
+        {
+            if (_called[i].Windows.Find(w => w.Folders.Contains(folder)) is { } item)
+                return new FolderUse(_called[i].PresetId, item);
+        }
+
+        return null;
     }
+
+    /// <summary>The windows that show the folders this preset placed last.</summary>
+    public IReadOnlyList<Guid> ShownBy(Guid presetId) => _windows
+        .Where(w => TopUseOf(w.Id)?.PresetId == presetId)
+        .Select(w => w.GroupId ?? w.Id)
+        .Distinct().ToList();
 
     /// <summary>The windows that show this preset now, or null if not all of it is there.</summary>
     public IReadOnlyList<Guid>? FindShown(Preset preset)
@@ -316,83 +383,242 @@ public sealed class WorkspaceCoordinator
         return shown.Count == preset.Items.Count ? shown : null;
     }
 
-    /// <summary>Opens, gathers and places the folders of a preset, and notes how to send them home.</summary>
-    public CalledPreset Call(Preset preset, Func<WindowBounds> folderBounds, Func<WindowBounds> groupBounds)
+    /// <summary>
+    /// Opens, gathers and places the folders of a preset, and notes where they were before. Returns the windows that show
+    /// them.
+    /// </summary>
+    /// <param name="isMinimised">Whether a folder window or group window is minimised now: sending home minimises it again.</param>
+    public IReadOnlyList<Guid> Call(Preset preset, Func<WindowBounds> folderBounds, Func<WindowBounds> groupBounds, Func<Guid, bool>? isMinimised = null)
     {
-        var before = new WorkspaceSnapshot(this);
-        var shown = new List<Guid>();
+        var before = new WorkspaceSnapshot(this, isMinimised);
+        var windows = new List<CalledWindow>();
         foreach (var item in preset.Items)
         {
             if (item.Directories.Count > 1)
             {
                 var group = Gather(item, preset.Name, folderBounds, groupBounds);
                 UpdateGroupBounds(group.Id, item.Bounds);
-                shown.Add(group.Id);
+                windows.Add(new CalledWindow { Id = group.Id, Folders = group.MemberIds.ToList(), Shape = group.Shape.Clone(), Bounds = group.GroupBounds, Name = group.Name });
             }
             else
             {
                 var window = SummonDirectory(item.Directories[0], folderBounds);
+                // Without a place of its own it stays where it is, in its group if it has one.
                 if (item.Bounds.IsValidSize)
-                    DetachMember(window.Id);
+                    Detach(window.Id);
                 UpdateDetachedBounds(window.Id, item.Bounds);
-                shown.Add(window.GroupId ?? window.Id);
+                windows.Add(new CalledWindow { Id = window.GroupId ?? window.Id, Folders = [window.Id], Bounds = window.DetachedBounds });
             }
         }
 
-        var called = before.WayBack(preset.Id, shown);
-        // Called again while part of it was still there: the way back is still the one from the first time.
-        if (FindCalled(preset.Id) is { } earlier)
+        Note(preset.Id, before, windows);
+        return windows.Select(w => w.Id).Distinct().ToList();
+    }
+
+    /// <summary>What was recorded becomes a call of the new preset, so that the next press sends it home.</summary>
+    public void NoteRecorded(Guid presetId, WorkspaceSnapshot before, IEnumerable<Guid> windows) => Note(presetId, before, windows
+        .Distinct()
+        .Select(id => FindGroup(id) is { } group
+            ? new CalledWindow { Id = id, Folders = group.MemberIds.ToList(), Shape = group.Shape.Clone(), Bounds = group.GroupBounds, Name = group.Name }
+            : FindWindow(id) is { } window ? new CalledWindow { Id = id, Folders = [id], Bounds = window.DetachedBounds } : null)
+        .OfType<CalledWindow>().ToList());
+
+    private void Note(Guid presetId, WorkspaceSnapshot before, List<CalledWindow> windows)
+    {
+        foreach (var folder in windows.SelectMany(w => w.Folders))
         {
-            called.Opened = called.Opened.Union(earlier.Opened).ToList();
-            called.Groups = [.. earlier.Groups, .. called.Groups.Where(g => earlier.Groups.TrueForAll(e => e.Id != g.Id))];
-            called.Minimised = earlier.Minimised;
-            foreach (var (id, home) in earlier.Homes)
-                called.Homes[id] = home;
-            foreach (var id in called.Opened)
-                called.Homes.Remove(id);
+            // Home is where the folder was before the first of the presets that use it now: a later call does not move it.
+            if (_homes.Exists(h => h.Folder == folder))
+                continue;
+
+            var group = before.GroupOf(folder);
+            _homes.Add(new FolderHome
+            {
+                Folder = folder,
+                Bounds = before.BoundsOf(folder) ?? FindWindow(folder)!.DetachedBounds,
+                Opened = !before.Had(folder),
+                Minimised = before.WasMinimised(group?.Id ?? folder)
+            });
+            if (group is not null && !_homeGroups.Exists(h => h.Group.MemberIds.Contains(folder)))
+                _homeGroups.Add(new HomeGroup { Group = group.Clone(), Minimised = before.WasMinimised(group.Id) });
         }
 
-        NoteCalled(called);
-        return called;
+        // Called again: it comes on top, with what it does now.
+        _called.RemoveAll(c => c.PresetId == presetId);
+        _called.Add(new CalledPreset { PresetId = presetId, Windows = windows });
+        DropUnusedHomes();
     }
 
     /// <summary>
-    /// Sends everything home: what was opened closes, the rest returns to its place and its group. Folders that the user has
-    /// bound to others in the meantime stay there.
+    /// Sends a preset home. Each of its folders goes where the latest other preset that still uses it put it, and with
+    /// none left, back to where it was before the first of them: in its old group once all of that is free again, or alone
+    /// at its old place, or closed if it was not open. Moving, resizing and reshaping in the meantime do not stay. Folders
+    /// that the user has bound or detached since are no longer the preset's: see <see cref="Forget"/>.
     /// </summary>
-    public void TakeBack(CalledPreset called)
+    public SentHome TakeBack(Guid presetId)
     {
-        _called.RemoveAll(c => c.PresetId == called.PresetId);
-        foreach (var id in called.Windows)
-            DetachGroup(id);
-        foreach (var (id, home) in called.Homes)
-            UpdateDetachedBounds(id, home);
-        foreach (var id in called.Opened.Where(id => FindWindow(id) is { GroupId: null }))
-            CloseWindow(id);
-        foreach (var group in called.Groups)
-            BindAgain(group);
-    }
+        if (_called.Find(c => c.PresetId == presetId) is not { } call)
+            return new SentHome([], false);
 
-    private void BindAgain(FolderGroupState was)
-    {
-        var current = FindGroup(was.Id);
-        // Somebody else has joined since, so this is another group now.
-        if (current?.MemberIds.Except(was.MemberIds).Any() == true)
-            return;
+        var look = WorkspaceSnapshot.Look(this);
+        var folders = call.Windows.SelectMany(w => w.Folders).Where(id => FindWindow(id) is not null).Distinct().ToList();
+        var placed = folders.Where(id => TopUseOf(id)?.PresetId == presetId).ToList();
+        _called.Remove(call);
 
-        var shape = was.Shape;
-        var members = was.MemberIds.ToList();
-        foreach (var gone in was.MemberIds.Where(id => FindWindow(id) is not { } w || (w.GroupId is not null && w.GroupId != was.Id)))
+        var free = folders.Where(id => UsesOf(id).Count == 0).ToList();
+        foreach (var folder in free)
+            Detach(folder);
+        // Placed by another preset before this one: they go back to its windows.
+        foreach (var item in placed.Except(free).Select(id => TopUseOf(id)!.Value.Item).Distinct())
+            Place(item);
+
+        var minimise = new List<Guid>();
+        foreach (var folder in free)
         {
-            shape = shape.Remove(members.IndexOf(gone));
-            members.Remove(gone);
+            if (_homes.Find(h => h.Folder == folder) is not { } home)
+                continue;
+            _homes.Remove(home);
+            if (home.Opened)
+            {
+                Close(folder);
+                continue;
+            }
+
+            FindWindow(folder)!.DetachedBounds = home.Bounds;
+            if (home.Minimised && !_homeGroups.Exists(h => h.Group.MemberIds.Contains(folder)))
+                minimise.Add(folder);
         }
 
-        if (members.Count < 2)
+        foreach (var home in _homeGroups.ToList())
+        {
+            if (home.Group.MemberIds.Exists(id => FindWindow(id) is null))
+            {
+                _homeGroups.Remove(home); // Closed: it cannot be whole again.
+            }
+            else if (home.Group.MemberIds.TrueForAll(id => UsesOf(id).Count == 0))
+            {
+                _homeGroups.Remove(home);
+                PutTogether(home.Group.Id, home.Group.MemberIds, home.Group.Shape, home.Group.GroupBounds, home.Group.Name);
+                if (home.Minimised)
+                    minimise.Add(home.Group.Id);
+            }
+        }
+
+        return new SentHome(minimise, WorkspaceSnapshot.Look(this) != look);
+    }
+
+    /// <summary>Puts the folders that a called window holds now back the way the call made it.</summary>
+    private void Place(CalledWindow item)
+    {
+        var mine = item.Folders.Where(id => FindWindow(id) is not null && TopUseOf(id)?.Item == item).ToList();
+        if (mine.Count == 1)
+        {
+            if (FindWindow(mine[0])!.GroupId is { } group && group != item.Id)
+                Detach(mine[0]);
+        }
+        else if (mine.Count > 1)
+        {
+            var shape = item.Shape;
+            foreach (var gone in item.Folders.Except(mine).Reverse())
+                shape = shape.Remove(item.Folders.IndexOf(gone));
+            PutTogether(item.Id, mine, shape, item.Bounds, item.Name);
+        }
+    }
+
+    /// <summary>Makes this group hold exactly these folders, in this order and shape, at this place.</summary>
+    private void PutTogether(Guid groupId, List<Guid> members, PaneLayout shape, WindowBounds bounds, string name)
+    {
+        if (FindGroup(groupId) is not { } group)
+        {
+            Bind(members, shape, bounds, name, groupId);
             return;
-        if (current is null)
-            _groups.Add(current = was.Clone());
-        SetMembers(current, members, shape);
+        }
+
+        foreach (var member in members.Where(id => FindWindow(id)!.GroupId is { } other && other != groupId))
+            Detach(member);
+        foreach (var leaving in group.MemberIds.Except(members))
+            FindWindow(leaving)!.GroupId = null;
+        SetMembers(group, members.ToList(), shape);
+        UpdateGroupBounds(groupId, bounds);
+        group.Name = name;
+    }
+
+    /// <summary>
+    /// The folders in the windows that a bind or detach of these windows changes: the folders on both sides, and the rest
+    /// of a group that one of them leaves.
+    /// </summary>
+    private List<Guid> Touched(IEnumerable<Guid> windows) => windows
+        .SelectMany(id => FindWindow(id) is { GroupId: { } group } ? FoldersIn(group) : FoldersIn(id))
+        .Distinct().ToList();
+
+    /// <summary>
+    /// The user took these folders over: no called preset places them any more, and their old places and groups are
+    /// forgotten. A folder that a call opened stays open. The next call notes where they are then as their home.
+    /// </summary>
+    private void Forget(IReadOnlyCollection<Guid> folders)
+    {
+        RemoveFromCalls(folders.Contains);
+        _homes.RemoveAll(h => folders.Contains(h.Folder));
+        _homeGroups.RemoveAll(h => h.Group.MemberIds.Exists(folders.Contains));
+        DropUnusedHomes();
+    }
+
+    /// <summary>Takes folders out of the windows that calls made, and their panes out of the shapes.</summary>
+    private void RemoveFromCalls(Predicate<Guid> gone)
+    {
+        foreach (var window in _called.SelectMany(c => c.Windows))
+        {
+            for (var i = window.Folders.Count - 1; i >= 0; i--)
+            {
+                if (!gone(window.Folders[i]))
+                    continue;
+                if (window.Folders.Count > 1)
+                    window.Shape = window.Shape.Remove(i);
+                window.Folders.RemoveAt(i);
+            }
+        }
+
+        foreach (var call in _called)
+            call.Windows.RemoveAll(w => w.Folders.Count == 0);
+        _called.RemoveAll(c => c.Windows.Count == 0);
+    }
+
+    /// <summary>The preset no longer places anything; its folders stay where they are.</summary>
+    private void LetGoOf(Guid presetId)
+    {
+        _called.RemoveAll(c => c.PresetId == presetId);
+        DropUnusedHomes();
+    }
+
+    private void DropUnusedHomes()
+    {
+        var used = _called.SelectMany(c => c.Windows).SelectMany(w => w.Folders).ToHashSet();
+        _homes.RemoveAll(h => !used.Contains(h.Folder));
+        _homeGroups.RemoveAll(h => !h.Group.MemberIds.Exists(used.Contains));
+    }
+
+    /// <summary>Drops what refers to folders or presets that are gone, as after loading.</summary>
+    private void Tidy()
+    {
+        _called.RemoveAll(c => FindPreset(c.PresetId) is null);
+        foreach (var window in _called.SelectMany(c => c.Windows))
+        {
+            window.Folders = window.Folders.Distinct().ToList();
+            window.Shape = PaneLayout.For(window.Folders.Count, window.Shape);
+        }
+
+        RemoveFromCalls(id => FindWindow(id) is null);
+        // Called twice, from two sessions: the later one counts.
+        for (var i = _called.Count - 1; i >= 0; i--)
+        {
+            if (_called.FindIndex(c => c.PresetId == _called[i].PresetId) < i)
+                _called.RemoveAt(_called.FindIndex(c => c.PresetId == _called[i].PresetId));
+        }
+
+        _homes.RemoveAll(h => FindWindow(h.Folder) is null);
+        _homes.RemoveAll(h => _homes.Find(other => other.Folder == h.Folder) != h);
+        _homeGroups.RemoveAll(h => h.Group.MemberIds.Count < 2 || h.Group.MemberIds.Exists(id => FindWindow(id) is null));
+        DropUnusedHomes();
     }
 
     /// <summary>Saves a preset. One with the same name is replaced and keeps its key.</summary>
@@ -403,7 +629,7 @@ public sealed class WorkspaceCoordinator
         if (_presets.Find(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is { } existing)
         {
             existing.Items = items;
-            _called.RemoveAll(c => c.PresetId == existing.Id);
+            LetGoOf(existing.Id);
             return existing;
         }
 
@@ -417,7 +643,7 @@ public sealed class WorkspaceCoordinator
     public void DeletePreset(Guid id)
     {
         _presets.RemoveAll(p => p.Id == id);
-        _called.RemoveAll(c => c.PresetId == id);
+        LetGoOf(id);
     }
 
     /// <summary>Two presets cannot share a name, because saving looks them up by it.</summary>
