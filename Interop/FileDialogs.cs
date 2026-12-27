@@ -159,6 +159,8 @@ public static class FileDialogs
 
     public static bool IsAlive(IntPtr window) => IsWindow(window) && IsWindowVisible(window);
 
+    public static bool Exists(IntPtr window) => IsWindow(window);
+
     private static string ClassOf(IntPtr window)
     {
         var name = new StringBuilder(64);

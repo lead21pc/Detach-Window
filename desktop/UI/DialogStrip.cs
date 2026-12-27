@@ -122,7 +122,7 @@ internal sealed class DialogStrip : Window
         for (var i = 0; i < 30 && _maybe == dialog; i++)
         {
             await Task.Delay(100);
-            if (_maybe != dialog || !FileDialogs.IsAlive(dialog))
+            if (_maybe != dialog || !FileDialogs.Exists(dialog))
                 return;
             var isFileDialog = FileDialogs.IsFileDialog(dialog);
             if (TraceLog.IsOn && i % 5 == 0)
@@ -190,11 +190,17 @@ internal sealed class DialogStrip : Window
     /// <summary>Stays under the dialog's lower edge, or above its upper edge where there is no room below.</summary>
     private void Follow()
     {
-        if (Dialog == IntPtr.Zero || FileDialogs.BoundsOf(_dialog) is not { } r)
+        if (_dialog == IntPtr.Zero || !FileDialogs.Exists(_dialog))
         {
-            if (TraceLog.IsOn && _dialog != IntPtr.Zero)
-                TraceLog.Line($"strip: the dialog {_dialog:X} is gone or has no place");
             Leave();
+            return;
+        }
+
+        // A dialog comes to the front a moment before it shows.
+        if (!FileDialogs.IsAlive(_dialog) || FileDialogs.BoundsOf(_dialog) is not { } r)
+        {
+            if (IsVisible)
+                Hide();
             return;
         }
 
