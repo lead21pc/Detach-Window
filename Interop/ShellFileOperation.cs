@@ -1,0 +1,220 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using FoldCall.Core;
+using static FoldCall.Core.Texts;
+
+namespace FoldCall.Interop;
+
+/// <summary>
+/// Copies and moves with Windows' own file operation, as Explorer does: its progress window, its question when a name is
+/// taken, and its speed. Windows tells, item by item, what it made and under which name, so what is taken back later is
+/// exactly that, and never a file that another program put there at the same time.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public static class ShellFileOperation
+{
+    private const uint FOF_RENAMEONCOLLISION = 0x0008;
+    private const uint FOF_NOCONFIRMMKDIR = 0x0200;
+    private const uint FOF_ALLOWUNDO = 0x0040;
+    private const uint SIGDN_FILESYSPATH = 0x80058000;
+    private const int COPYENGINE_S_USER_IGNORED = 0x00270005;
+    private const int COPYENGINE_S_MERGE = 0x00270006;
+    private const int COPYENGINE_S_DONT_PROCESS_CHILDREN = 0x00270008;
+    private const int COPYENGINE_E_USER_CANCELLED = unchecked((int)0x80270000);
+    private const int ERROR_CANCELLED = unchecked((int)0x800704C7);
+
+    private static readonly Guid FileOperationClass = new("3ad05575-8857-4850-9277-11b85bdb8e09");
+    private static readonly Guid ShellItemId = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+
+    /// <summary>
+    /// Copies or moves every source into <paramref name="target"/>; a copy into the folder it comes from gets a new name,
+    /// like "a - Copy.txt". Returns each item that arrived, with where it arrived, and what went wrong.
+    /// </summary>
+    public static (IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors) Transfer(
+        IReadOnlyList<string> sources, string target, bool move, IntPtr owner)
+    {
+        var errors = new List<string>();
+        if (sources.Count == 0)
+            return ([], errors);
+
+        var operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(FileOperationClass, throwOnError: true)!)!;
+        var sink = new Sink(sources);
+        try
+        {
+            var flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
+            if (!move && sources.Any(s => PathResolver.Comparer.Equals(Path.GetDirectoryName(s), target.TrimEnd('\\'))))
+                flags |= FOF_RENAMEONCOLLISION;
+            operation.SetOperationFlags(flags);
+            if (owner != IntPtr.Zero)
+                operation.SetOwnerWindow(owner);
+
+            if (Item(target) is not { } folder)
+            {
+                errors.Add(Tr("Windows does not know this folder."));
+                return ([], errors);
+            }
+
+            var queued = 0;
+            foreach (var source in sources)
+            {
+                if (Item(source) is not { } item)
+                {
+                    errors.Add(Tr("Windows does not know '{0}'.", PathResolver.NameOf(source)));
+                    continue;
+                }
+
+                var hr = move ? operation.MoveItem(item, folder, null, null) : operation.CopyItem(item, folder, null, null);
+                if (hr < 0)
+                    errors.Add(Tr("Windows could not do it (0x{0:X8}).", hr));
+                else
+                    queued++;
+            }
+
+            if (queued == 0)
+                return ([], errors);
+
+            operation.Advise(sink, out var cookie);
+            var result = operation.PerformOperations();
+            operation.Unadvise(cookie);
+            operation.GetAnyOperationsAborted(out var aborted);
+            if (aborted || result is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED)
+                errors.Add(Tr("Stopped before everything was done."));
+            else if (result < 0)
+                // Windows has already shown its own message for most problems.
+                errors.Add(Tr("Windows could not finish it (code {0}).", result));
+            return (sink.Done, errors);
+        }
+        finally
+        {
+            Marshal.FinalReleaseComObject(operation);
+        }
+    }
+
+    private static IShellItem? Item(string path)
+    {
+        var id = ShellItemId;
+        return SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out var item) >= 0 ? item : null;
+    }
+
+    private static string? PathOf(IShellItem? item)
+    {
+        if (item is null || item.GetDisplayName(SIGDN_FILESYSPATH, out var text) < 0 || text == IntPtr.Zero)
+            return null;
+        try
+        {
+            return Marshal.PtrToStringUni(text);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(text);
+        }
+    }
+
+    /// <summary>Listens to Windows while it works, and notes what each source became.</summary>
+    [ComVisible(true)]
+    public sealed class Sink(IReadOnlyList<string> sources) : IFileOperationProgressSink
+    {
+        private readonly HashSet<string> _sources = sources.ToHashSet(PathResolver.Comparer);
+
+        internal List<TransferredItem> Done { get; } = [];
+
+        private void Note(IShellItem item, int hr, IShellItem? created)
+        {
+            // Items inside a folder that is copied are reported too; only what was asked for counts. A folder merged into
+            // one that was there is not new: taking it back would take the old one too.
+            if (hr < 0 || hr is COPYENGINE_S_USER_IGNORED or COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE)
+                return;
+            if (PathOf(item) is not { } from || !_sources.Contains(from) || PathOf(created) is not { } to)
+                return;
+            Done.Add(new TransferredItem(from, to));
+        }
+
+        public int StartOperations() => 0;
+        public int FinishOperations(int hrResult) => 0;
+        public int PreRenameItem(uint dwFlags, IShellItem psiItem, string? pszNewName) => 0;
+        public int PostRenameItem(uint dwFlags, IShellItem psiItem, string? pszNewName, int hrRename, IShellItem? psiNewlyCreated) => 0;
+        public int PreMoveItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string? pszNewName) => 0;
+
+        public int PostMoveItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string? pszNewName, int hrMove, IShellItem? psiNewlyCreated)
+        {
+            Note(psiItem, hrMove, psiNewlyCreated);
+            return 0;
+        }
+
+        public int PreCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string? pszNewName) => 0;
+
+        public int PostCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string? pszNewName, int hrCopy, IShellItem? psiNewlyCreated)
+        {
+            Note(psiItem, hrCopy, psiNewlyCreated);
+            return 0;
+        }
+
+        public int PreDeleteItem(uint dwFlags, IShellItem psiItem) => 0;
+        public int PostDeleteItem(uint dwFlags, IShellItem psiItem, int hrDelete, IShellItem? psiNewlyCreated) => 0;
+        public int PreNewItem(uint dwFlags, IShellItem psiDestinationFolder, string? pszNewName) => 0;
+        public int PostNewItem(uint dwFlags, IShellItem psiDestinationFolder, string? pszNewName, string? pszTemplateName, uint dwFileAttributes, int hrNew, IShellItem? psiNewItem) => 0;
+        public int UpdateProgress(uint iWorkTotal, uint iWorkSoFar) => 0;
+        public int ResetTimer() => 0;
+        public int PauseTimer() => 0;
+        public int ResumeTimer() => 0;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItem ppv);
+
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IShellItem
+    {
+        [PreserveSig] int BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int GetParent(out IShellItem ppsi);
+        [PreserveSig] int GetDisplayName(uint sigdnName, out IntPtr ppszName);
+        [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+        [PreserveSig] int Compare(IShellItem psi, uint hint, out int piOrder);
+    }
+
+    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IFileOperation
+    {
+        [PreserveSig] int Advise(IFileOperationProgressSink pfops, out uint pdwCookie);
+        [PreserveSig] int Unadvise(uint dwCookie);
+        [PreserveSig] int SetOperationFlags(uint dwOperationFlags);
+        [PreserveSig] int SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string pszMessage);
+        [PreserveSig] int SetProgressDialog(IntPtr popd);
+        [PreserveSig] int SetProperties(IntPtr pproparray);
+        [PreserveSig] int SetOwnerWindow(IntPtr hwndOwner);
+        [PreserveSig] int ApplyPropertiesToItem(IShellItem psiItem);
+        [PreserveSig] int ApplyPropertiesToItems([MarshalAs(UnmanagedType.IUnknown)] object punkItems);
+        [PreserveSig] int RenameItem(IShellItem psiItem, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName, IFileOperationProgressSink? pfopsItem);
+        [PreserveSig] int RenameItems([MarshalAs(UnmanagedType.IUnknown)] object pUnkItems, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName);
+        [PreserveSig] int MoveItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, IFileOperationProgressSink? pfopsItem);
+        [PreserveSig] int MoveItems([MarshalAs(UnmanagedType.IUnknown)] object punkItems, IShellItem psiDestinationFolder);
+        [PreserveSig] int CopyItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszCopyName, IFileOperationProgressSink? pfopsItem);
+        [PreserveSig] int CopyItems([MarshalAs(UnmanagedType.IUnknown)] object punkItems, IShellItem psiDestinationFolder);
+        [PreserveSig] int DeleteItem(IShellItem psiItem, IFileOperationProgressSink? pfopsItem);
+        [PreserveSig] int DeleteItems([MarshalAs(UnmanagedType.IUnknown)] object punkItems);
+        [PreserveSig] int NewItem(IShellItem psiDestinationFolder, uint dwFileAttributes, [MarshalAs(UnmanagedType.LPWStr)] string pszName, [MarshalAs(UnmanagedType.LPWStr)] string? pszTemplateName, IFileOperationProgressSink? pfopsItem);
+        [PreserveSig] int PerformOperations();
+        [PreserveSig] int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool pfAnyOperationsAborted);
+    }
+
+    [ComImport, Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IFileOperationProgressSink
+    {
+        [PreserveSig] int StartOperations();
+        [PreserveSig] int FinishOperations(int hrResult);
+        [PreserveSig] int PreRenameItem(uint dwFlags, IShellItem psiItem, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName);
+        [PreserveSig] int PostRenameItem(uint dwFlags, IShellItem psiItem, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, int hrRename, IShellItem? psiNewlyCreated);
+        [PreserveSig] int PreMoveItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName);
+        [PreserveSig] int PostMoveItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, int hrMove, IShellItem? psiNewlyCreated);
+        [PreserveSig] int PreCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName);
+        [PreserveSig] int PostCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, int hrCopy, IShellItem? psiNewlyCreated);
+        [PreserveSig] int PreDeleteItem(uint dwFlags, IShellItem psiItem);
+        [PreserveSig] int PostDeleteItem(uint dwFlags, IShellItem psiItem, int hrDelete, IShellItem? psiNewlyCreated);
+        [PreserveSig] int PreNewItem(uint dwFlags, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName);
+        [PreserveSig] int PostNewItem(uint dwFlags, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, [MarshalAs(UnmanagedType.LPWStr)] string? pszTemplateName, uint dwFileAttributes, int hrNew, IShellItem? psiNewItem);
+        [PreserveSig] int UpdateProgress(uint iWorkTotal, uint iWorkSoFar);
+        [PreserveSig] int ResetTimer();
+        [PreserveSig] int PauseTimer();
+        [PreserveSig] int ResumeTimer();
+    }
+}

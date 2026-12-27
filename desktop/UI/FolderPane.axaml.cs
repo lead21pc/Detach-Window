@@ -947,21 +947,25 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
         ErrorBar.IsVisible = false;
-        if (PathResolver.IsThisPc(target))
-        {
-            ReportError(Tr("Open a drive first, then paste or drop there."));
+        var report = await _host.Files.TransferAsync(paths, target, move, where, Owner);
+        if (report.Error is null)
+            await RefreshAsync();
+        Show(report);
+    }
+
+    private nint Owner => _window?.Handle ?? IntPtr.Zero;
+
+    /// <summary>Shows what a file action had to tell, and selects what it made.</summary>
+    private void Show(FileReport? report)
+    {
+        if (report is null)
             return;
-        }
-
-        var result = await FileWork.TransferAsync(paths, target, move, _window?.Handle ?? IntPtr.Zero);
-        _host.History.Push(result.Undo);
-
-        await RefreshAsync();
-        var summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", result.Done, where);
-        if (result.Errors.Count == 0)
-            ReportStatus($"{summary}.");
+        if (report.Error is not null)
+            ReportError(report.Error, report.Message);
         else
-            ReportError(FileOperationService.SummarizeErrors(result.Errors), Tr("{0}, with {1} problem(s)", summary, result.Errors.Count));
+            ReportStatus(report.Message);
+        if (report.Select is not null)
+            Select(report.Select);
     }
 
     private async Task RenameSelectedAsync()
@@ -974,37 +978,18 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (name is null)
             return;
 
-        var (newPath, error) = await Task.Run(() =>
-            (FileOperationService.RenameItem(target.FullPath, name, out var path, out var err) ? path : null, err));
-        if (newPath is null)
-        {
-            ReportError(error ?? Tr("Rename failed."));
-            return;
-        }
-
-        _host.History.Push(new RenamedStep(target.FullPath, newPath, Tr("Rename of '{0}'", target.Name)));
-        await RefreshAsync();
-        Select(newPath);
-        ReportStatus($"Renamed '{target.Name}' to '{name.Trim()}'.");
+        var report = await _host.Files.RenameAsync(target.FullPath, name);
+        if (report.Error is null)
+            await RefreshAsync();
+        Show(report);
     }
 
     private async Task CreateFolderAsync()
     {
-        var parent = _state.Directory;
-        if (PathResolver.IsThisPc(parent))
-            return;
-        var (created, error) = await Task.Run(() =>
-            (FileOperationService.CreateNewFolder(parent, Tr("New folder"), out var path, out var err) ? path : null, err));
-        if (created is null)
-        {
-            ReportError(error ?? Tr("Could not create folder."));
-            return;
-        }
-
-        _host.History.Push(new CreatedStep([created], Tr("New folder '{0}'", Path.GetFileName(created))));
-        await RefreshAsync();
-        Select(created);
-        ReportStatus($"Created '{Path.GetFileName(created)}'.");
+        var report = await _host.Files.CreateFolderAsync(_state.Directory);
+        if (report is { Error: null })
+            await RefreshAsync();
+        Show(report);
     }
 
     /// <summary>
@@ -1071,19 +1056,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
     /// <summary>Takes back the latest file work of the app, wherever it was done.</summary>
     private async Task UndoAsync()
     {
-        if (!_host.History.TryPop(out var step))
-        {
-            ReportStatus(Tr("Nothing to undo."));
-            return;
-        }
-
         ErrorBar.IsVisible = false;
-        var error = await FileWork.UndoAsync(step, _window?.Handle ?? IntPtr.Zero);
+        var report = await _host.Files.UndoAsync(Owner);
         await RefreshAsync();
-        if (error is null)
-            ReportStatus($"Undone: {step.Description}.");
-        else
-            ReportError(error, Tr("Could not undo all of it: {0}", step.Description));
+        Show(report);
     }
 
     private Task SelectAllAsync()
@@ -1110,11 +1086,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (paths.Count == 0 || _window is null || InThisPc())
             return;
 
-        var forGood = await Task.Run(() => paths.Any(Trash.MayDeleteForGood));
+        var forGood = await _host.Files.MayDeleteForGoodAsync(paths);
         if (forGood &&
             !await Dialogs.ConfirmAsync(
                 _window,
-                "Confirm Delete",
+                Tr("Confirm Delete"),
                 Tr("One or more selected items are on a removable or network drive and may be permanently deleted instead of moved to the Recycle Bin. Continue?"),
                 Tr("Delete")))
         {
@@ -1122,23 +1098,15 @@ public sealed partial class FolderPane : UserControl, IDisposable
         }
 
         ErrorBar.IsVisible = false;
-        var owner = _window.Handle;
-        var at = DateTime.UtcNow;
-        var (deleted, error) = await Task.Run(() => (Trash.TryMove(paths, owner, out var err), err));
+        var report = await _host.Files.DeleteAsync(paths, forGood, Owner);
         await RefreshAsync();
-        // Only Windows' bin can be read back; what was deleted for good cannot.
-        if (deleted && OperatingSystem.IsWindows() && !forGood)
-            _host.History.Push(new DeletedStep(paths, at, Tr("Delete of {0}", UndoHistory.Items(paths.Count))));
-        if (deleted)
-            ReportStatus(Tr("Deleted {0} item(s).", paths.Count));
-        else
-            ReportError(error ?? Tr("Failed to delete items."));
+        Show(report.Error is "" ? report with { Error = Tr("Failed to delete items.") } : report);
     }
 
     // Drop
 
     private (string Directory, string Description) DropTarget(DragEventArgs e) =>
-        EntryAt(e.Source) is { IsDirectory: true } folder ? (folder.FullPath, $" into '{folder.Name}'") : (_state.Directory, string.Empty);
+        EntryAt(e.Source) is { IsDirectory: true } folder ? (folder.FullPath, Tr(" into '{0}'", folder.Name)) : (_state.Directory, string.Empty);
 
     private static bool ShouldMove(DragEventArgs e, IReadOnlyList<string> paths, string target)
     {
@@ -1206,6 +1174,13 @@ public sealed partial class FolderPane : UserControl, IDisposable
         ErrorMessage.Text = message;
         ErrorBar.IsVisible = true;
         ReportStatus(title.Length > 0 ? $"{title}." : message);
+    }
+
+    /// <summary>Hides the error bar if it still shows the error of this title, not another one shown since.</summary>
+    public void ClearError(string title)
+    {
+        if (ErrorBar.IsVisible && ErrorTitle.Text == title)
+            ErrorBar.IsVisible = false;
     }
 
     public void Dispose()

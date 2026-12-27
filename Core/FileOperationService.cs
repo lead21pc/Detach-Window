@@ -11,7 +11,11 @@ public sealed record DirectoryLoadResult(
 public sealed record FileOperationResult(
     int SucceededCount,
     IReadOnlyList<string> Errors,
-    IReadOnlyList<string> CreatedPaths);
+    IReadOnlyList<TransferredItem> Transferred)
+{
+    /// <summary>Where the items arrived, a folder that was only partly copied too.</summary>
+    public IReadOnlyList<string> CreatedPaths => Transferred.Select(t => t.To).ToList();
+}
 
 public static class FileOperationService
 {
@@ -159,7 +163,7 @@ public static class FileOperationService
         return Task.Run(() =>
         {
             var errors = new List<string>();
-            var created = new List<string>();
+            var created = new List<TransferredItem>();
             var ok = 0;
 
             if (!Directory.Exists(targetDirectory))
@@ -177,7 +181,7 @@ public static class FileOperationService
                     {
                         var dest = GetUniqueDestinationPath(targetDirectory, Path.GetFileName(src), isDirectory: false);
                         File.Copy(src, dest, overwrite: false);
-                        created.Add(dest);
+                        created.Add(new(src, dest));
                         ok++;
                     }
                     else if (Directory.Exists(src))
@@ -203,7 +207,7 @@ public static class FileOperationService
                         finally
                         {
                             if (Directory.Exists(dest))
-                                created.Add(dest);
+                                created.Add(new(src, dest));
                         }
 
                         if (outcome.FailedCount == 0)
@@ -236,7 +240,7 @@ public static class FileOperationService
         return Task.Run(() =>
         {
             var errors = new List<string>();
-            var created = new List<string>();
+            var created = new List<TransferredItem>();
             var ok = 0;
 
             if (!Directory.Exists(targetDirectory))
@@ -263,7 +267,7 @@ public static class FileOperationService
                     {
                         var dest = GetUniqueDestinationPath(normTarget, Path.GetFileName(src), isDirectory: false);
                         MoveFileCrossVolumeSafe(src, dest);
-                        created.Add(dest);
+                        created.Add(new(src, dest));
                         ok++;
                     }
                     else if (Directory.Exists(src))
@@ -283,7 +287,7 @@ public static class FileOperationService
                         finally
                         {
                             if (Directory.Exists(dest))
-                                created.Add(dest);
+                                created.Add(new(src, dest));
                         }
 
                         if (moved)

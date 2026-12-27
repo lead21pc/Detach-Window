@@ -137,11 +137,11 @@ public static class Texts
                     found[code] = language;
                 }
                 else
-                    errors.Add($"{Path.GetFileName(file)} has no name for its language.");
+                    errors.Add(Tr("{0} has no name for its language.", Path.GetFileName(file)));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                errors.Add($"{Path.GetFileName(file)} could not be read: {ex.Message}");
+                errors.Add(Tr("{0} could not be read: {1}", Path.GetFileName(file), ex.Message));
             }
         }
 
