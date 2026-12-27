@@ -118,13 +118,18 @@ public static class ShellFileOperation
 
         internal List<TransferredItem> Done { get; } = [];
 
-        private void Note(IShellItem item, int hr, IShellItem? created)
+        private void Note(IShellItem item, IShellItem folder, string? newName, int hr, IShellItem? created)
         {
+            TraceLog.Line($"file operation: {PathOf(item)} -> {PathOf(created)} ({PathOf(folder)}, {newName}) 0x{hr:X8}");
             // Items inside a folder that is copied are reported too; only what was asked for counts. A folder merged into
             // one that was there is not new: taking it back would take the old one too.
             if (hr < 0 || hr is COPYENGINE_S_USER_IGNORED or COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE)
                 return;
-            if (PathOf(item) is not { } from || !_sources.Contains(from) || PathOf(created) is not { } to)
+            if (PathOf(item) is not { } from || !_sources.Contains(from))
+                return;
+            // Windows does not always hand over the item it made; then it is the folder and the name it was given.
+            var to = PathOf(created) ?? (PathOf(folder) is { } there ? Path.Combine(there, newName is { Length: > 0 } ? newName : PathResolver.NameOf(from)) : null);
+            if (to is null)
                 return;
             Done.Add(new TransferredItem(from, to));
         }
@@ -137,7 +142,7 @@ public static class ShellFileOperation
 
         public int PostMoveItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string? pszNewName, int hrMove, IShellItem? psiNewlyCreated)
         {
-            Note(psiItem, hrMove, psiNewlyCreated);
+            Note(psiItem, psiDestinationFolder, pszNewName, hrMove, psiNewlyCreated);
             return 0;
         }
 
@@ -145,7 +150,7 @@ public static class ShellFileOperation
 
         public int PostCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string? pszNewName, int hrCopy, IShellItem? psiNewlyCreated)
         {
-            Note(psiItem, hrCopy, psiNewlyCreated);
+            Note(psiItem, psiDestinationFolder, pszNewName, hrCopy, psiNewlyCreated);
             return 0;
         }
 

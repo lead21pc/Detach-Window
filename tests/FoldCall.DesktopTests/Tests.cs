@@ -512,6 +512,7 @@ internal static class Tests
         await Input.ClickAsync(CenterOf(List(target.Pane)));
         await Input.PressAsync(Key.V, Command);
         await WaitAsync(() => Names(source.Pane) is ["copied"], "the move");
+        await WaitAsync(() => app.Host.History.Latest is MovedStep, $"the move to be in the history, not {app.Host.History.Latest?.Description ?? "nothing"}");
         await UndoAsync(source);
         await WaitAsync(() => Names(source.Pane) is ["copied", "moved"] && Names(target.Pane) is ["there"], "the file to move back");
 
