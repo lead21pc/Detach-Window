@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using FoldCall.Core;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -55,11 +56,11 @@ internal sealed class KeyBox : Button
 
         _listening = true;
         _modifierSeen = false;
-        Content = "Press keys...";
+        Content = Tr("Press keys...");
         Focus();
         // Otherwise the keys of other presets would call their folders instead of arriving here.
         _host.PauseHotkeys();
-        Said?.Invoke(_inside || _key is null ? "Press the keys to use, or Esc to stop." : "Press the keys to use, Delete for none, or Esc to stop.");
+        Said?.Invoke(_inside || _key is null ? Tr("Press the keys to use, or Esc to stop.") : Tr("Press the keys to use, Delete for none, or Esc to stop."));
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)
@@ -83,7 +84,7 @@ internal sealed class KeyBox : Button
         ShowKey();
     }
 
-    private void ShowKey() => Content = _key?.ToString() ?? (_inside ? "+" : "Set key");
+    private void ShowKey() => Content = _key?.ToString() ?? (_inside ? "+" : Tr("Set key"));
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
@@ -109,7 +110,7 @@ internal sealed class KeyBox : Button
         Shortcut? key = _inside ? ShortcutOf(e) : ToVirtualKey(e.Key) is { } virtualKey ? new Shortcut(Modifiers(e.KeyModifiers, command: KeyModifiers.Control), virtualKey) : null;
         if (key is null)
         {
-            Said?.Invoke("This key cannot be used. Try a letter, a digit or F1 to F12.");
+            Said?.Invoke(Tr("This key cannot be used. Try a letter, a digit or F1 to F12."));
             return;
         }
 
@@ -141,7 +142,7 @@ internal sealed class KeyBox : Button
         {
             // Keys that another program has claimed never arrive here, so say what that silence means.
             _modifierSeen = false;
-            Said?.Invoke("No other key arrived. If you did press one, Windows or another program already uses these keys.");
+            Said?.Invoke(Tr("No other key arrived. If you did press one, Windows or another program already uses these keys."));
         }
     }
 

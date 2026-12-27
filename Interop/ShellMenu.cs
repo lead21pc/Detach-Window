@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Interop;
 
@@ -45,7 +46,7 @@ public static class ShellMenu
             var hr = menu.Menu.QueryContextMenu(popup, 0, FirstCommand, LastCommand, flags);
             if (hr < 0)
             {
-                error = $"Windows has no menu for this (0x{hr:X8}).";
+                error = Tr("Windows has no menu for this (0x{0:X8}).", hr);
                 return false;
             }
 
@@ -137,7 +138,7 @@ public static class ShellMenu
                 result = SHMultiFileProperties(data, 0);
             if (result >= 0)
                 return true;
-            error = $"Windows cannot show the properties (code {result:X8}).";
+            error = Tr("Windows cannot show the properties (code {0:X8}).", result);
             return false;
         }
         finally
@@ -200,7 +201,7 @@ public static class ShellMenu
 
         var hr = menu.InvokeCommand(ref info);
         // Cancelled by the user (ERROR_CANCELLED) is not a problem.
-        error = hr >= 0 || hr == unchecked((int)0x800704C7) ? null : $"Windows could not do it (0x{hr:X8}).";
+        error = hr >= 0 || hr == unchecked((int)0x800704C7) ? null : Tr("Windows could not do it (0x{0:X8}).", hr);
         return error is null;
     }
 
@@ -243,7 +244,7 @@ public static class ShellMenu
         {
             if (SHParseDisplayName(folder, IntPtr.Zero, out var folderPidl, 0, out _) < 0)
             {
-                error = "Windows does not know this folder.";
+                error = Tr("Windows does not know this folder.");
                 return null;
             }
 
@@ -267,7 +268,7 @@ public static class ShellMenu
                 if (shellFolder.CreateViewObject(owner, IidContextMenu, out var view) < 0 || view is not IContextMenu background)
                 {
                     Marshal.ReleaseComObject(shellFolder);
-                    error = "Windows has no menu for this folder.";
+                    error = Tr("Windows has no menu for this folder.");
                     return null;
                 }
 
@@ -276,7 +277,7 @@ public static class ShellMenu
 
             if (SHBindToObject(folderPidl, IidShellFolder, out var parentObject) < 0)
             {
-                error = "Windows cannot open this folder.";
+                error = Tr("Windows cannot open this folder.");
                 return null;
             }
 
@@ -287,7 +288,7 @@ public static class ShellMenu
                 if (SHParseDisplayName(paths[i], IntPtr.Zero, out var pidl, 0, out _) < 0)
                 {
                     Marshal.ReleaseComObject(parent);
-                    error = $"Windows does not know '{Path.GetFileName(paths[i])}'.";
+                    error = Tr("Windows does not know '{0}'.", Path.GetFileName(paths[i]));
                     return null;
                 }
 
@@ -299,7 +300,7 @@ public static class ShellMenu
                 ui is null || (!dataObject && ui is not IContextMenu))
             {
                 Marshal.ReleaseComObject(parent);
-                error = "Windows has no menu for these items.";
+                error = Tr("Windows has no menu for these items.");
                 return null;
             }
 

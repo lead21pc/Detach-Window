@@ -1,3 +1,4 @@
+using static FoldCall.Core.Texts;
 namespace FoldCall.Core;
 
 /// <summary>Something the user did to files that Ctrl+Z can take back.</summary>
@@ -76,12 +77,12 @@ public sealed class UndoHistory
                 .Select(source => new MovedItem(source, Path.Combine(target, PathResolver.NameOf(source))))
                 .Where(item => Path.Exists(item.To) && !namesBefore.Contains(PathResolver.NameOf(item.To)))
                 .ToList();
-            return moved.Count == 0 ? null : new MovedStep(moved, $"Move of {Items(moved.Count)}");
+            return moved.Count == 0 ? null : new MovedStep(moved, Tr("Move of {0}", Items(moved.Count)));
         }
 
         var created = namesAfter.Where(name => !namesBefore.Contains(name)).Select(name => Path.Combine(target, name)).ToList();
-        return created.Count == 0 ? null : new CreatedStep(created, $"Copy of {Items(created.Count)}");
+        return created.Count == 0 ? null : new CreatedStep(created, Tr("Copy of {0}", Items(created.Count)));
     }
 
-    public static string Items(int count) => count == 1 ? "1 item" : $"{count} items";
+    public static string Items(int count) => count == 1 ? Tr("1 item") : Tr("{0} items", count);
 }

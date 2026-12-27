@@ -46,6 +46,7 @@ internal static class Tests
         ("This PC lists the drives, and Up from a drive goes there", ThisPc),
         ("Alt and the arrows, and Ctrl+L, move around as in Explorer", ExplorerKeys),
         ("A key changed in the settings works at once, and a taken key is refused", KeyTableChanges),
+        ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
@@ -681,6 +682,43 @@ internal static class Tests
             await WaitAsync(() => window.KeysPanel is { IsOpen: true, Content: Visual }, "the key table to open");
             await SettleAsync();
             return (Visual)window.KeysPanel.Content!;
+        }
+    }
+
+    private static async Task Vietnamese(Session app)
+    {
+        Texts.Use("vi", Languages.Available["vi"]);
+        try
+        {
+            var dir = app.Folder("tiengviet", "a.txt", "b.txt");
+            var window = await app.OpenAsync(dir, 60, 60, 760, 520);
+            await WaitAsync(() => window.Pane.VisibleItems.Count == 2, "the files");
+            Check(Find<Button>(window.Pane, "NameHeader").Content as string == "Tên", "The name column is not in Vietnamese.");
+            Check(ToolTip.GetTip(Find<Button>(window.Pane, "BackButton")) as string == "Quay lại", "The back button is not in Vietnamese.");
+            await ClickRowAsync(window.Pane, "a.txt");
+            await WaitAsync(() => Find<TextBlock>(window, "StatusText").Text?.Contains("2 mục", StringComparison.Ordinal) == true, "the status in Vietnamese");
+
+            var panel = await OpenSettingsAsync(window);
+            var choice = Find<ComboBox>(panel, "LanguageChoice");
+            Check(choice.SelectedItem as string == "Tiếng Việt", $"The language shown is {choice.SelectedItem}.");
+            choice.BringIntoView();
+            await SettleAsync();
+            await app.ScreenshotAsync("vietnamese");
+            choice.SelectedIndex = 0;
+            await WaitAsync(() => Find<Button>(panel, "RestartButton").IsVisible, "the offer to restart");
+            Check(WorkspaceStorage.Load().Language == Texts.English, "English is not saved for the next start.");
+            window.HideSettings();
+
+            await Input.ClickAsync(CenterOf(Find<Button>(await OpenSettingsAsync(window), "KeysButton")));
+            await WaitAsync(() => window.KeysPanel is { IsOpen: true, Content: Visual }, "the key table to open");
+            await SettleAsync();
+            window.HideSettings();
+            Check(Texts.Missed.Count == 0, "Not translated: " + string.Join(" | ", Texts.Missed));
+        }
+        finally
+        {
+            app.Host.SetLanguage("");
+            Texts.Use(Texts.English, null);
         }
     }
 

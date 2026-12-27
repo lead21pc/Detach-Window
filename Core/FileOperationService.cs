@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Core;
 
@@ -21,7 +22,7 @@ public static class FileOperationService
             if (PathResolver.IsThisPc(directory))
                 return new DirectoryLoadResult(directory, Drives(), null);
             if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
-                return new DirectoryLoadResult(directory, Array.Empty<FileEntry>(), $"Directory not found: {directory}");
+                return new DirectoryLoadResult(directory, Array.Empty<FileEntry>(), Tr("Directory not found: {0}", directory));
 
             try
             {
@@ -41,7 +42,7 @@ public static class FileOperationService
                                 IsDirectory: true,
                                 SizeBytes: 0,
                                 ModifiedUtc: dir.LastWriteTimeUtc,
-                                TypeLabel: "File folder",
+                                TypeLabel: Tr("File folder"),
                                 Extension: string.Empty,
                                 IsHidden: IsHidden(dir)));
                         }
@@ -49,7 +50,7 @@ public static class FileOperationService
                         {
                             var ext = file.Extension;
                             var typeLabel = string.IsNullOrEmpty(ext)
-                                ? "File"
+                                ? Tr("File")
                                 : $"{ext.TrimStart('.').ToUpperInvariant()} File";
 
                             list.Add(new FileEntry(
@@ -104,7 +105,7 @@ public static class FileOperationService
                 };
                 var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? kind : drive.VolumeLabel;
                 var name = OperatingSystem.IsWindows() ? $"{label} ({letter})" : drive.Name;
-                var space = $"{FormatBytes(drive.AvailableFreeSpace)} free of {FormatBytes(drive.TotalSize)}";
+                var space = Tr("{0} free of {1}", FormatBytes(drive.AvailableFreeSpace), FormatBytes(drive.TotalSize));
                 drives.Add(new FileEntry(drive.Name, name, IsDirectory: true, 0, DateTime.MinValue, kind, string.Empty, Note: space));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -163,7 +164,7 @@ public static class FileOperationService
 
             if (!Directory.Exists(targetDirectory))
             {
-                errors.Add($"Target folder does not exist: {targetDirectory}");
+                errors.Add(Tr("Target folder does not exist: {0}", targetDirectory));
                 return new FileOperationResult(0, errors, created);
             }
 
@@ -183,13 +184,13 @@ public static class FileOperationService
                     {
                         if (IsReparsePoint(src))
                         {
-                            errors.Add($"Skipped symlink/junction '{PathResolver.NameOf(src)}'.");
+                            errors.Add(Tr("Skipped symlink/junction '{0}'.", PathResolver.NameOf(src)));
                             continue;
                         }
 
                         if (IsInsideItself(src, targetDirectory))
                         {
-                            errors.Add($"Cannot copy '{Path.GetFileName(src)}' into itself or a subfolder.");
+                            errors.Add(Tr("Cannot copy '{0}' into itself or a subfolder.", Path.GetFileName(src)));
                             continue;
                         }
 
@@ -210,7 +211,7 @@ public static class FileOperationService
                     }
                     else
                     {
-                        errors.Add($"Source not found: {src}");
+                        errors.Add(Tr("Source not found: {0}", src));
                     }
                 }
                 catch (OperationCanceledException)
@@ -240,7 +241,7 @@ public static class FileOperationService
 
             if (!Directory.Exists(targetDirectory))
             {
-                errors.Add($"Target folder does not exist: {targetDirectory}");
+                errors.Add(Tr("Target folder does not exist: {0}", targetDirectory));
                 return new FileOperationResult(0, errors, created);
             }
 
@@ -269,7 +270,7 @@ public static class FileOperationService
                     {
                         if (IsInsideItself(src, normTarget))
                         {
-                            errors.Add($"Cannot move '{Path.GetFileName(src)}' into itself or a subfolder.");
+                            errors.Add(Tr("Cannot move '{0}' into itself or a subfolder.", Path.GetFileName(src)));
                             continue;
                         }
 
@@ -290,7 +291,7 @@ public static class FileOperationService
                     }
                     else
                     {
-                        errors.Add($"Source not found: {src}");
+                        errors.Add(Tr("Source not found: {0}", src));
                     }
                 }
                 catch (OperationCanceledException)
@@ -315,14 +316,14 @@ public static class FileOperationService
         var trimmed = newName.Trim();
         if (string.IsNullOrEmpty(trimmed) || trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
-            error = "Invalid file or folder name.";
+            error = Tr("Invalid file or folder name.");
             return false;
         }
 
         var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(fullPath));
         if (string.IsNullOrEmpty(parent))
         {
-            error = "Cannot rename a root drive.";
+            error = Tr("Cannot rename a root drive.");
             return false;
         }
 
@@ -337,7 +338,7 @@ public static class FileOperationService
         var caseOnly = string.Equals(fullPath, candidate, PathResolver.Comparison);
         if (!caseOnly && (File.Exists(candidate) || Directory.Exists(candidate)))
         {
-            error = $"An item named '{trimmed}' already exists.";
+            error = Tr("An item named '{0}' already exists.", trimmed);
             return false;
         }
 
@@ -371,7 +372,7 @@ public static class FileOperationService
             }
             else
             {
-                error = "Item no longer exists.";
+                error = Tr("Item no longer exists.");
                 return false;
             }
 
@@ -392,11 +393,11 @@ public static class FileOperationService
 
         if (!Directory.Exists(parentDirectory))
         {
-            error = "Parent folder does not exist.";
+            error = Tr("Parent folder does not exist.");
             return false;
         }
 
-        var cleanBase = string.IsNullOrWhiteSpace(baseName) ? "New folder" : baseName.Trim();
+        var cleanBase = string.IsNullOrWhiteSpace(baseName) ? Tr("New folder") : baseName.Trim();
         var candidate = Path.Combine(parentDirectory, cleanBase);
         var index = 2;
         while (Directory.Exists(candidate) || File.Exists(candidate))
@@ -473,7 +474,7 @@ public static class FileOperationService
     {
         var lines = errors.Take(maxLines).ToList();
         if (errors.Count > maxLines)
-            lines.Add($"...and {errors.Count - maxLines} more.");
+            lines.Add(Tr("...and {0} more.", errors.Count - maxLines));
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -613,7 +614,7 @@ public static class FileOperationService
             if (IsReparsePoint(dir))
             {
                 outcome.SkippedLinkCount++;
-                errors.Add($"Skipped symlink/junction '{Path.GetFileName(dir)}'.");
+                errors.Add(Tr("Skipped symlink/junction '{0}'.", Path.GetFileName(dir)));
                 continue;
             }
 
@@ -645,7 +646,7 @@ public static class FileOperationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new IOException($"Copied, but the original could not be removed: {ex.Message}", ex);
+            throw new IOException(Tr("Copied, but the original could not be removed: {0}", ex.Message), ex);
         }
     }
 
@@ -659,7 +660,7 @@ public static class FileOperationService
 
         if (IsReparsePoint(src))
         {
-            errors.Add($"Cannot move symlink/junction '{PathResolver.NameOf(src)}' across volumes.");
+            errors.Add(Tr("Cannot move symlink/junction '{0}' across volumes.", PathResolver.NameOf(src)));
             return false;
         }
 
@@ -677,7 +678,7 @@ public static class FileOperationService
         CopyDirectoryRecursive(src, dest, outcome, errors, ct);
         if (outcome.FailedCount > 0 || outcome.SkippedLinkCount > 0)
         {
-            errors.Add($"Source '{name}' was not deleted because some items were not copied.");
+            errors.Add(Tr("Source '{0}' was not deleted because some items were not copied.", name));
             return false;
         }
 
@@ -705,7 +706,7 @@ public static class FileOperationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            errors.Add($"{Path.GetFileName(path)}: copied, but the original could not be removed: {ex.Message}");
+            errors.Add(Tr("{0}: copied, but the original could not be removed: {1}", Path.GetFileName(path), ex.Message));
             return false;
         }
     }

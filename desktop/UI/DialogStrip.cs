@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using FoldCall.Core;
 using FoldCall.Interop;
 using FoldCall.Platform;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -51,7 +52,7 @@ internal sealed class DialogStrip : Window
                 Spacing = 8,
                 Children =
                 {
-                    new TextBlock { Text = "Go to", Foreground = Brushes.White, Opacity = 0.75, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = Tr("Go to"), Foreground = Brushes.White, Opacity = 0.75, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
                     _buttons
                 }
             }

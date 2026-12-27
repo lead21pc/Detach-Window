@@ -1,3 +1,4 @@
+using static FoldCall.Core.Texts;
 namespace FoldCall.Core;
 
 /// <summary>Something that a key does inside the windows of FoldCall, with the keys it has unless the user changes them.</summary>
@@ -83,24 +84,24 @@ public sealed class KeyTable
     public string? Problem(string id, Shortcut key, IEnumerable<Preset> presets)
     {
         if (KeysOf(id).Contains(key))
-            return $"{key} already does this.";
+            return Tr("{0} already does this.", key);
         if (ActionAt(key) is { } other)
-            return $"{key} is already used for \"{Find(other)!.Name}\". Take it away there first.";
+            return Tr("{0} is already used for \"{1}\". Take it away there first.", key, Tr(Find(other)!.Name));
         if (PaneNumber(key) is var pane and > 0)
-            return $"{key} sends what you chose to pane {pane} of a group.";
+            return Tr("{0} sends what you chose to pane {1} of a group.", key, pane);
         if (presets.FirstOrDefault(p => p.Key == key) is { } preset)
-            return $"{key} calls the preset \"{preset.Name}\" in every program, so it would never get here.";
+            return Tr("{0} calls the preset \"{1}\" in every program, so it would never get here.", key, preset.Name);
         if ((key.Modifiers & Shortcut.Windows) != 0 || IsWindowsOwn(key))
-            return $"Windows keeps {key} for itself.";
+            return Tr("Windows keeps {0} for itself.", key);
         if ((key.Modifiers & ~Shift) == 0 && !MayStandAlone(key.VirtualKey))
-            return $"{key} is needed to type a name and to move through the list. Hold Ctrl or Alt as well.";
+            return Tr("{0} is needed to type a name and to move through the list. Hold Ctrl or Alt as well.", key);
         return null;
     }
 
     public string? Add(string id, Shortcut key, IEnumerable<Preset> presets)
     {
         if (Find(id) is null)
-            return "There is no such thing to do.";
+            return Tr("There is no such thing to do.");
         if (Problem(id, key, presets) is { } problem)
             return problem;
         _own[id] = [.. KeysOf(id), key];

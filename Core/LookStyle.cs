@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Core;
 
@@ -184,7 +185,7 @@ public sealed class LookStyle
             style.Name = name;
             if (style.BadColor() is { } bad)
             {
-                error = $"{Path.GetFileName(path)}: '{bad}' is not a colour. Write it as #RRGGBB or #AARRGGBB.";
+                error = Tr("{0}: '{1}' is not a colour. Write it as #RRGGBB or #AARRGGBB.", Path.GetFileName(path), bad);
                 return fallback;
             }
 
@@ -192,7 +193,7 @@ public sealed class LookStyle
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
         {
-            error = $"{Path.GetFileName(path)} could not be read: {ex.Message}";
+            error = Tr("{0} could not be read: {1}", Path.GetFileName(path), ex.Message);
             return fallback;
         }
     }

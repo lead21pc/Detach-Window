@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -20,11 +21,11 @@ internal sealed class AppTray : IDisposable
             Menu = new NativeMenu
             {
                 Item("New Folder Window", () => _ = host.OpenNewWindowAsync(null)),
-                new NativeMenuItem("Presets") { Menu = _presets },
+                new NativeMenuItem(Tr("Presets")) { Menu = _presets },
                 new NativeMenuItemSeparator(),
-                Item("Settings...", host.ShowSettings),
+                Item(Tr("Settings..."), host.ShowSettings),
                 new NativeMenuItemSeparator(),
-                Item("Exit", host.Exit)
+                Item(Tr("Exit"), host.Exit)
             }
         };
         _icon.Clicked += (_, _) => host.FocusOrOpenNewWindow();
@@ -40,7 +41,7 @@ internal sealed class AppTray : IDisposable
         foreach (var preset in _host.Presets)
             _presets.Items.Add(Item(preset.Name.Replace("_", "__"), () => _host.Press(preset.Id)));
         if (_presets.Items.Count == 0)
-            _presets.Items.Add(new NativeMenuItem("(None yet)") { IsEnabled = false });
+            _presets.Items.Add(new NativeMenuItem(Tr("(None yet)")) { IsEnabled = false });
     }
 
     private static NativeMenuItem Item(string text, Action action)

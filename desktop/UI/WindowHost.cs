@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using FoldCall.Core;
 using FoldCall.Interop;
 using FoldCall.Platform;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -14,6 +15,7 @@ public sealed class WindowHost
 {
     private readonly WorkspaceCoordinator _coordinator;
     private readonly Action _onExit;
+    private bool _restart;
     private readonly IHotkeyHost _hotkeyHost;
     private readonly WinEHookHost? _winEHook;
     private readonly AppTray _tray;
@@ -83,7 +85,7 @@ public sealed class WindowHost
         {
             var inactive = _coordinator.Presets.Where(p => _hotkeyErrors.ContainsKey(p.Id)).Select(p => $"{p.Key} ({p.Name}): {_hotkeyErrors[p.Id]}").ToList();
             foreach (var pane in _panes.Values)
-                pane.ReportError(FileOperationService.SummarizeErrors(inactive), "Some preset keys do not work now");
+                pane.ReportError(FileOperationService.SummarizeErrors(inactive), Tr("Some preset keys do not work now"));
         }
 
         if (_coordinator.InterceptWinE)
@@ -318,14 +320,14 @@ public sealed class WindowHost
         if (_recording is null)
         {
             _recording = new WorkspaceSnapshot(_coordinator);
-            window.SetStatus("Recording: open, bind and arrange folders, then press the button again.");
+            window.SetStatus(Tr("Recording: open, bind and arrange folders, then press the button again."));
         }
         else
         {
             var changed = _recording.ChangedWindows();
             if (changed.Count == 0)
             {
-                window.SetStatus("Nothing was opened, bound or moved, so there is nothing to save.");
+                window.SetStatus(Tr("Nothing was opened, bound or moved, so there is nothing to save."));
             }
             else
             {
@@ -333,7 +335,7 @@ public sealed class WindowHost
                 var preset = _coordinator.SavePreset(name, changed.Select(w => w.Item).ToList());
                 _coordinator.NoteCalled(_recording.WayBack(preset.Id, changed.Select(w => w.Id)));
                 SaveState();
-                window.SetStatus($"'{name}' is now on the title bar. Press it to send these folders home, and again to call them.");
+                window.SetStatus(Tr("'{0}' is now on the title bar. Press it to send these folders home, and again to call them.", name));
             }
 
             _recording = null;
@@ -452,7 +454,7 @@ public sealed class WindowHost
         if (key is { } wanted)
         {
             if (_coordinator.Presets.FirstOrDefault(p => p != preset && p.Key == wanted) is { } owner)
-                return (ShortcutVerdict.Impossible, $"{wanted} already belongs to '{owner.Name}'.");
+                return (ShortcutVerdict.Impossible, Tr("{0} already belongs to '{1}'.", wanted, owner.Name));
             var judged = wanted.Judge(OperatingSystem.IsWindows() ? KeyboardLayout.TypedBy(wanted) : null);
             if (judged.Verdict == ShortcutVerdict.Impossible)
                 return judged;
@@ -462,9 +464,9 @@ public sealed class WindowHost
             if (judged.Verdict == ShortcutVerdict.Doubtful && judged.Reason is { } reason)
                 doubts.Add(reason);
             if (KeyTable.PaneNumber(wanted) is > 0 and var pane)
-                doubts.Add($"In a group {wanted} sends what you chose to pane {pane}, and would not do that any more.");
+                doubts.Add(Tr("In a group {0} sends what you chose to pane {1}, and would not do that any more.", wanted, pane));
             if (Keys.ActionAt(wanted) is { } action)
-                doubts.Add($"In FoldCall's windows {wanted} is for \"{KeyTable.Find(action)!.Name}\". It would call these folders there instead.");
+                doubts.Add(Tr("In FoldCall's windows {0} is for \"{1}\". It would call these folders there instead.", wanted, Tr(KeyTable.Find(action)!.Name)));
             if (doubts.Count > 0 && !insist)
                 return (ShortcutVerdict.Doubtful, string.Join(" ", doubts));
         }
@@ -476,7 +478,7 @@ public sealed class WindowHost
         {
             preset.Key = before;
             RebindHotkeys();
-            return (ShortcutVerdict.Impossible, $"{key} cannot be used. {problem}");
+            return (ShortcutVerdict.Impossible, Tr("{0} cannot be used. {1}", key, problem));
         }
 
         SaveState();
@@ -763,7 +765,7 @@ public sealed class WindowHost
 
     public bool TrySetWinE(bool enabled, out string? error)
     {
-        error = "Only available on Windows.";
+        error = Tr("Only available on Windows.");
         if (_winEHook is null || !_winEHook.TrySetEnabled(enabled, out error))
             return false;
 
@@ -839,6 +841,20 @@ public sealed class WindowHost
         _ => ThemeVariant.Default
     };
 
+    /// <summary>The language of the next start; the windows are not made again for it.</summary>
+    public void SetLanguage(string code)
+    {
+        _coordinator.Language = code;
+        SaveState();
+    }
+
+    /// <summary>Exits, and starts again once this one has let go of everything, to speak another language.</summary>
+    public void Restart()
+    {
+        _restart = true;
+        Exit();
+    }
+
     /// <summary>Glass, Paper or Ink; every window changes at once.</summary>
     public void SetStyle(string name)
     {
@@ -906,6 +922,17 @@ public sealed class WindowHost
         foreach (var pane in _panes.Values)
             pane.Dispose();
         _onExit();
+        if (_restart && Environment.ProcessPath is { } path)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                TraceLog.Line($"Could not start again: {ex.Message}");
+            }
+        }
     }
 
     private static string ResolveInitialDirectory(string? candidate)

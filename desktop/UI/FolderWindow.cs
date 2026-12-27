@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using FoldCall.Core;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -20,7 +21,7 @@ public sealed class FolderWindow : GlassWindow
     {
         get
         {
-            var add = Icons.Button("NewWindowButton", "New window", Icons.Add);
+            var add = Icons.Button("NewWindowButton", Tr("New window"), Icons.Add);
             add.Click += (_, _) => _ = Host.OpenNewWindowAsync(Coordinator.FindWindow(Id)?.Directory);
             yield return add;
         }
