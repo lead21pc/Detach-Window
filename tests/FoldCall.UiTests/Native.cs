@@ -223,6 +223,14 @@ public static class Native
     }
 
     /// <summary>A right click, with Shift held if asked.</summary>
+    public static void LeftClick(int x, int y)
+    {
+        MoveMouse(x, y);
+        Thread.Sleep(100);
+        Mouse(MOUSEEVENTF_LEFTDOWN);
+        Mouse(MOUSEEVENTF_LEFTUP);
+    }
+
     public static void RightClick(int x, int y, bool shift = false)
     {
         MoveMouse(x, y);

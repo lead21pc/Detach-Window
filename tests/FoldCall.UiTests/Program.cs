@@ -546,7 +546,9 @@ static void OpenDialogGoesToFolder(AppSession app)
 
         var button = Wait.For(() => AutomationElement.FromHandle(strip).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "dialog target")),
             e => e is not null, "the button of the folder on the strip");
-        ((InvokePattern)button!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        // With the mouse, as a user does: an automation call would activate the strip itself.
+        var (x, y) = AppWindow.CenterOf(button!);
+        Native.LeftClick(x, y);
         Wait.For(
             // Its address bar names the folder; the file shows as "picked" where Windows hides extensions.
             () => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, $"Address: {folder}")),
