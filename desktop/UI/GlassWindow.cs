@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using FoldCall.Core;
+using FoldCall.Interop;
 using FoldCall.Platform;
 
 namespace FoldCall.UI;
@@ -89,6 +90,8 @@ public abstract class GlassWindow : Window
         {
             ResizeGuard.Attach(this);
             WindowDrag.Attach(this, Host);
+            Win32Properties.AddWndProcHookCallback(this, (IntPtr _, uint message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+                OperatingSystem.IsWindows() ? ShellMenu.OnMessage(message, wParam, lParam, ref handled) : IntPtr.Zero);
         }
 
         Resized += (_, _) => QueueRecordBounds();

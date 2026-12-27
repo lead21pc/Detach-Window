@@ -25,7 +25,10 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Unreadable state.json is kept as a backup", UnreadableStateIsKept),
     ("Drag between two app windows moves the file", DragBetweenAppWindows),
     ("Drag from Explorer on the same drive never deletes a file that failed to move", DragFromExplorerKeepsFailedFile),
-    ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies)
+    ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies),
+    ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
+    ("Alt+Enter shows the properties of Windows", PropertiesOpen),
+    ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName)
 };
 
 Native.EnableDpiAwareness();
@@ -443,6 +446,64 @@ static AppWindow DragFromExplorer(AppSession app, string from, string item, stri
     var end = target.Center("DetailsListView");
     Native.Drag((int)box.X + 40, (int)(box.Y + box.Height / 2), end.X, end.Y);
     return target;
+}
+
+static void WindowsMenuOpens(AppSession app)
+{
+    var window = app.OpenFolder(app.Folder("menu", "a.txt", "b.txt"));
+    Wait.Until(() => window.ItemNames.Count == 2, "the files");
+
+    foreach (var (what, where) in new[] { ("a file", AppWindow.CenterOf(window.Item("a.txt"))), ("the empty space", window.Center("DetailsListView")) })
+    {
+        Native.Activate(window.Hwnd);
+        Native.RightClick(where.X, where.Y, shift: true);
+        var menu = Wait.For(() => Native.TopLevelWindows("#32768", app.ProcessId).FirstOrDefault(), h => h != IntPtr.Zero, $"Windows' menu for {what}");
+        var items = Native.MenuItemCount(menu);
+        Native.Press(Native.VK_ESCAPE);
+        Wait.Until(() => Native.TopLevelWindows("#32768", app.ProcessId).Count == 0, "the menu to close");
+        Check(items >= 3, $"Windows' menu for {what} has only {items} entries.");
+        if (what == "a file")
+            Check(window.SelectedNames.SequenceEqual(["a.txt"]), "The file under the mouse is not the one chosen.");
+        else
+            Check(window.SelectedNames.Count == 0, "The empty space did not stand for the folder.");
+    }
+
+    Check(window.ErrorBarText.Length == 0, $"Unexpected error: {window.ErrorBarText}");
+}
+
+static void PropertiesOpen(AppSession app)
+{
+    var window = app.OpenFolder(app.Folder("properties", "report.txt"));
+    window.Select("report.txt");
+    window.Press(Native.VK_MENU, Native.VK_RETURN);
+    var sheet = Wait.For(
+        () => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h).Contains("report.txt", StringComparison.Ordinal) && !Native.Title(h).EndsWith("FoldCall", StringComparison.Ordinal)),
+        h => h != IntPtr.Zero, "the properties of report.txt", timeoutMs: 15000);
+    Native.CloseWindow(sheet);
+    Wait.Until(() => Native.TopLevelWindows(_ => true, app.ProcessId).All(h => h != sheet), "the properties to close");
+}
+
+static void CopyAsksAboutTakenName(AppSession app)
+{
+    var source = app.Folder("ask from", "same.txt");
+    var target = app.Folder("ask to");
+    File.WriteAllText(Path.Combine(target, "same.txt"), "keep me");
+
+    var window = app.OpenFolder(source);
+    window.Select("same.txt");
+    window.Press(Native.VK_CONTROL, 'C');
+    Wait.Until(() => window.Status.Contains("clipboard", StringComparison.Ordinal), "the copy to reach the clipboard");
+    window.NavigateAndWait(target);
+    window.Select("same.txt");
+    var before = Native.TopLevelWindows(_ => true, app.ProcessId);
+    window.Press(Native.VK_CONTROL, 'V');
+
+    // Windows asks in a window of its own: replace, skip, or compare.
+    var question = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).Except(before).FirstOrDefault(), h => h != IntPtr.Zero, "Windows' question", timeoutMs: 15000);
+    Native.CloseWindow(question);
+    Wait.Until(() => window.Status.Length > 0 || window.ErrorBarText.Length > 0, "the app to report how it went");
+    Thread.Sleep(500);
+    Check(File.ReadAllText(Path.Combine(target, "same.txt")) == "keep me", "The file was replaced although nobody said so.");
 }
 
 static void Run(string file, params string[] arguments)

@@ -92,6 +92,8 @@ public sealed class AppSession : IDisposable
 
     private static bool IsAppWindow(string className) => className.StartsWith("Avalonia-", StringComparison.Ordinal);
 
+    public int ProcessId => _process!.Id;
+
     public AppWindow WaitForWindow(string titleStart)
     {
         var hwnd = Wait.For(
