@@ -14,6 +14,15 @@
       <Setter Property="IsVisible" Value="False"/>
     </Style>
 
+    <!-- Under the steps the typed text would show through. -->
+    <Style Selector="TextBox#AddressBox.crumbs">
+      <Setter Property="Foreground" Value="Transparent"/>
+      <Setter Property="CaretBrush" Value="Transparent"/>
+    </Style>
+    <Style Selector="Button.crumb:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+    </Style>
+
     <Style Selector="Button.header">
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderThickness" Value="0"/>
@@ -54,7 +63,17 @@
         </StackPanel>
         <StackPanel Name="PaneTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" Margin="4,0,0,0"/>
         <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="Filter" AutomationProperties.Name="Filter"/>
-        <TextBox Name="AddressBox" Classes="field" MinWidth="0" PlaceholderText="Folder path" AutomationProperties.Name="Folder path"/>
+        <Panel>
+          <TextBox Name="AddressBox" Classes="field" MinWidth="0" PlaceholderText="Folder path" AutomationProperties.Name="Folder path"/>
+          <!-- The steps of the path stand on the box while it is not being typed in. -->
+          <ui:CrumbBar Name="Crumbs" Margin="3,0" ClipToBounds="True"/>
+          <Popup Name="SuggestionPopup" PlacementTarget="{Binding #AddressBox}" Placement="BottomEdgeAlignedLeft" IsLightDismissEnabled="True"
+                 MinWidth="{Binding #AddressBox.Bounds.Width}">
+            <Border Background="{DynamicResource PopupBrush}" CornerRadius="6" Padding="3" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+              <ListBox Name="SuggestionList" MaxHeight="260" Background="Transparent" AutomationProperties.Name="Suggested folders"/>
+            </Border>
+          </Popup>
+        </Panel>
       </DockPanel>
 
       <!-- Stays until dismissed, navigated away from, or replaced by the next file operation. -->
@@ -89,7 +108,7 @@
                 <Image DockPanel.Dock="Left" Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,8,0"/>
                 <TextBlock Classes="subtle" DockPanel.Dock="Right" Width="85" Padding="0,0,4,0" Text="{Binding FormattedSize}" TextAlignment="Right" VerticalAlignment="Center"/>
                 <TextBlock Classes="subtle wide" DockPanel.Dock="Right" Width="105" Padding="4,0" Text="{Binding TypeLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                <TextBlock Classes="subtle medium" DockPanel.Dock="Right" Width="130" Padding="4,0" Text="{Binding FormattedDate}" VerticalAlignment="Center"/>
+                <TextBlock Classes="subtle medium" DockPanel.Dock="Right" Width="130" Padding="4,0" Text="{Binding FormattedDate}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13"/>
               </DockPanel>
             </DataTemplate>

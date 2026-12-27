@@ -69,11 +69,34 @@ public sealed partial class FolderPane : UserControl, IDisposable
         foreach (var header in ((DockPanel)DetailsHeader.Child!).Children.OfType<Button>())
             header.Click += (_, _) => SortBy((SortField)header.Tag!);
 
-        AddressBox.KeyDown += OnAddressKeyDown;
-        AddressBox.LostFocus += (_, _) => ShowAddress();
+        AddressBox.AddHandler(KeyDownEvent, OnAddressKeyDown, RoutingStrategies.Tunnel);
+        AddressBox.GotFocus += (_, _) => ShowCrumbs(false);
+        AddressBox.LostFocus += (_, _) =>
+        {
+            // A click on a suggestion takes the focus from the box first.
+            if (!SuggestionList.IsKeyboardFocusWithin)
+                ShowAddress();
+        };
+        AddressBox.TextChanged += (_, _) => SuggestSoon();
+        Crumbs.StepClicked += (_, path) => NavigateTo(path);
+        Crumbs.EditRequested += (_, _) => EditAddress();
+        SuggestionList.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (SuggestionList.SelectedItem is string chosen)
+                AcceptSuggestion(chosen, go: true);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        SuggestionList.KeyDown += OnSuggestionKeyDown;
+        SuggestionList.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((path, _) => new TextBlock { Text = PathResolver.NameOf(path ?? "") });
+        AddHandler(PointerPressedEvent, OnMouseSideButton, RoutingStrategies.Tunnel);
         FilterBox.TextChanged += (_, _) => ApplyFilterAndSort();
         CloseErrorButton.Click += (_, _) => ErrorBar.IsVisible = false;
         KeyDown += OnPaneKeyDown;
+        // Before the list, which takes Left and Right for itself even with Alt held.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Left or Key.Right or Key.Up && e.Source is not TextBox)
+                e.Handled = ExplorerKey(e.Key, e.KeyModifiers, KeyModifiers.Control);
+        }, RoutingStrategies.Tunnel);
 
         DragDrop.SetAllowDrop(this, true);
         DragDrop.AddDragOverHandler(this, OnDragOver);
@@ -168,8 +191,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private void GoUp()
     {
-        if (Directory.GetParent(_state.Directory) is { } parent)
-            NavigateTo(parent.FullName);
+        if (PathResolver.ParentOf(_state.Directory) is { } parent)
+            NavigateTo(parent);
     }
 
     public void NavigateTo(string directory) => NavigateTo(directory, HistoryStep.New);
@@ -185,7 +208,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var navigation = ++_navigationId;
 
         // An unreachable network path can take many seconds to answer, so never ask on the UI thread.
-        var check = Task.Run(() => Directory.Exists(normalized));
+        var check = Task.Run(() => PathResolver.IsThisPc(normalized) || Directory.Exists(normalized));
         if (await Task.WhenAny(check, Task.Delay(300)) != check && navigation == _navigationId && !_disposed)
             ReportStatus($"Opening {normalized}...");
         var exists = await check;
@@ -246,13 +269,141 @@ public sealed partial class FolderPane : UserControl, IDisposable
     {
         _backButton.IsEnabled = _backStack.Count > 0;
         _forwardButton.IsEnabled = _forwardStack.Count > 0;
-        _upButton.IsEnabled = Directory.GetParent(_state.Directory) is not null;
+        _upButton.IsEnabled = PathResolver.ParentOf(_state.Directory) is not null;
     }
 
     private void ShowAddress()
     {
-        AddressBox.Text = _state.Directory;
+        _suggestCts?.Cancel();
+        SuggestionPopup.IsOpen = false;
+        AddressBox.Text = PathResolver.IsThisPc(_state.Directory) ? PathResolver.ThisPcName : _state.Directory;
+        ShowCrumbs(!AddressBox.IsKeyboardFocusWithin);
         Dispatcher.UIThread.Post(ShowEndOfAddress, DispatcherPriority.Background);
+    }
+
+    private void ShowCrumbs(bool show)
+    {
+        if (show)
+            Crumbs.Show(_state.Directory);
+        Crumbs.IsVisible = show;
+        AddressBox.Classes.Set("crumbs", show);
+    }
+
+    /// <summary>Lets the user type a path, with all of the current one chosen, as Ctrl+L does in Explorer.</summary>
+    private void EditAddress()
+    {
+        ShowCrumbs(false);
+        AddressBox.Focus();
+        AddressBox.SelectAll();
+    }
+
+    // Suggestions while typing a path
+
+    private CancellationTokenSource? _suggestCts;
+
+    private void SuggestSoon()
+    {
+        if (!AddressBox.IsKeyboardFocusWithin)
+            return;
+        _suggestCts?.Cancel();
+        var cts = _suggestCts = new CancellationTokenSource();
+        var text = AddressBox.Text ?? string.Empty;
+        var current = _state.Directory;
+        var showHidden = _coordinator.ShowHiddenFiles;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(120, cts.Token);
+            return Suggestions(text, current, showHidden, cts.Token);
+        }, cts.Token).ContinueWith(found =>
+        {
+            if (cts.IsCancellationRequested || found.IsFaulted || found.IsCanceled || !AddressBox.IsKeyboardFocusWithin)
+                return;
+            SuggestionList.ItemsSource = found.Result;
+            SuggestionPopup.IsOpen = found.Result.Count > 0;
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    /// <summary>The folders that start with what was typed after the last separator, at most a dozen.</summary>
+    internal static List<string> Suggestions(string typed, string current, bool showHidden, CancellationToken ct)
+    {
+        if (typed.Length == 0 || PathResolver.IsThisPc(typed))
+            return [];
+        var full = PathResolver.ToAbsolute(typed, current);
+        var endsInSeparator = typed.EndsWith(Path.DirectorySeparatorChar) || typed.EndsWith(Path.AltDirectorySeparatorChar);
+        var parent = endsInSeparator ? full : Path.GetDirectoryName(full);
+        var start = endsInSeparator ? string.Empty : Path.GetFileName(full);
+        if (string.IsNullOrEmpty(parent))
+            return [];
+        try
+        {
+            return new DirectoryInfo(parent).EnumerateDirectories()
+                .TakeWhile(_ => !ct.IsCancellationRequested)
+                .Where(d => d.Name.StartsWith(start, StringComparison.OrdinalIgnoreCase) && (showHidden || !d.Attributes.HasFlag(FileAttributes.Hidden)))
+                .Select(d => d.FullName)
+                .Where(path => !PathResolver.Comparer.Equals(path, full))
+                .Order(StringComparer.CurrentCultureIgnoreCase)
+                .Take(12)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException)
+        {
+            return [];
+        }
+    }
+
+    private void AcceptSuggestion(string path, bool go)
+    {
+        SuggestionPopup.IsOpen = false;
+        if (go)
+        {
+            NavigateTo(path);
+            ActiveList.Focus();
+            return;
+        }
+
+        // Completed, ready for the next part.
+        AddressBox.Text = path + Path.DirectorySeparatorChar;
+        AddressBox.Focus();
+        AddressBox.CaretIndex = AddressBox.Text.Length;
+    }
+
+    private void OnSuggestionKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (SuggestionList.SelectedItem is not string chosen)
+            return;
+        switch (e.Key)
+        {
+            case Key.Enter:
+                AcceptSuggestion(chosen, go: true);
+                break;
+            case Key.Tab:
+                AcceptSuggestion(chosen, go: false);
+                break;
+            case Key.Escape:
+                SuggestionPopup.IsOpen = false;
+                AddressBox.Focus();
+                break;
+            case Key.Up when SuggestionList.SelectedIndex == 0:
+                AddressBox.Focus();
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
+    }
+
+    /// <summary>The side buttons of a mouse go back and forward, as in Explorer.</summary>
+    private void OnMouseSideButton(object? sender, PointerPressedEventArgs e)
+    {
+        var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (button == PointerUpdateKind.XButton1Pressed)
+            GoBack();
+        else if (button == PointerUpdateKind.XButton2Pressed)
+            GoForward();
+        else
+            return;
+        e.Handled = true;
     }
 
     /// <summary>In a narrow pane the end of the path says more than its beginning.</summary>
@@ -264,10 +415,38 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private void OnAddressKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter)
-            return;
+        var suggestions = SuggestionPopup.IsOpen ? SuggestionList.ItemsSource as List<string> : null;
+        switch (e.Key)
+        {
+            case Key.Enter:
+                NavigateTo(PathResolver.ToAbsolute(AddressBox.Text ?? string.Empty, _state.Directory));
+                ActiveList.Focus();
+                break;
+            case Key.Tab when e.KeyModifiers == KeyModifiers.None && suggestions is [var first, ..]:
+                AcceptSuggestion(first, go: false);
+                break;
+            case Key.Down when suggestions is { Count: > 0 }:
+                SuggestionList.SelectedIndex = 0;
+                (SuggestionList.ContainerFromIndex(0) as Control ?? SuggestionList).Focus();
+                break;
+            case Key.Escape:
+                // The first Escape closes the suggestions, the next one gives up typing.
+                if (SuggestionPopup.IsOpen)
+                {
+                    SuggestionPopup.IsOpen = false;
+                }
+                else
+                {
+                    ShowAddress();
+                    ActiveList.Focus();
+                }
+
+                break;
+            default:
+                return;
+        }
+
         e.Handled = true;
-        NavigateTo(PathResolver.ToAbsolute(AddressBox.Text ?? string.Empty, _state.Directory));
     }
 
     // Loading
@@ -310,7 +489,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             var result = await Task.Run(() =>
             {
                 // Watch first, so a change made during enumeration is not missed.
-                _watcher.Watch(directory, ct);
+                _watcher.Watch(PathResolver.IsThisPc(directory) ? null : directory, ct);
                 return FileOperationService.EnumerateDirectoryAsync(directory, ct);
             }, ct);
             if (ct.IsCancellationRequested || _disposed)
@@ -566,7 +745,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             Run(action);
         else if (e.Key == Key.Back && e.KeyModifiers == KeyModifiers.None)
             GoUp();
-        else
+        else if (!ExplorerKey(e.Key, e.KeyModifiers, command))
             return;
         e.Handled = true;
     }
@@ -618,7 +797,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private Task ShowPropertiesAsync()
     {
         if (OperatingSystem.IsWindows() && _window is not null &&
-            !ShellMenu.Run(_window.Handle, Selected.Select(vm => vm.FullPath).ToList(), _state.Directory, "properties", out var error))
+            !ShellMenu.Properties(_window.Handle, Selected.Select(vm => vm.FullPath).ToList(), _state.Directory, out var error))
             ReportError(error ?? "Windows cannot show the properties.");
         return Task.CompletedTask;
     }
@@ -653,22 +832,26 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (selected.Count > 0)
         {
             Add("Copy", $"{command}+C", () => CopySelectedAsync(cut: false));
-            Add("Cut", $"{command}+X", () => CopySelectedAsync(cut: true));
+            if (!InThisPc())
+                Add("Cut", $"{command}+X", () => CopySelectedAsync(cut: true));
         }
 
-        Add("Paste", $"{command}+V", PasteAsync);
+        if (!InThisPc())
+            Add("Paste", $"{command}+V", PasteAsync);
         if (_host.History.Latest is { } latest)
             Add($"Undo {latest.Description}", $"{command}+Z", UndoAsync);
-        if (selected.Count == 1)
+        if (selected.Count == 1 && !InThisPc())
             Add("Rename", "F2", RenameSelectedAsync);
         if (selected.Count > 0)
         {
-            Add(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash", "Del", DeleteSelectedAsync);
+            if (!InThisPc())
+                Add(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash", "Del", DeleteSelectedAsync);
             Add("Copy Path", null, CopyPathsAsync);
         }
 
         menu.Items.Add(new Separator());
-        Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
+        if (!InThisPc())
+            Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
         Add("Go to Folder...", null, ChooseFolderAsync);
         Add("Refresh", "F5", RefreshAsync);
         if (OperatingSystem.IsWindows())
@@ -722,7 +905,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task CopySelectedAsync(bool cut)
     {
         var paths = Selected.Select(vm => vm.FullPath).ToList();
-        if (paths.Count == 0 || TopLevel.GetTopLevel(this) is not { } top)
+        if (paths.Count == 0 || TopLevel.GetTopLevel(this) is not { } top || (cut && InThisPc()))
             return;
 
         var count = await FileTransfer.CopyAsync(top, paths, cut);
@@ -747,6 +930,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
         ErrorBar.IsVisible = false;
+        if (PathResolver.IsThisPc(target))
+        {
+            ReportError("Open a drive first, then paste or drop there.");
+            return;
+        }
+
         var result = await FileWork.TransferAsync(paths, target, move, _window?.Handle ?? IntPtr.Zero);
         _host.History.Push(result.Undo);
 
@@ -760,7 +949,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private async Task RenameSelectedAsync()
     {
-        if (Selected is not [var target] || _window is null)
+        if (Selected is not [var target] || _window is null || InThisPc())
             return;
 
         var dot = target.IsDirectory ? -1 : target.Name.LastIndexOf('.');
@@ -785,6 +974,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task CreateFolderAsync()
     {
         var parent = _state.Directory;
+        if (PathResolver.IsThisPc(parent))
+            return;
         var (created, error) = await Task.Run(() =>
             (FileOperationService.CreateNewFolder(parent, "New folder", out var path, out var err) ? path : null, err));
         if (created is null)
@@ -797,6 +988,35 @@ public sealed partial class FolderPane : UserControl, IDisposable
         await RefreshAsync();
         Select(created);
         ReportStatus($"Created '{Path.GetFileName(created)}'.");
+    }
+
+    /// <summary>The keys that move around in Explorer. True when the key was one of them.</summary>
+    private bool ExplorerKey(Key key, KeyModifiers modifiers, KeyModifiers command)
+    {
+        switch (key, modifiers)
+        {
+            case (Key.L, var m) when m == command:
+            case (Key.D, KeyModifiers.Alt):
+            case (Key.F4, KeyModifiers.None):
+                EditAddress();
+                return true;
+            case (Key.F, var m) when m == command:
+            case (Key.F3, KeyModifiers.None):
+                FilterBox.Focus();
+                FilterBox.SelectAll();
+                return true;
+            case (Key.Left, KeyModifiers.Alt):
+                GoBack();
+                return true;
+            case (Key.Right, KeyModifiers.Alt):
+                GoForward();
+                return true;
+            case (Key.Up, KeyModifiers.Alt):
+                GoUp();
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>Takes back the latest file work of the app, wherever it was done.</summary>
@@ -832,10 +1052,13 @@ public sealed partial class FolderPane : UserControl, IDisposable
         ActiveList.ContainerFromItem(entry)?.Focus();
     }
 
+    /// <summary>The items here are drives: they are opened, copied from or looked at, never deleted, renamed or cut.</summary>
+    private bool InThisPc() => PathResolver.IsThisPc(_state.Directory);
+
     private async Task DeleteSelectedAsync()
     {
         var paths = Selected.Select(vm => vm.FullPath).ToList();
-        if (paths.Count == 0 || _window is null)
+        if (paths.Count == 0 || _window is null || InThisPc())
             return;
 
         var forGood = await Task.Run(() => paths.Any(Trash.MayDeleteForGood));
@@ -880,7 +1103,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         e.Handled = true;
         var paths = FileTransfer.PathsOf(e.DataTransfer);
         var target = DropTarget(e).Directory;
-        if (paths.Count == 0 || paths.Contains(target, PathResolver.Comparer))
+        if (paths.Count == 0 || paths.Contains(target, PathResolver.Comparer) || PathResolver.IsThisPc(target))
             e.DragEffects = DragDropEffects.None;
         else
             e.DragEffects = ShouldMove(e, paths, target) ? DragDropEffects.Move : DragDropEffects.Copy;
@@ -892,7 +1115,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var paths = FileTransfer.PathsOf(e.DataTransfer);
         var (target, description) = DropTarget(e);
         FileTransfer.ForgetDrag();
-        if (paths.Count == 0 || paths.Contains(target, PathResolver.Comparer))
+        if (paths.Count == 0 || paths.Contains(target, PathResolver.Comparer) || PathResolver.IsThisPc(target))
         {
             e.DragEffects = DragDropEffects.None;
             return;

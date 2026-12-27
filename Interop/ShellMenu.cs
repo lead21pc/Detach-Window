@@ -19,6 +19,7 @@ public static class ShellMenu
 
     private static readonly Guid IidShellFolder = new("000214E6-0000-0000-C000-000000000046");
     private static readonly Guid IidContextMenu = new("000214E4-0000-0000-C000-000000000046");
+    private static readonly Guid IidDataObject = new("0000010E-0000-0000-C000-000000000046");
 
     public static bool ShiftHeld => GetKeyState(0x10) < 0;
 
@@ -108,6 +109,54 @@ public static class ShellMenu
         }
     }
 
+    /// <summary>
+    /// The properties window of Windows for the items, or for the folder when none is given. Asked for by its own
+    /// calls rather than the "properties" verb, whose window can vanish with the menu that opened it.
+    /// </summary>
+    public static bool Properties(IntPtr owner, IReadOnlyList<string> paths, string folder, out string? error)
+    {
+        error = null;
+        if (paths.Count <= 1)
+        {
+            var path = paths.Count == 1 ? paths[0] : folder;
+            if (SHObjectProperties(owner, SHOP_FILEPATH, path, null))
+                return true;
+            // This PC and other places without a path answer the verb.
+            return Run(owner, paths, folder, "properties", out error);
+        }
+
+        using var items = Open(owner, paths, folder, out error, dataObject: true);
+        if (items is null)
+            return false;
+        var unknown = Marshal.GetIUnknownForObject(items.Ui);
+        var data = IntPtr.Zero;
+        try
+        {
+            var result = Marshal.QueryInterface(unknown, in IidDataObject, out data);
+            if (result >= 0)
+                result = SHMultiFileProperties(data, 0);
+            if (result >= 0)
+                return true;
+            error = $"Windows cannot show the properties (code {result:X8}).";
+            return false;
+        }
+        finally
+        {
+            if (data != IntPtr.Zero)
+                Marshal.Release(data);
+            Marshal.Release(unknown);
+        }
+    }
+
+    private const uint SHOP_FILEPATH = 0x2;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SHObjectProperties(IntPtr owner, uint type, string name, string? page);
+
+    [DllImport("shell32.dll")]
+    private static extern int SHMultiFileProperties(IntPtr dataObject, uint flags);
+
     /// <summary>Lets the open menu draw and fill its submenus. Call it from the owner window's message hook.</summary>
     public static IntPtr OnMessage(uint message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -169,13 +218,16 @@ public static class ShellMenu
         }
     }
 
-    private sealed class OpenMenu(IContextMenu menu, List<IntPtr> pidls, object folder) : IDisposable
+    private sealed class OpenMenu(object ui, List<IntPtr> pidls, object folder) : IDisposable
     {
-        public IContextMenu Menu { get; } = menu;
+        /// <summary>What was asked for: the menu, or for the properties of several items their data object.</summary>
+        public object Ui { get; } = ui;
+
+        public IContextMenu Menu => (IContextMenu)Ui;
 
         public void Dispose()
         {
-            Marshal.ReleaseComObject(Menu);
+            Marshal.ReleaseComObject(Ui);
             Marshal.ReleaseComObject(folder);
             foreach (var pidl in pidls)
                 Marshal.FreeCoTaskMem(pidl);
@@ -183,7 +235,7 @@ public static class ShellMenu
     }
 
     /// <summary>The menu of the items, which must all be in <paramref name="folder"/>, or of the folder itself.</summary>
-    private static OpenMenu? Open(IntPtr owner, IReadOnlyList<string> paths, string folder, out string? error)
+    private static OpenMenu? Open(IntPtr owner, IReadOnlyList<string> paths, string folder, out string? error, bool dataObject = false)
     {
         error = null;
         var pidls = new List<IntPtr>();
@@ -243,14 +295,15 @@ public static class ShellMenu
                 children[i] = ILFindLastID(pidl);
             }
 
-            if (parent.GetUIObjectOf(owner, (uint)children.Length, children, IidContextMenu, IntPtr.Zero, out var ui) < 0 || ui is not IContextMenu items)
+            if (parent.GetUIObjectOf(owner, (uint)children.Length, children, dataObject ? IidDataObject : IidContextMenu, IntPtr.Zero, out var ui) < 0 ||
+                ui is null || (!dataObject && ui is not IContextMenu))
             {
                 Marshal.ReleaseComObject(parent);
                 error = "Windows has no menu for these items.";
                 return null;
             }
 
-            return new OpenMenu(items, pidls, parent);
+            return new OpenMenu(ui, pidls, parent);
         }
         catch (COMException ex)
         {

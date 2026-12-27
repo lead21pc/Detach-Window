@@ -92,7 +92,7 @@ public sealed class WindowHost
         // Checked away from the UI and pipe threads: an unreachable network path can take many seconds.
         _ = Task.Run(() =>
         {
-            var target = !string.IsNullOrWhiteSpace(command.TargetDirectory) && Directory.Exists(command.TargetDirectory)
+            var target = !string.IsNullOrWhiteSpace(command.TargetDirectory) && (PathResolver.IsThisPc(command.TargetDirectory) || Directory.Exists(command.TargetDirectory))
                 ? command.TargetDirectory
                 : null;
 
@@ -739,7 +739,7 @@ public sealed class WindowHost
 
     private static string ResolveInitialDirectory(string? candidate)
     {
-        if (!string.IsNullOrWhiteSpace(candidate) && Directory.Exists(candidate))
+        if (!string.IsNullOrWhiteSpace(candidate) && (PathResolver.IsThisPc(candidate) || Directory.Exists(candidate)))
             return candidate;
 
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);

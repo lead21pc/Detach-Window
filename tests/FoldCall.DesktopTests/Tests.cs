@@ -3,6 +3,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FoldCall.Core;
@@ -40,6 +41,10 @@ internal static class Tests
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
         ("Ctrl+Z takes back a paste, a move, a new folder and a delete", UndoFileWork),
         ("Typing the start of a name selects it", TypeToSelect),
+        ("The address shows steps to click, and a click beside them lets you type", AddressSteps),
+        ("Typing a path suggests folders, and Tab completes it", AddressSuggestions),
+        ("This PC lists the drives, and Up from a drive goes there", ThisPc),
+        ("Alt and the arrows, and Ctrl+L, move around as in Explorer", ExplorerKeys),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
@@ -535,6 +540,87 @@ internal static class Tests
         await Task.Delay(1500);
         await Input.PressAsync(Key.A);
         await WaitAsync(() => Selected(window.Pane) is ["apple.txt"], "a new search after a pause");
+    }
+
+    private static async Task AddressSteps(Session app)
+    {
+        var deep = app.Folder("steps/middle/deep");
+        var window = await app.OpenAsync(deep, 60, 60, 720);
+        var crumbs = Find<CrumbBar>(window.Pane, "Crumbs");
+        string StepName(Button b) => Avalonia.Automation.AutomationProperties.GetName(b) ?? "";
+        await WaitAsync(() => crumbs.IsEffectivelyVisible && crumbs.Children.OfType<Button>().Any(b => StepName(b) == "middle"), "the steps");
+        await app.ScreenshotAsync("steps");
+        var middle = crumbs.Children.OfType<Button>().Single(b => StepName(b) == "middle");
+        await Input.ClickAsync(CenterOf(middle));
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "middle", "the step to be opened");
+
+        // Beside the last step the user can type.
+        await WaitAsync(() => crumbs.Children.OfType<Button>().LastOrDefault() is { } last && StepName(last) == "middle", "the steps of the new folder");
+        Check(crumbs.Children.OfType<Button>().Any(b => ((TextBlock)b.Content!).Text!.Contains('_')), "A name with an underscore lost it.");
+        await Input.ClickAsync(crumbs.PointToScreen(new Point(crumbs.Bounds.Width - 12, crumbs.Bounds.Height / 2)));
+        var box = Find<TextBox>(window.Pane, "AddressBox");
+        await WaitAsync(() => box.IsKeyboardFocusWithin && !crumbs.IsVisible, "the box to be typed in");
+        Check(box.SelectionEnd - box.SelectionStart == box.Text!.Length, "The whole path should be chosen, ready to be replaced.");
+        await Input.PressAsync(Key.Escape);
+        await WaitAsync(() => crumbs.IsVisible && !box.IsKeyboardFocusWithin, "the steps to come back");
+    }
+
+    private static async Task AddressSuggestions(Session app)
+    {
+        var root = app.Folder("suggest");
+        foreach (var name in new[] { "alpha", "alpine", "beta" })
+            app.Folder($"suggest/{name}");
+        var window = await app.OpenAsync(root, 60, 60, 720);
+        await ClickAsync(window.Pane, "UpButton");
+        await WaitAsync(() => !PathResolver.Comparer.Equals(DirectoryOf(window.Pane), root), "the parent folder");
+        await Input.ClickAsync(CenterOf(List(window.Pane)));
+        await Input.PressAsync(Key.L, Command);
+        var box = Find<TextBox>(window.Pane, "AddressBox");
+        await WaitAsync(() => box.IsKeyboardFocusWithin, "the address box");
+        await Input.TypeAsync(Path.Combine(root, "al"));
+        var popup = window.Pane.GetLogicalDescendants().OfType<Popup>().Single(p => p.Name == "SuggestionPopup");
+        var list = (ListBox)((Border)popup.Child!).Child!;
+        await WaitAsync(() => popup.IsOpen && list.ItemsSource is List<string> { Count: 2 }, "two suggestions");
+        await app.ScreenshotAsync("suggestions");
+        await Input.PressAsync(Key.Tab);
+        await WaitAsync(() => box.Text == Path.Combine(root, "alpha") + Path.DirectorySeparatorChar, "the path to be completed");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "alpha", "the completed folder to open");
+        Check(!popup.IsOpen, "The suggestions stayed open.");
+    }
+
+    private static async Task ThisPc(Session app)
+    {
+        var window = await app.OpenAsync(app.Folder("pc"), 60, 60, 720);
+        await Input.ClickAsync(CenterOf(List(window.Pane)));
+        await Input.PressAsync(Key.L, Command);
+        await Input.TypeAsync("This PC");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => (window.Title ?? "").StartsWith("This PC", StringComparison.Ordinal) && Names(window.Pane).Count > 0, "the drives");
+        Check(!Find<Button>(window.Pane, "UpButton").IsEnabled, "There is nothing above This PC.");
+        await app.ScreenshotAsync("this-pc");
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var system = Path.GetPathRoot(Environment.SystemDirectory)!;
+        window.Pane.NavigateTo(system);
+        await WaitAsync(() => PathResolver.Comparer.Equals(DirectoryOf(window.Pane), system), "the system drive");
+        await ClickAsync(window.Pane, "UpButton");
+        await WaitAsync(() => (window.Title ?? "").StartsWith("This PC", StringComparison.Ordinal), "This PC above the drive");
+        Check(Names(window.Pane).Any(n => n.Contains($"({system.TrimEnd('\\')})", StringComparison.Ordinal)), $"The drive is not listed: {string.Join(", ", Names(window.Pane))}");
+    }
+
+    private static async Task ExplorerKeys(Session app)
+    {
+        var inner = app.Folder("keys2/inner", "x.txt");
+        var window = await app.OpenAsync(inner, 60, 60, 720);
+        await ClickRowAsync(window.Pane, "x.txt");
+        await Input.PressAsync(Key.Up, KeyModifiers.Alt);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "keys2", "Alt+Up");
+        await Input.PressAsync(Key.Left, KeyModifiers.Alt);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "inner", "Alt+Left");
+        await Input.PressAsync(Key.L, Command);
+        await WaitAsync(() => Find<TextBox>(window.Pane, "AddressBox").IsKeyboardFocusWithin, "Ctrl+L");
     }
 
     private static async Task TilesAreVirtual(Session app)

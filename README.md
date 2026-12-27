@@ -118,12 +118,19 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | Shortcut | Action |
 |---|---|
 | `Enter` / Double-click | Open selected folder or launch file |
-| `Backspace` | Go to parent folder |
+| `Backspace` / `Alt+Up` | Go to parent folder (above a drive is This PC) |
+| `Alt+Left` / `Alt+Right`, mouse side buttons | Back / Forward |
+| `Ctrl+L` / `Alt+D` / `F4` | Type a path; `Tab` completes it |
+| `Ctrl+F` / `F3` | Filter |
+| Type a name | Jump to it |
 | `F5` | Refresh folder |
 | `F2` | Rename selected item |
 | `Delete` | Delete to Recycle Bin (or prompt on removable/network drives) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste |
 | `Ctrl+Shift+N` | Create new folder |
+| `Ctrl+Z` | Undo the latest copy, move, rename, new folder or delete |
+| `Alt+Enter` | Properties |
+| `Shift` + right click | The right-click menu of Windows, with what other programs add |
 
 On a Mac, use `Cmd` instead of `Ctrl`.
 

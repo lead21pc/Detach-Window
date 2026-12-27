@@ -35,6 +35,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
+    ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
@@ -964,6 +965,34 @@ static void TestListReconciler()
         AssertTrue(current.SequenceEqual(target), $"Random round {round}");
     }
 }
+
+static void TestAddressSteps() => WithTempDirectory(root =>
+{
+    var deep = Directory.CreateDirectory(Path.Combine(root, "a", "b")).FullName;
+    var steps = PathResolver.StepsTo(deep);
+    AssertEqual(deep, steps[^1].Path, "The last step is the folder itself");
+    AssertEqual("b", steps[^1].Name, "It is named by its last part");
+    AssertEqual("a", steps[^2].Name, "Above it, its parent");
+    var top = steps[0];
+    if (OperatingSystem.IsWindows())
+    {
+        AssertEqual(PathResolver.ThisPc, top.Path, "On Windows the steps start with This PC");
+        AssertEqual(Path.GetPathRoot(deep)!.TrimEnd('\\'), steps[1].Name, "Then the drive, as C:");
+        AssertEqual(PathResolver.ThisPc, PathResolver.ParentOf(Path.GetPathRoot(deep)!), "Up from a drive is This PC");
+    }
+    else
+    {
+        AssertEqual("/", top.Path, "Elsewhere they start at the root");
+        AssertEqual(null, PathResolver.ParentOf("/"), "Nothing is above the root");
+    }
+
+    AssertEqual(null, PathResolver.ParentOf(PathResolver.ThisPc), "Nothing is above This PC");
+    AssertEqual(PathResolver.ThisPc, PathResolver.ToAbsolute(" this pc ", root), "Typed as words it is understood");
+    AssertEqual(PathResolver.ThisPc, WorkspaceCoordinator.NormalizeDirectory("This PC"), "And kept in one spelling");
+    AssertEqual("This PC", PathResolver.NameOf(PathResolver.ThisPc), "It has a name for the title");
+    var drives = FileOperationService.Drives();
+    AssertEqual(true, drives.Count > 0 && drives.All(d => d.IsDirectory && d.Note!.Contains(" free of ", StringComparison.Ordinal)), "The drives are listed with their space");
+});
 
 static void TestUndoHistory() => WithTempDirectory(root =>
 {

@@ -11,7 +11,7 @@ const uint TestModifiers = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_SHIF
 var tests = new (string Name, Action<AppSession> Run)[]
 {
     ("Opens the folder given on the command line", OpensFolder),
-    ("Copy error stays visible and the other files are copied", CopyErrorStaysVisible),
+    ("A locked file is asked about by Windows, and the other files are copied", LockedFileIsAskedAbout),
     ("Selection survives while a file keeps growing", SelectionSurvivesGrowingFile),
     ("List recovers after the folder is deleted and recreated", ListRecoversAfterRecreate),
     ("Back to a deleted folder reports it and keeps the current one", BackToDeletedFolder),
@@ -125,7 +125,7 @@ static void OpensFolder(AppSession app)
     Check(window.ErrorBarText.Length == 0, $"Unexpected error: {window.ErrorBarText}");
 }
 
-static void CopyErrorStaysVisible(AppSession app)
+static void LockedFileIsAskedAbout(AppSession app)
 {
     var parent = app.Folder("copy source");
     var source = app.Folder(@"copy source\stuff", "a.txt", "locked.txt", "z.txt");
@@ -140,14 +140,24 @@ static void CopyErrorStaysVisible(AppSession app)
     window.Select("existing.txt");
     using (new FileStream(Path.Combine(source, "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
     {
+        var before = Native.TopLevelWindows(_ => true, app.ProcessId);
         window.Press(Native.VK_CONTROL, 'V');
-        Wait.Until(() => window.ErrorBarText.Contains("locked.txt", StringComparison.Ordinal), "the error bar to name the locked file");
+        // Windows says the file is in use and offers to try again, skip it or stop.
+        var question = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).Except(before).FirstOrDefault(), h => h != IntPtr.Zero, "Windows' question about the locked file", timeoutMs: 15000);
+        var skip = Wait.For(
+            () => AutomationElement.FromHandle(question).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Skip")),
+            e => e is not null, "the Skip button", timeoutMs: 10000,
+            describe: () =>
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(question), text, 1);
+                return text.ToString();
+            });
+        ((InvokePattern)skip!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.Until(() => window.ItemNames.Contains("stuff"), "the copied folder to be listed");
     }
 
-    // The folder watcher refreshes the list about 0.2 s after the copy; the error has to outlive that.
-    Thread.Sleep(2500);
-    Check(window.ErrorBarText.Contains("locked.txt", StringComparison.Ordinal), "The error disappeared by itself.");
-    Check(window.ItemNames.Contains("stuff"), "The copied folder is not listed.");
+    Thread.Sleep(1000);
     var copied = Directory.GetFiles(Path.Combine(target, "stuff")).Select(Path.GetFileName).Order().ToList();
     Check(copied.SequenceEqual(new[] { "a.txt", "z.txt" }), $"Copied files: {string.Join(", ", copied)}");
 }
