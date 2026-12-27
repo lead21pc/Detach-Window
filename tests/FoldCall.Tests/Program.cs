@@ -38,6 +38,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
     ("A style file is written once, may leave things out, and a broken one gives the defaults", Sync(TestLookStyles)),
+    ("Keys are read as they are written", Sync(TestShortcutText)),
+    ("The key table lets no key do two things, and keeps only what the user changed", Sync(TestKeyTable)),
     ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
@@ -966,6 +968,63 @@ static void TestListReconciler()
         ListReconciler.Reconcile(current, target);
         AssertTrue(current.SequenceEqual(target), $"Random round {round}");
     }
+}
+
+static void TestShortcutText()
+{
+    foreach (var text in new[] { "Ctrl+Shift+T", "Alt+Left", "F4", "Delete", "Backspace", "Num 1", "Ctrl+Num +", "Win+Alt+Shift+F12", "Ctrl+;" })
+    {
+        AssertEqual(true, Shortcut.TryParse(text, out var key), $"{text} is read");
+        AssertEqual(text, key.ToString(), $"{text} is written back the same");
+    }
+
+    AssertEqual(true, Shortcut.TryParse("shift+ctrl+t", out var any), "In another order and case");
+    AssertEqual("Ctrl+Shift+T", any.ToString(), "It is the same key");
+    foreach (var bad in new[] { "", "Ctrl+", "Ctrl+Q+W", "Hyper+A", "F25" })
+        AssertEqual(false, Shortcut.TryParse(bad, out _), $"'{bad}' is not a key");
+}
+
+static void TestKeyTable()
+{
+    Shortcut Key(string text) => Shortcut.TryParse(text, out var k) ? k : throw new InvalidOperationException(text);
+    var table = new KeyTable();
+    AssertEqual(KeyTable.Address, table.ActionAt(Key("Ctrl+L")), "Ctrl+L types an address");
+    AssertEqual(KeyTable.Up, table.ActionAt(Key("Backspace")), "Backspace goes up");
+    AssertEqual(0, table.ToSaved().Count, "Nothing changed, nothing to save");
+
+    Preset[] presets = [new Preset { Name = "Work", Key = Key("Ctrl+Alt+W") }];
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Ctrl+L"), presets)?.Contains("Type an address") == true, "A key of another action is refused");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Alt+2"), presets)?.Contains("pane 2") == true, "Alt with a number sends to a pane");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Ctrl+Alt+W"), presets)?.Contains("Work") == true, "A preset's key never arrives");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Q"), presets) is not null, "A letter alone is for typing");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Alt+F4"), presets) is not null, "Windows keeps Alt+F4");
+    AssertEqual(null, table.Add(KeyTable.Filter, Key("F6"), presets), "A free function key is fine");
+    AssertEqual(KeyTable.Filter, table.ActionAt(Key("F6")), "and now filters");
+
+    table.Remove(KeyTable.Address, Key("Ctrl+L"));
+    AssertEqual(null, table.ActionAt(Key("Ctrl+L")), "Ctrl+L is free again");
+    AssertEqual(null, table.Add(KeyTable.Reopen, Key("Ctrl+L"), presets), "and may go elsewhere");
+
+    var saved = table.ToSaved();
+    AssertEqual(3, saved.Count, "Only the changed actions are saved");
+    var again = new KeyTable(saved);
+    AssertEqual(KeyTable.Reopen, again.ActionAt(Key("Ctrl+L")), "The saved table reads back");
+    AssertEqual(KeyTable.Reopen, again.ActionAt(Key("Ctrl+Shift+T")), "with the keys it had");
+    AssertEqual(KeyTable.Filter, again.ActionAt(Key("F6")), "and the added one");
+
+    // Put back, address cannot have Ctrl+L while Reopen uses it.
+    again.Reset(KeyTable.Address);
+    AssertEqual(KeyTable.Reopen, again.ActionAt(Key("Ctrl+L")), "Reset does not take a key from another action");
+    AssertEqual(KeyTable.Address, again.ActionAt(Key("Alt+D")), "but puts back the rest");
+
+    // A file edited by hand with the same key twice keeps it in one place only.
+    var doubled = new KeyTable(new Dictionary<string, List<string>> { [KeyTable.Copy] = ["Ctrl+Q"], [KeyTable.Paste] = ["Ctrl+Q", "nonsense"] });
+    AssertEqual(KeyTable.Copy, doubled.ActionAt(Key("Ctrl+Q")), "The first one keeps it");
+    AssertEqual(0, doubled.KeysOf(KeyTable.Paste).Count, "and nonsense is left out");
+    var moved = new KeyTable(new Dictionary<string, List<string>> { [KeyTable.Address] = ["Ctrl+F"] });
+    AssertEqual(KeyTable.Address, moved.ActionAt(Key("Ctrl+F")), "A key the user chose wins over a default");
+    AssertEqual(false, moved.KeysOf(KeyTable.Filter).Contains(Key("Ctrl+F")), "which then does not do two things");
+    AssertEqual(true, moved.KeysOf(KeyTable.Filter).Contains(Key("F3")), "and keeps its other key");
 }
 
 static void TestLookStyles() => WithTempDirectory(root =>

@@ -43,6 +43,7 @@ public abstract class GlassWindow : Window
     private readonly OverflowPanel _buttons = new();
     private readonly StackPanel _tools = new() { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(6, 0) };
     private readonly Flyout _settingsFlyout;
+    private readonly Flyout _keysFlyout = new() { Placement = PlacementMode.BottomEdgeAlignedRight };
     private readonly DropHint _hint = new();
     private DropPlace? _place;
     private bool _recordingBounds;
@@ -120,7 +121,32 @@ public abstract class GlassWindow : Window
 
     public void ShowSettings() => _settingsFlyout.ShowAt(_tools.Children.First(t => t.Name == "SettingsButton"));
 
-    public void HideSettings() => _settingsFlyout.Hide();
+    public void HideSettings()
+    {
+        _settingsFlyout.Hide();
+        _keysFlyout.Hide();
+    }
+
+    /// <summary>The table of all keys, in place of the settings.</summary>
+    public void ShowKeys()
+    {
+        _settingsFlyout.Hide();
+        _keysFlyout.FlyoutPresenterClasses.Add("panel");
+        _keysFlyout.Content = new StackPanel
+        {
+            Width = 380,
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = "Keys", Classes = { "heading" } },
+                new TextBlock { Text = "A click on a key takes the next keys you press instead, a right click takes it away.", Classes = { "subtle" }, TextWrapping = TextWrapping.Wrap },
+                new KeyTableView(Host)
+            }
+        };
+        _keysFlyout.ShowAt(_tools.Children.First(t => t.Name == "SettingsButton"));
+    }
+
+    public Flyout KeysPanel => _keysFlyout;
 
     protected void SetTitle(string shown, string windowTitle, string tip)
     {

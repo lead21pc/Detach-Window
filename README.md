@@ -139,6 +139,8 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | `Alt+Enter` | Properties |
 | `Shift` + right click | The right-click menu of Windows, with what other programs add |
 
+These are the keys FoldCall comes with. **Settings → Change keys...** shows every key in one table, the keys of your presets too: click a key to press another one instead, right click to take it away. A key that already does something is refused, with the reason.
+
 On a Mac, use `Cmd` instead of `Ctrl`.
 
 </details>

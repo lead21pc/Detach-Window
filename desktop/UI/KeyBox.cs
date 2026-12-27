@@ -5,17 +5,24 @@ using FoldCall.Core;
 
 namespace FoldCall.UI;
 
-/// <summary>Shows the key of a preset. Clicked, it takes the next keys that are pressed as the new one.</summary>
+/// <summary>
+/// Shows the key of a preset, or one key of the table of FoldCall's own windows. Clicked, it takes the next keys that are
+/// pressed as the new one.
+/// </summary>
 internal sealed class KeyBox : Button
 {
     private readonly WindowHost _host;
+    private readonly bool _inside;
     private Shortcut? _key;
     private bool _listening;
     private bool _modifierSeen;
 
-    public KeyBox(Shortcut? key, WindowHost host)
+    /// <param name="inside">For FoldCall's own windows: then Delete and Backspace are keys like others, and the key is
+    /// read as these windows read it, with Cmd for Ctrl on a Mac.</param>
+    public KeyBox(Shortcut? key, WindowHost host, bool inside = false)
     {
         _host = host;
+        _inside = inside;
         _key = key;
         Name = "KeyBox";
         FontSize = 12;
@@ -52,7 +59,7 @@ internal sealed class KeyBox : Button
         Focus();
         // Otherwise the keys of other presets would call their folders instead of arriving here.
         _host.PauseHotkeys();
-        Said?.Invoke(_key is null ? "Press the keys to use, or Esc to stop." : "Press the keys to use, Delete for none, or Esc to stop.");
+        Said?.Invoke(_inside || _key is null ? "Press the keys to use, or Esc to stop." : "Press the keys to use, Delete for none, or Esc to stop.");
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)
@@ -76,7 +83,7 @@ internal sealed class KeyBox : Button
         ShowKey();
     }
 
-    private void ShowKey() => Content = _key?.ToString() ?? "Set key";
+    private void ShowKey() => Content = _key?.ToString() ?? (_inside ? "+" : "Set key");
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
@@ -90,7 +97,7 @@ internal sealed class KeyBox : Button
             return;
         }
 
-        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Escape or Key.Delete or Key.Back)
+        if (e.KeyModifiers == KeyModifiers.None && (e.Key == Key.Escape || (!_inside && e.Key is Key.Delete or Key.Back)))
         {
             Stop();
             Said?.Invoke("");
@@ -99,20 +106,30 @@ internal sealed class KeyBox : Button
             return;
         }
 
-        if (ToVirtualKey(e.Key) is not { } virtualKey)
+        Shortcut? key = _inside ? ShortcutOf(e) : ToVirtualKey(e.Key) is { } virtualKey ? new Shortcut(Modifiers(e.KeyModifiers, command: KeyModifiers.Control), virtualKey) : null;
+        if (key is null)
         {
             Said?.Invoke("This key cannot be used. Try a letter, a digit or F1 to F12.");
             return;
         }
 
-        var modifiers = (e.KeyModifiers.HasFlag(KeyModifiers.Control) ? Shortcut.Control : 0) |
-            (e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? Shortcut.Alt : 0) |
-            (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Shortcut.Shift : 0) |
-            (OperatingSystem.IsWindows() && e.KeyModifiers.HasFlag(KeyModifiers.Meta) ? Shortcut.Windows : 0);
         Stop();
         Said?.Invoke("");
-        Chosen?.Invoke(new Shortcut(modifiers, virtualKey));
+        Chosen?.Invoke(key);
     }
+
+    /// <summary>The keys of a key press, as the table of FoldCall's windows names them: Ctrl stands for Cmd on a Mac.</summary>
+    public static Shortcut? ShortcutOf(KeyEventArgs e)
+    {
+        var command = Avalonia.Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        return ToVirtualKey(e.Key, anywhere: true) is { } virtualKey ? new Shortcut(Modifiers(e.KeyModifiers, command), virtualKey) : null;
+    }
+
+    private static uint Modifiers(KeyModifiers held, KeyModifiers command) =>
+        (held.HasFlag(command) ? Shortcut.Control : 0) |
+        (held.HasFlag(KeyModifiers.Alt) ? Shortcut.Alt : 0) |
+        (held.HasFlag(KeyModifiers.Shift) ? Shortcut.Shift : 0) |
+        (command != KeyModifiers.Meta && OperatingSystem.IsWindows() && held.HasFlag(KeyModifiers.Meta) ? Shortcut.Windows : 0);
 
     private void OnPreviewKeyUp(object? sender, KeyEventArgs e)
     {
@@ -128,13 +145,15 @@ internal sealed class KeyBox : Button
         }
     }
 
-    internal static uint? ToVirtualKey(Key key) => key switch
+    /// <param name="anywhere">For keys inside FoldCall's windows, which every system can read. Keys for every program are
+    /// limited elsewhere to what the system can take.</param>
+    internal static uint? ToVirtualKey(Key key, bool anywhere = false) => key switch
     {
         >= Key.A and <= Key.Z => (uint)('A' + (key - Key.A)),
         >= Key.D0 and <= Key.D9 => (uint)('0' + (key - Key.D0)),
         >= Key.F1 and <= Key.F24 => (uint)(0x70 + (key - Key.F1)),
         // Only Windows knows the rest by these numbers.
-        _ when !OperatingSystem.IsWindows() => null,
+        _ when !OperatingSystem.IsWindows() && !anywhere => null,
         >= Key.NumPad0 and <= Key.NumPad9 => (uint)(0x60 + (key - Key.NumPad0)),
         Key.Back => 0x08,
         Key.Tab => 0x09,

@@ -44,6 +44,7 @@ public sealed class WindowHost
         }
 
         _tray = new AppTray(this);
+        coordinator.Keys.Changed += SaveState;
         Looks.Apply(coordinator.Style);
         ApplyTheme();
     }
@@ -439,6 +440,12 @@ public sealed class WindowHost
     /// <summary>Why the key of a preset does not work now, or null.</summary>
     public string? KeyProblem(Guid presetId) => _hotkeyErrors.GetValueOrDefault(presetId);
 
+    /// <summary>The keys of FoldCall's own windows, which the user may change in the settings.</summary>
+    public KeyTable Keys => _coordinator.Keys;
+
+    /// <summary>Gives a key to something done in FoldCall's windows, unless the key does something else already.</summary>
+    public string? AddKey(string action, Shortcut key) => Keys.Add(action, key, _coordinator.Presets);
+
     /// <summary>Gives a preset a key, or takes it away. A doubtful one is only set if the user insists.</summary>
     public (ShortcutVerdict Verdict, string? Reason) SetKey(Preset preset, Shortcut? key, bool insist = false)
     {
@@ -446,6 +453,10 @@ public sealed class WindowHost
         {
             if (_coordinator.Presets.FirstOrDefault(p => p != preset && p.Key == wanted) is { } owner)
                 return (ShortcutVerdict.Impossible, $"{wanted} already belongs to '{owner.Name}'.");
+            if (!insist && KeyTable.PaneNumber(wanted) is > 0 and var pane)
+                return (ShortcutVerdict.Doubtful, $"In a group {wanted} sends what you chose to pane {pane}, and would not do that any more.");
+            if (!insist && Keys.ActionAt(wanted) is { } action)
+                return (ShortcutVerdict.Doubtful, $"In FoldCall's windows {wanted} is for \"{KeyTable.Find(action)!.Name}\". It would call these folders there instead.");
 
             var judged = wanted.Judge(OperatingSystem.IsWindows() ? KeyboardLayout.TypedBy(wanted) : null);
             if (judged.Verdict == ShortcutVerdict.Impossible || (judged.Verdict == ShortcutVerdict.Doubtful && !insist))

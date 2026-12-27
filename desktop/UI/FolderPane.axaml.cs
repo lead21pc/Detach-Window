@@ -91,22 +91,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         AddHandler(PointerPressedEvent, OnMouseSideButton, RoutingStrategies.Tunnel);
         FilterBox.TextChanged += (_, _) => ApplyFilterAndSort();
         CloseErrorButton.Click += (_, _) => ErrorBar.IsVisible = false;
-        KeyDown += OnPaneKeyDown;
         // Before the list, which takes Left, Right and Enter for itself even with Alt held.
-        AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (e.KeyModifiers != KeyModifiers.Alt || e.Source is TextBox)
-                return;
-            if (e.Key is Key.Left or Key.Right or Key.Up)
-            {
-                e.Handled = ExplorerKey(e.Key, e.KeyModifiers, KeyModifiers.Control);
-            }
-            else if (e.Key == Key.Enter && OperatingSystem.IsWindows())
-            {
-                e.Handled = true;
-                Run(ShowPropertiesAsync);
-            }
-        }, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnPaneKeyDown, RoutingStrategies.Tunnel);
 
         DragDrop.SetAllowDrop(this, true);
         DragDrop.AddDragOverHandler(this, OnDragOver);
@@ -729,36 +715,51 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _enterDown = true;
     }
 
+    /// <summary>The keys of the table in the settings (<see cref="KeyTable"/>), and Alt with a number.</summary>
     private void OnPaneKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Source is TextBox)
+        if (e.Handled || e.Source is TextBox || KeyBox.ShortcutOf(e) is not { } key)
             return;
-
-        // Cmd on a Mac, Ctrl elsewhere.
-        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
-        Func<Task>? action = (e.Key, e.KeyModifiers) switch
+        if (SendToPaneKey(key))
         {
-            (Key.F5, KeyModifiers.None) => RefreshAsync,
-            (Key.F2, KeyModifiers.None) => RenameSelectedAsync,
-            (Key.Delete, KeyModifiers.None) => DeleteSelectedAsync,
-            (Key.Back, var m) when m == command && OperatingSystem.IsMacOS() => DeleteSelectedAsync,
-            (Key.C, var m) when m == command => () => CopySelectedAsync(cut: false),
-            (Key.X, var m) when m == command => () => CopySelectedAsync(cut: true),
-            (Key.V, var m) when m == command => PasteAsync,
-            (Key.A, var m) when m == command => SelectAllAsync,
-            (Key.Z, var m) when m == command => UndoAsync,
-            (Key.N, var m) when m == (command | KeyModifiers.Shift) => CreateFolderAsync,
-            (Key.T, var m) when m == (command | KeyModifiers.Shift) => ReopenClosedAsync,
+            e.Handled = true;
+            return;
+        }
+
+        Func<Task>? action = _host.Keys.ActionAt(key) switch
+        {
+            KeyTable.Refresh => RefreshAsync,
+            KeyTable.Rename => RenameSelectedAsync,
+            KeyTable.Delete => DeleteSelectedAsync,
+            KeyTable.Copy => () => CopySelectedAsync(cut: false),
+            KeyTable.Cut => () => CopySelectedAsync(cut: true),
+            KeyTable.Paste => PasteAsync,
+            KeyTable.SelectAll => SelectAllAsync,
+            KeyTable.Undo => UndoAsync,
+            KeyTable.NewFolder => CreateFolderAsync,
+            KeyTable.Reopen => ReopenClosedAsync,
+            KeyTable.Properties => ShowPropertiesAsync,
+            KeyTable.Address => Now(EditAddress),
+            KeyTable.Filter => Now(() =>
+            {
+                FilterBox.Focus();
+                FilterBox.SelectAll();
+            }),
+            KeyTable.Back => Now(GoBack),
+            KeyTable.Forward => Now(GoForward),
+            KeyTable.Up => Now(GoUp),
             _ => null
         };
-
-        if (action is not null)
-            Run(action);
-        else if (e.Key == Key.Back && e.KeyModifiers == KeyModifiers.None)
-            GoUp();
-        else if (!ExplorerKey(e.Key, e.KeyModifiers, command) && !SendToPaneKey(e.Key, e.KeyModifiers))
+        if (action is null)
             return;
         e.Handled = true;
+        Run(action);
+
+        static Func<Task> Now(Action act) => () =>
+        {
+            act();
+            return Task.CompletedTask;
+        };
     }
 
     private void OnContextRequested(object? sender, ContextRequestedEventArgs e)
@@ -1009,20 +1010,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
     /// In a group, Alt and the number of another pane move the selection there; with Shift as well, they copy it.
     /// True when the key was one of these.
     /// </summary>
-    private bool SendToPaneKey(Key key, KeyModifiers modifiers)
+    private bool SendToPaneKey(Shortcut key)
     {
-        if (_slot is null || modifiers is not (KeyModifiers.Alt or (KeyModifiers.Alt | KeyModifiers.Shift)))
-            return false;
-        int number = key switch
-        {
-            >= Key.D1 and <= Key.D9 => key - Key.D0,
-            >= Key.NumPad1 and <= Key.NumPad9 => key - Key.NumPad0,
-            _ => 0
-        };
-        if (number == 0)
+        if (_slot is null || KeyTable.PaneNumber(key) is not (> 0 and var number))
             return false;
 
-        Run(() => SendToPaneAsync(number, move: !modifiers.HasFlag(KeyModifiers.Shift)));
+        Run(() => SendToPaneAsync(number, move: (key.Modifiers & Shortcut.Shift) == 0));
         return true;
     }
 
@@ -1072,35 +1065,6 @@ public sealed partial class FolderPane : UserControl, IDisposable
     {
         if (!await _host.ReopenClosedAsync())
             ReportStatus("No folder was closed since the start.");
-    }
-
-    /// <summary>The keys that move around in Explorer. True when the key was one of them.</summary>
-    private bool ExplorerKey(Key key, KeyModifiers modifiers, KeyModifiers command)
-    {
-        switch (key, modifiers)
-        {
-            case (Key.L, var m) when m == command:
-            case (Key.D, KeyModifiers.Alt):
-            case (Key.F4, KeyModifiers.None):
-                EditAddress();
-                return true;
-            case (Key.F, var m) when m == command:
-            case (Key.F3, KeyModifiers.None):
-                FilterBox.Focus();
-                FilterBox.SelectAll();
-                return true;
-            case (Key.Left, KeyModifiers.Alt):
-                GoBack();
-                return true;
-            case (Key.Right, KeyModifiers.Alt):
-                GoForward();
-                return true;
-            case (Key.Up, KeyModifiers.Alt):
-                GoUp();
-                return true;
-            default:
-                return false;
-        }
     }
 
     /// <summary>Takes back the latest file work of the app, wherever it was done.</summary>
