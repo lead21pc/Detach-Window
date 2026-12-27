@@ -129,6 +129,11 @@ public sealed class SingleInstanceGuard : IDisposable
         }, ct);
     }
 
+    private const int AsfwAny = -1;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
     public static bool SendActivationToPrimary(StartupCommand command, string? pipeName = null, int timeoutMs = 1500)
     {
         var targetPipe = string.IsNullOrWhiteSpace(pipeName) ? DefaultPipeName : pipeName;
@@ -136,6 +141,9 @@ public sealed class SingleInstanceGuard : IDisposable
         {
             using var client = new NamedPipeClientStream(".", targetPipe, PipeDirection.Out);
             client.Connect(timeoutMs);
+            // This start was asked for by the user, so it may bring a window to the front; the running app may now too.
+            if (OperatingSystem.IsWindows())
+                AllowSetForegroundWindow(AsfwAny);
 
             var payload = JsonSerializer.Serialize(command) + "\n";
             var bytes = Encoding.UTF8.GetBytes(payload);
