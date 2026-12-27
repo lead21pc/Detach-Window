@@ -82,7 +82,20 @@ public static class ShellFileOperation
             else if (result < 0)
                 // Windows has already shown its own message for most problems.
                 errors.Add(Tr("Windows could not finish it (code {0}).", result));
-            return (sink.Done, errors);
+            var done = sink.Done.ToList();
+            if (move)
+            {
+                // Windows does not report every move. A source that is gone, with its name new in the target, went
+                // there; taking a move back only moves it home, so this can never put anything in the bin.
+                foreach (var source in sources.Where(s => !done.Any(d => PathResolver.Comparer.Equals(d.From, s))))
+                {
+                    var to = Path.Combine(target, PathResolver.NameOf(source));
+                    if (!Path.Exists(source) && Path.Exists(to))
+                        done.Add(new TransferredItem(source, to));
+                }
+            }
+
+            return (done, errors);
         }
         finally
         {
