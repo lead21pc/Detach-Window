@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using FoldCall.Core;
 using FoldCall.Interop;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Platform;
 
@@ -93,7 +94,7 @@ public static class Trash
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return "This disk has no recycle bin that FoldCall can use (the 'gio' tool is missing).";
+            return Tr("This disk has no recycle bin that FoldCall can use (the 'gio' tool is missing).");
         }
     }
 }

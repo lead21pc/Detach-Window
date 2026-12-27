@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Core;
 
@@ -28,6 +29,9 @@ public static class WorkspaceStorage
 
     /// <summary>Where the files of the styles are, beside state.json.</summary>
     public static string StylesDirectory => Path.Combine(Path.GetDirectoryName(DefaultStatePath)!, "styles");
+
+    /// <summary>Where the files of the languages are, beside state.json.</summary>
+    public static string LanguagesDirectory => Path.Combine(Path.GetDirectoryName(DefaultStatePath)!, "languages");
 
     /// <summary>The name of the file that, next to the app, makes it keep everything beside itself, as on a USB stick.</summary>
     public const string PortableMarker = "portable";
@@ -229,7 +233,7 @@ public static class WorkspaceStorage
                 return;
 
             if (!TryPreserveUnreadableFile(fullPath))
-                throw new IOException($"'{fullPath}' could not be read or backed up, so it was not overwritten.");
+                throw new IOException(Tr("'{0}' could not be read or backed up, so it was not overwritten.", fullPath));
 
             UnpreservedPaths.Remove(fullPath);
         }

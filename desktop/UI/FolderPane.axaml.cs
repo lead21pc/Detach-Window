@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using FoldCall.Core;
 using FoldCall.Interop;
 using FoldCall.Platform;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -34,12 +35,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly Stack<string> _forwardStack = new();
     private readonly ObservableCollection<FileEntryViewModel> _visibleItems = new();
 
-    private readonly Button _backButton = Icons.Button("BackButton", "Back", Icons.Back);
-    private readonly Button _forwardButton = Icons.Button("ForwardButton", "Forward", Icons.Forward);
-    private readonly Button _upButton = Icons.Button("UpButton", "Up", Icons.Up);
-    private readonly Button _viewButton = Icons.Button("ViewToggleButton", "Switch between details and icons", Icons.Details);
-    private readonly Button _detachButton = Icons.Button("DetachPaneButton", "Detach: this folder returns to its place", Icons.Detach);
-    private readonly Button _closeButton = Icons.Button("ClosePaneButton", "Close this folder", Icons.Close);
+    private readonly Button _backButton = Icons.Button("BackButton", Tr("Back"), Icons.Back);
+    private readonly Button _forwardButton = Icons.Button("ForwardButton", Tr("Forward"), Icons.Forward);
+    private readonly Button _upButton = Icons.Button("UpButton", Tr("Up"), Icons.Up);
+    private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details and icons"), Icons.Details);
+    private readonly Button _detachButton = Icons.Button("DetachPaneButton", Tr("Detach: this folder returns to its place"), Icons.Detach);
+    private readonly Button _closeButton = Icons.Button("ClosePaneButton", Tr("Close this folder"), Icons.Close);
 
     private GlassWindow? _window;
     private int? _slot;
@@ -91,22 +92,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         AddHandler(PointerPressedEvent, OnMouseSideButton, RoutingStrategies.Tunnel);
         FilterBox.TextChanged += (_, _) => ApplyFilterAndSort();
         CloseErrorButton.Click += (_, _) => ErrorBar.IsVisible = false;
-        KeyDown += OnPaneKeyDown;
         // Before the list, which takes Left, Right and Enter for itself even with Alt held.
-        AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (e.KeyModifiers != KeyModifiers.Alt || e.Source is TextBox)
-                return;
-            if (e.Key is Key.Left or Key.Right or Key.Up)
-            {
-                e.Handled = ExplorerKey(e.Key, e.KeyModifiers, KeyModifiers.Control);
-            }
-            else if (e.Key == Key.Enter && OperatingSystem.IsWindows())
-            {
-                e.Handled = true;
-                Run(ShowPropertiesAsync);
-            }
-        }, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnPaneKeyDown, RoutingStrategies.Tunnel);
 
         DragDrop.SetAllowDrop(this, true);
         DragDrop.AddDragOverHandler(this, OnDragOver);
@@ -221,7 +208,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         // An unreachable network path can take many seconds to answer, so never ask on the UI thread.
         var check = Task.Run(() => PathResolver.IsThisPc(normalized) || Directory.Exists(normalized));
         if (await Task.WhenAny(check, Task.Delay(300)) != check && navigation == _navigationId && !_disposed)
-            ReportStatus($"Opening {normalized}...");
+            ReportStatus(Tr("Opening {0}...", normalized));
         var exists = await check;
 
         // The user went somewhere else, or closed the pane, while this was pending.
@@ -238,7 +225,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
             UpdateNavButtons();
             ShowAddress();
-            ReportError($"Directory not found: {normalized}");
+            ReportError(Tr("Directory not found: {0}", normalized));
             return;
         }
 
@@ -542,7 +529,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (_visibleItems.Count > 0)
             EmptyText.IsVisible = false;
         else
-            ShowEmptyText(string.IsNullOrWhiteSpace(FilterBox.Text) ? "This folder is empty." : "No matching items.");
+            ShowEmptyText(string.IsNullOrWhiteSpace(FilterBox.Text) ? Tr("This folder is empty.") : Tr("No matching items."));
 
         if (!(keepOperationStatus && _statusShowsOperation))
             ReportSelection();
@@ -729,36 +716,51 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _enterDown = true;
     }
 
+    /// <summary>The keys of the table in the settings (<see cref="KeyTable"/>), and Alt with a number.</summary>
     private void OnPaneKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Source is TextBox)
+        if (e.Handled || e.Source is TextBox || KeyBox.ShortcutOf(e) is not { } key)
             return;
-
-        // Cmd on a Mac, Ctrl elsewhere.
-        var command = Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
-        Func<Task>? action = (e.Key, e.KeyModifiers) switch
+        if (SendToPaneKey(key))
         {
-            (Key.F5, KeyModifiers.None) => RefreshAsync,
-            (Key.F2, KeyModifiers.None) => RenameSelectedAsync,
-            (Key.Delete, KeyModifiers.None) => DeleteSelectedAsync,
-            (Key.Back, var m) when m == command && OperatingSystem.IsMacOS() => DeleteSelectedAsync,
-            (Key.C, var m) when m == command => () => CopySelectedAsync(cut: false),
-            (Key.X, var m) when m == command => () => CopySelectedAsync(cut: true),
-            (Key.V, var m) when m == command => PasteAsync,
-            (Key.A, var m) when m == command => SelectAllAsync,
-            (Key.Z, var m) when m == command => UndoAsync,
-            (Key.N, var m) when m == (command | KeyModifiers.Shift) => CreateFolderAsync,
-            (Key.T, var m) when m == (command | KeyModifiers.Shift) => ReopenClosedAsync,
+            e.Handled = true;
+            return;
+        }
+
+        Func<Task>? action = _host.Keys.ActionAt(key) switch
+        {
+            KeyTable.Refresh => RefreshAsync,
+            KeyTable.Rename => RenameSelectedAsync,
+            KeyTable.Delete => DeleteSelectedAsync,
+            KeyTable.Copy => () => CopySelectedAsync(cut: false),
+            KeyTable.Cut => () => CopySelectedAsync(cut: true),
+            KeyTable.Paste => PasteAsync,
+            KeyTable.SelectAll => SelectAllAsync,
+            KeyTable.Undo => UndoAsync,
+            KeyTable.NewFolder => CreateFolderAsync,
+            KeyTable.Reopen => ReopenClosedAsync,
+            KeyTable.Properties => ShowPropertiesAsync,
+            KeyTable.Address => Now(EditAddress),
+            KeyTable.Filter => Now(() =>
+            {
+                FilterBox.Focus();
+                FilterBox.SelectAll();
+            }),
+            KeyTable.Back => Now(GoBack),
+            KeyTable.Forward => Now(GoForward),
+            KeyTable.Up => Now(GoUp),
             _ => null
         };
-
-        if (action is not null)
-            Run(action);
-        else if (e.Key == Key.Back && e.KeyModifiers == KeyModifiers.None)
-            GoUp();
-        else if (!ExplorerKey(e.Key, e.KeyModifiers, command) && !SendToPaneKey(e.Key, e.KeyModifiers))
+        if (action is null)
             return;
         e.Handled = true;
+        Run(action);
+
+        static Func<Task> Now(Action act) => () =>
+        {
+            act();
+            return Task.CompletedTask;
+        };
     }
 
     private void OnContextRequested(object? sender, ContextRequestedEventArgs e)
@@ -802,7 +804,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var paths = Selected.Select(vm => vm.FullPath).ToList();
         Action? rename = paths.Count == 1 ? () => Run(RenameSelectedAsync) : null;
         if (!ShellMenu.Show(_window.Handle, paths, _state.Directory, _menuPoint.X, _menuPoint.Y, extended, rename, out var error) || error is not null)
-            ReportError(error ?? "Windows has no menu for this.");
+            ReportError(error ?? Tr("Windows has no menu for this."));
     }
 
     private Task ShowPropertiesAsync()
@@ -811,9 +813,9 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return Task.CompletedTask;
         var paths = Selected.Select(vm => vm.FullPath).ToList();
         if (ShellMenu.Properties(_window.Handle, paths, _state.Directory, out var error))
-            ReportStatus($"Properties of {(paths.Count == 1 ? PathResolver.NameOf(paths[0]) : paths.Count == 0 ? PathResolver.NameOf(_state.Directory) : UndoHistory.Items(paths.Count))}.");
+            ReportStatus(Tr("Properties of {0}.", (paths.Count == 1 ? PathResolver.NameOf(paths[0]) : paths.Count == 0 ? PathResolver.NameOf(_state.Directory) : UndoHistory.Items(paths.Count))));
         else
-            ReportError(error ?? "Windows cannot show the properties.");
+            ReportError(error ?? Tr("Windows cannot show the properties."));
         return Task.CompletedTask;
     }
 
@@ -835,46 +837,46 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
         if (selected.Count == 1)
         {
-            Add("Open", null, () =>
+            Add(Tr("Open"), null, () =>
             {
                 Open(selected[0]);
                 return Task.CompletedTask;
             });
         }
 
-        Add($"Open in {manager}", null, ShowInFileManagerAsync);
+        Add(Tr("Open in {0}", manager), null, ShowInFileManagerAsync);
         menu.Items.Add(new Separator());
         if (selected.Count > 0)
         {
-            Add("Copy", $"{command}+C", () => CopySelectedAsync(cut: false));
+            Add(Tr("Copy"), $"{command}+C", () => CopySelectedAsync(cut: false));
             if (!InThisPc())
-                Add("Cut", $"{command}+X", () => CopySelectedAsync(cut: true));
+                Add(Tr("Cut"), $"{command}+X", () => CopySelectedAsync(cut: true));
         }
 
         if (!InThisPc())
-            Add("Paste", $"{command}+V", PasteAsync);
+            Add(Tr("Paste"), $"{command}+V", PasteAsync);
         if (_host.History.Latest is { } latest)
-            Add($"Undo {latest.Description}", $"{command}+Z", UndoAsync);
+            Add(Tr("Undo {0}", latest.Description), $"{command}+Z", UndoAsync);
         if (selected.Count == 1 && !InThisPc())
-            Add("Rename", "F2", RenameSelectedAsync);
+            Add(Tr("Rename"), "F2", RenameSelectedAsync);
         if (selected.Count > 0)
         {
             if (!InThisPc())
-                Add(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash", "Del", DeleteSelectedAsync);
-            Add("Copy Path", null, CopyPathsAsync);
+                Add(Tr(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash"), "Del", DeleteSelectedAsync);
+            Add(Tr("Copy Path"), null, CopyPathsAsync);
         }
 
         menu.Items.Add(new Separator());
         if (!InThisPc())
             Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
         Add("Go to Folder...", null, ChooseFolderAsync);
-        Add("Refresh", "F5", RefreshAsync);
+        Add(Tr("Refresh"), "F5", RefreshAsync);
         if (OperatingSystem.IsWindows())
         {
             menu.Items.Add(new Separator());
-            Add("Properties", "Alt+Enter", ShowPropertiesAsync);
+            Add(Tr("Properties"), "Alt+Enter", ShowPropertiesAsync);
             // Shown after this menu has closed, so that the two never stand on each other.
-            Add("Show more options", "Shift+right click", () =>
+            Add(Tr("Show more options"), Tr("Shift+right click"), () =>
             {
                 Dispatcher.UIThread.Post(() => ShowWindowsMenu(extended: false), DispatcherPriority.Background);
                 return Task.CompletedTask;
@@ -924,14 +926,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
 
         var count = await FileTransfer.CopyAsync(top, paths, cut);
-        ReportStatus($"{(cut ? "Cut" : "Copied")} {count} item(s) to clipboard.");
+        ReportStatus(Tr(cut ? "Cut {0} item(s) to clipboard." : "Copied {0} item(s) to clipboard.", count));
     }
 
     private async Task CopyPathsAsync()
     {
         var paths = Selected.Select(vm => vm.FullPath).ToList();
         await TopLevel.GetTopLevel(this)!.Clipboard!.SetTextAsync(string.Join(Environment.NewLine, paths));
-        ReportStatus($"Copied {paths.Count} path(s).");
+        ReportStatus(Tr("Copied {0} path(s).", paths.Count));
     }
 
     private async Task PasteAsync()
@@ -945,21 +947,25 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
         ErrorBar.IsVisible = false;
-        if (PathResolver.IsThisPc(target))
-        {
-            ReportError("Open a drive first, then paste or drop there.");
+        var report = await _host.Files.TransferAsync(paths, target, move, where, Owner);
+        if (report.Error is null)
+            await RefreshAsync();
+        Show(report);
+    }
+
+    private nint Owner => _window?.Handle ?? IntPtr.Zero;
+
+    /// <summary>Shows what a file action had to tell, and selects what it made.</summary>
+    private void Show(FileReport? report)
+    {
+        if (report is null)
             return;
-        }
-
-        var result = await FileWork.TransferAsync(paths, target, move, _window?.Handle ?? IntPtr.Zero);
-        _host.History.Push(result.Undo);
-
-        await RefreshAsync();
-        var summary = $"{(move ? "Moved" : "Copied")} {result.Done} item(s){where}";
-        if (result.Errors.Count == 0)
-            ReportStatus($"{summary}.");
+        if (report.Error is not null)
+            ReportError(report.Error, report.Message);
         else
-            ReportError(FileOperationService.SummarizeErrors(result.Errors), $"{summary}, with {result.Errors.Count} problem(s)");
+            ReportStatus(report.Message);
+        if (report.Select is not null)
+            Select(report.Select);
     }
 
     private async Task RenameSelectedAsync()
@@ -968,61 +974,34 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
 
         var dot = target.IsDirectory ? -1 : target.Name.LastIndexOf('.');
-        var name = await Dialogs.AskTextAsync(_window, "Rename", target.Name, dot > 0 ? dot : target.Name.Length, "Rename");
+        var name = await Dialogs.AskTextAsync(_window, Tr("Rename"), target.Name, dot > 0 ? dot : target.Name.Length, Tr("Rename"));
         if (name is null)
             return;
 
-        var (newPath, error) = await Task.Run(() =>
-            (FileOperationService.RenameItem(target.FullPath, name, out var path, out var err) ? path : null, err));
-        if (newPath is null)
-        {
-            ReportError(error ?? "Rename failed.");
-            return;
-        }
-
-        _host.History.Push(new RenamedStep(target.FullPath, newPath, $"Rename of '{target.Name}'"));
-        await RefreshAsync();
-        Select(newPath);
-        ReportStatus($"Renamed '{target.Name}' to '{name.Trim()}'.");
+        var report = await _host.Files.RenameAsync(target.FullPath, name);
+        if (report.Error is null)
+            await RefreshAsync();
+        Show(report);
     }
 
     private async Task CreateFolderAsync()
     {
-        var parent = _state.Directory;
-        if (PathResolver.IsThisPc(parent))
-            return;
-        var (created, error) = await Task.Run(() =>
-            (FileOperationService.CreateNewFolder(parent, "New folder", out var path, out var err) ? path : null, err));
-        if (created is null)
-        {
-            ReportError(error ?? "Could not create folder.");
-            return;
-        }
-
-        _host.History.Push(new CreatedStep([created], $"New folder '{Path.GetFileName(created)}'"));
-        await RefreshAsync();
-        Select(created);
-        ReportStatus($"Created '{Path.GetFileName(created)}'.");
+        var report = await _host.Files.CreateFolderAsync(_state.Directory);
+        if (report is { Error: null })
+            await RefreshAsync();
+        Show(report);
     }
 
     /// <summary>
     /// In a group, Alt and the number of another pane move the selection there; with Shift as well, they copy it.
     /// True when the key was one of these.
     /// </summary>
-    private bool SendToPaneKey(Key key, KeyModifiers modifiers)
+    private bool SendToPaneKey(Shortcut key)
     {
-        if (_slot is null || modifiers is not (KeyModifiers.Alt or (KeyModifiers.Alt | KeyModifiers.Shift)))
-            return false;
-        int number = key switch
-        {
-            >= Key.D1 and <= Key.D9 => key - Key.D0,
-            >= Key.NumPad1 and <= Key.NumPad9 => key - Key.NumPad0,
-            _ => 0
-        };
-        if (number == 0)
+        if (_slot is null || KeyTable.PaneNumber(key) is not (> 0 and var number))
             return false;
 
-        Run(() => SendToPaneAsync(number, move: !modifiers.HasFlag(KeyModifiers.Shift)));
+        Run(() => SendToPaneAsync(number, move: (key.Modifiers & Shortcut.Shift) == 0));
         return true;
     }
 
@@ -1031,14 +1010,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var paths = Selected.Select(vm => vm.FullPath).ToList();
         if (paths.Count == 0)
         {
-            ReportStatus("Choose what to send first.");
+            ReportStatus(Tr("Choose what to send first."));
             return;
         }
 
         var group = _state.GroupId is { } id ? _coordinator.FindGroup(id) : null;
         if (group is null || number > group.MemberIds.Count)
         {
-            ReportStatus($"There is no pane {number} here.");
+            ReportStatus(Tr("There is no pane {0} here.", number));
             return;
         }
 
@@ -1047,7 +1026,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         var target = _host.PaneFor(targetId);
         var directory = _coordinator.FindWindow(targetId)!.Directory;
-        await TransferAsync(paths, directory, move && !InThisPc(), $" to {number} ({PathResolver.NameOf(directory)})");
+        await TransferAsync(paths, directory, move && !InThisPc(), Tr(" to {0} ({1})", number, PathResolver.NameOf(directory)));
         target.ShowArrived(paths.Select(p => Path.Combine(directory, Path.GetFileName(Path.TrimEndingDirectorySeparator(p)))).ToList());
     }
 
@@ -1071,54 +1050,16 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private async Task ReopenClosedAsync()
     {
         if (!await _host.ReopenClosedAsync())
-            ReportStatus("No folder was closed since the start.");
-    }
-
-    /// <summary>The keys that move around in Explorer. True when the key was one of them.</summary>
-    private bool ExplorerKey(Key key, KeyModifiers modifiers, KeyModifiers command)
-    {
-        switch (key, modifiers)
-        {
-            case (Key.L, var m) when m == command:
-            case (Key.D, KeyModifiers.Alt):
-            case (Key.F4, KeyModifiers.None):
-                EditAddress();
-                return true;
-            case (Key.F, var m) when m == command:
-            case (Key.F3, KeyModifiers.None):
-                FilterBox.Focus();
-                FilterBox.SelectAll();
-                return true;
-            case (Key.Left, KeyModifiers.Alt):
-                GoBack();
-                return true;
-            case (Key.Right, KeyModifiers.Alt):
-                GoForward();
-                return true;
-            case (Key.Up, KeyModifiers.Alt):
-                GoUp();
-                return true;
-            default:
-                return false;
-        }
+            ReportStatus(Tr("No folder was closed since the start."));
     }
 
     /// <summary>Takes back the latest file work of the app, wherever it was done.</summary>
     private async Task UndoAsync()
     {
-        if (!_host.History.TryPop(out var step))
-        {
-            ReportStatus("Nothing to undo.");
-            return;
-        }
-
         ErrorBar.IsVisible = false;
-        var error = await FileWork.UndoAsync(step, _window?.Handle ?? IntPtr.Zero);
+        var report = await _host.Files.UndoAsync(Owner);
         await RefreshAsync();
-        if (error is null)
-            ReportStatus($"Undone: {step.Description}.");
-        else
-            ReportError(error, $"Could not undo all of it: {step.Description}");
+        Show(report);
     }
 
     private Task SelectAllAsync()
@@ -1145,35 +1086,27 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (paths.Count == 0 || _window is null || InThisPc())
             return;
 
-        var forGood = await Task.Run(() => paths.Any(Trash.MayDeleteForGood));
+        var forGood = await _host.Files.MayDeleteForGoodAsync(paths);
         if (forGood &&
             !await Dialogs.ConfirmAsync(
                 _window,
-                "Confirm Delete",
-                "One or more selected items are on a removable or network drive and may be permanently deleted instead of moved to the Recycle Bin. Continue?",
-                "Delete"))
+                Tr("Confirm Delete"),
+                Tr("One or more selected items are on a removable or network drive and may be permanently deleted instead of moved to the Recycle Bin. Continue?"),
+                Tr("Delete")))
         {
             return;
         }
 
         ErrorBar.IsVisible = false;
-        var owner = _window.Handle;
-        var at = DateTime.UtcNow;
-        var (deleted, error) = await Task.Run(() => (Trash.TryMove(paths, owner, out var err), err));
+        var report = await _host.Files.DeleteAsync(paths, forGood, Owner);
         await RefreshAsync();
-        // Only Windows' bin can be read back; what was deleted for good cannot.
-        if (deleted && OperatingSystem.IsWindows() && !forGood)
-            _host.History.Push(new DeletedStep(paths, at, $"Delete of {UndoHistory.Items(paths.Count)}"));
-        if (deleted)
-            ReportStatus($"Deleted {paths.Count} item(s).");
-        else
-            ReportError(error ?? "Failed to delete items.");
+        Show(report.Error is "" ? report with { Error = Tr("Failed to delete items.") } : report);
     }
 
     // Drop
 
     private (string Directory, string Description) DropTarget(DragEventArgs e) =>
-        EntryAt(e.Source) is { IsDirectory: true } folder ? (folder.FullPath, $" into '{folder.Name}'") : (_state.Directory, string.Empty);
+        EntryAt(e.Source) is { IsDirectory: true } folder ? (folder.FullPath, Tr(" into '{0}'", folder.Name)) : (_state.Directory, string.Empty);
 
     private static bool ShouldMove(DragEventArgs e, IReadOnlyList<string> paths, string target)
     {
@@ -1217,7 +1150,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private void ReportSelection()
     {
         var selected = ActiveList.SelectedItems!.Count;
-        SetStatus($"{_visibleItems.Count} item(s){(selected > 0 ? $" | {selected} selected" : "")}", isOperation: false);
+        SetStatus(Tr("{0} item(s)", _visibleItems.Count) + (selected > 0 ? Tr(" | {0} selected", selected) : ""), isOperation: false);
     }
 
     private void ReportStatus(string message) => SetStatus(message, isOperation: true);
@@ -1241,6 +1174,13 @@ public sealed partial class FolderPane : UserControl, IDisposable
         ErrorMessage.Text = message;
         ErrorBar.IsVisible = true;
         ReportStatus(title.Length > 0 ? $"{title}." : message);
+    }
+
+    /// <summary>Hides the error bar if it still shows the error of this title, not another one shown since.</summary>
+    public void ClearError(string title)
+    {
+        if (ErrorBar.IsVisible && ErrorTitle.Text == title)
+            ErrorBar.IsVisible = false;
     }
 
     public void Dispose()

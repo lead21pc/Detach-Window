@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using FoldCall.Core;
 using FoldCall.Interop;
 using FoldCall.Platform;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -14,6 +15,8 @@ public sealed class WindowHost
 {
     private readonly WorkspaceCoordinator _coordinator;
     private readonly Action _onExit;
+    private readonly StateSaver _saver;
+    private bool _restart;
     private readonly IHotkeyHost _hotkeyHost;
     private readonly WinEHookHost? _winEHook;
     private readonly AppTray _tray;
@@ -30,6 +33,8 @@ public sealed class WindowHost
     {
         _coordinator = coordinator;
         _onExit = onExit;
+        _saver = new StateSaver(coordinator.ToPersistedState);
+        _saver.ProblemChanged += problem => Dispatcher.UIThread.Post(() => OnSaveProblem(problem));
         _hotkeyHost = HotkeyHosts.Create();
         _hotkeyHost.HotkeyPressed += (_, id) => Dispatcher.UIThread.Post(() => OnHotkeyPressed(id));
 
@@ -44,6 +49,7 @@ public sealed class WindowHost
         }
 
         _tray = new AppTray(this);
+        coordinator.Keys.Changed += SaveState;
         Looks.Apply(coordinator.Style);
         ApplyTheme();
     }
@@ -82,7 +88,7 @@ public sealed class WindowHost
         {
             var inactive = _coordinator.Presets.Where(p => _hotkeyErrors.ContainsKey(p.Id)).Select(p => $"{p.Key} ({p.Name}): {_hotkeyErrors[p.Id]}").ToList();
             foreach (var pane in _panes.Values)
-                pane.ReportError(FileOperationService.SummarizeErrors(inactive), "Some preset keys do not work now");
+                pane.ReportError(FileOperationService.SummarizeErrors(inactive), Tr("Some preset keys do not work now"));
         }
 
         if (_coordinator.InterceptWinE)
@@ -317,14 +323,14 @@ public sealed class WindowHost
         if (_recording is null)
         {
             _recording = new WorkspaceSnapshot(_coordinator);
-            window.SetStatus("Recording: open, bind and arrange folders, then press the button again.");
+            window.SetStatus(Tr("Recording: open, bind and arrange folders, then press the button again."));
         }
         else
         {
             var changed = _recording.ChangedWindows();
             if (changed.Count == 0)
             {
-                window.SetStatus("Nothing was opened, bound or moved, so there is nothing to save.");
+                window.SetStatus(Tr("Nothing was opened, bound or moved, so there is nothing to save."));
             }
             else
             {
@@ -332,7 +338,7 @@ public sealed class WindowHost
                 var preset = _coordinator.SavePreset(name, changed.Select(w => w.Item).ToList());
                 _coordinator.NoteCalled(_recording.WayBack(preset.Id, changed.Select(w => w.Id)));
                 SaveState();
-                window.SetStatus($"'{name}' is now on the title bar. Press it to send these folders home, and again to call them.");
+                window.SetStatus(Tr("'{0}' is now on the title bar. Press it to send these folders home, and again to call them.", name));
             }
 
             _recording = null;
@@ -439,17 +445,33 @@ public sealed class WindowHost
     /// <summary>Why the key of a preset does not work now, or null.</summary>
     public string? KeyProblem(Guid presetId) => _hotkeyErrors.GetValueOrDefault(presetId);
 
+    /// <summary>The keys of FoldCall's own windows, which the user may change in the settings.</summary>
+    public KeyTable Keys => _coordinator.Keys;
+
+    /// <summary>Gives a key to something done in FoldCall's windows, unless the key does something else already.</summary>
+    public string? AddKey(string action, Shortcut key) => Keys.Add(action, key, _coordinator.Presets);
+
     /// <summary>Gives a preset a key, or takes it away. A doubtful one is only set if the user insists.</summary>
     public (ShortcutVerdict Verdict, string? Reason) SetKey(Preset preset, Shortcut? key, bool insist = false)
     {
         if (key is { } wanted)
         {
             if (_coordinator.Presets.FirstOrDefault(p => p != preset && p.Key == wanted) is { } owner)
-                return (ShortcutVerdict.Impossible, $"{wanted} already belongs to '{owner.Name}'.");
-
+                return (ShortcutVerdict.Impossible, Tr("{0} already belongs to '{1}'.", wanted, owner.Name));
             var judged = wanted.Judge(OperatingSystem.IsWindows() ? KeyboardLayout.TypedBy(wanted) : null);
-            if (judged.Verdict == ShortcutVerdict.Impossible || (judged.Verdict == ShortcutVerdict.Doubtful && !insist))
+            if (judged.Verdict == ShortcutVerdict.Impossible)
                 return judged;
+
+            // What other programs lose comes first, then what FoldCall's own windows would.
+            var doubts = new List<string>();
+            if (judged.Verdict == ShortcutVerdict.Doubtful && judged.Reason is { } reason)
+                doubts.Add(reason);
+            if (KeyTable.PaneNumber(wanted) is > 0 and var pane)
+                doubts.Add(Tr("In a group {0} sends what you chose to pane {1}, and would not do that any more.", wanted, pane));
+            if (Keys.ActionAt(wanted) is { } action)
+                doubts.Add(Tr("In FoldCall's windows {0} is for \"{1}\". It would call these folders there instead.", wanted, Tr(KeyTable.Find(action)!.Name)));
+            if (doubts.Count > 0 && !insist)
+                return (ShortcutVerdict.Doubtful, string.Join(" ", doubts));
         }
 
         var before = preset.Key;
@@ -459,7 +481,7 @@ public sealed class WindowHost
         {
             preset.Key = before;
             RebindHotkeys();
-            return (ShortcutVerdict.Impossible, $"{key} cannot be used. {problem}");
+            return (ShortcutVerdict.Impossible, Tr("{0} cannot be used. {1}", key, problem));
         }
 
         SaveState();
@@ -738,7 +760,10 @@ public sealed class WindowHost
     internal WorkspaceCoordinator Workspace => _coordinator;
 
     /// <summary>File work that Ctrl+Z can take back, for all windows together.</summary>
-    public UndoHistory History { get; } = new();
+    public UndoHistory History => Files.History;
+
+    /// <summary>The file work of every window, and Ctrl+Z.</summary>
+    public FileActions Files { get; } = new(new UndoHistory(), DesktopFileShell.Create());
 
     public bool SupportsWinE => _winEHook is not null;
 
@@ -746,7 +771,7 @@ public sealed class WindowHost
 
     public bool TrySetWinE(bool enabled, out string? error)
     {
-        error = "Only available on Windows.";
+        error = Tr("Only available on Windows.");
         if (_winEHook is null || !_winEHook.TrySetEnabled(enabled, out error))
             return false;
 
@@ -822,6 +847,20 @@ public sealed class WindowHost
         _ => ThemeVariant.Default
     };
 
+    /// <summary>The language of the next start; the windows are not made again for it.</summary>
+    public void SetLanguage(string code)
+    {
+        _coordinator.Language = code;
+        SaveState();
+    }
+
+    /// <summary>Exits, and starts again once this one has let go of everything, to speak another language.</summary>
+    public void Restart()
+    {
+        _restart = true;
+        Exit();
+    }
+
     /// <summary>Glass, Paper or Ink; every window changes at once.</summary>
     public void SetStyle(string name)
     {
@@ -848,16 +887,24 @@ public sealed class WindowHost
         SaveState();
     }
 
-    public void SaveState()
+    public void SaveState() => _saver.Save();
+
+    /// <summary>Every window shows that saving fails, and the status says when it works again.</summary>
+    private void OnSaveProblem(string? problem)
     {
-        try
+        if (_exiting)
+            return;
+        foreach (var pane in _panes.Values)
         {
-            WorkspaceStorage.Save(_coordinator.ToPersistedState());
+            if (problem is not null)
+                pane.ReportError(problem, Tr("Not saved"));
+            else
+                pane.ClearError(Tr("Not saved"));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // A full or locked disk must not take the windows down; the next change saves again.
-        }
+
+        if (problem is null)
+            foreach (var window in _windows.Values)
+                window.SetStatus(Tr("The windows and settings are saved again."));
     }
 
     public void Exit()
@@ -875,7 +922,13 @@ public sealed class WindowHost
             return;
         _exiting = true;
 
-        SaveState();
+        // The last chance: what is not saved now is lost, so it is said, also when the windows are gone.
+        if (!_saver.Save() && _saver.Problem is { } problem)
+        {
+            TraceLog.Line($"exit: {problem}");
+            if (OperatingSystem.IsWindows())
+                ShellInterop.ShowMessage(problem + Tr(" What was changed since the last save is lost."), "FoldCall");
+        }
         _tray.Dispose();
         _winEHook?.Dispose();
         if (OperatingSystem.IsWindows() && _dialogStrip is not null)
@@ -889,6 +942,17 @@ public sealed class WindowHost
         foreach (var pane in _panes.Values)
             pane.Dispose();
         _onExit();
+        if (_restart && Environment.ProcessPath is { } path)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                TraceLog.Line($"Could not start again: {ex.Message}");
+            }
+        }
     }
 
     private static string ResolveInitialDirectory(string? candidate)

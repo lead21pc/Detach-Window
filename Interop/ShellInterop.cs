@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Interop;
 
@@ -189,8 +190,8 @@ public static class ShellInterop
         if (result != 0 || op.fAnyOperationsAborted)
         {
             error = op.fAnyOperationsAborted
-                ? "Delete operation was cancelled."
-                : $"Recycle Bin delete failed (Win32 code {result}).";
+                ? Tr("Delete operation was cancelled.")
+                : Tr("Recycle Bin delete failed (Win32 code {0}).", result);
             return false;
         }
 
@@ -225,14 +226,14 @@ public static class ShellInterop
         var result = SHFileOperationW(ref op);
         if (op.fAnyOperationsAborted)
         {
-            error = "Stopped before everything was done.";
+            error = Tr("Stopped before everything was done.");
             return false;
         }
 
         if (result != 0)
         {
             // Windows has already shown its own message for most problems.
-            error = $"Windows could not finish it (code {result}).";
+            error = Tr("Windows could not finish it (code {0}).", result);
             return false;
         }
 

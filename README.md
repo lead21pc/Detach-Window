@@ -71,6 +71,7 @@ Nothing to pick from a list, no layout to choose first: you build the shape by p
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
 - **Three styles, light or dark.** *Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour.
 - **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives.
+- **English or Vietnamese.** It speaks the language of Windows when it knows it, and you can choose another in the settings. A translation is one small file you can change, or copy to add a language.
 - **Where you are.** A folder you call comes to the virtual desktop and the screen you work on.
 - **Out of the way.** Close the last window and it waits in the tray.
 - **Private.** No account, no telemetry, nothing leaves your computer.
@@ -139,6 +140,8 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | `Alt+Enter` | Properties |
 | `Shift` + right click | The right-click menu of Windows, with what other programs add |
 
+These are the keys FoldCall comes with. **Settings → Change keys...** shows every key in one table, the keys of your presets too: click a key to press another one instead, right click to take it away. A key that already does something is refused, with the reason.
+
 On a Mac, use `Cmd` instead of `Ctrl`.
 
 </details>
@@ -148,6 +151,7 @@ On a Mac, use `Cmd` instead of `Ctrl`.
 
 - Settings live in one file on your computer, `state.json`. On Windows it is in `%LOCALAPPDATA%\FoldCall`.
 - **Your own colours and sizes:** every style is a small file in `styles` beside `state.json`. **Settings → Edit colours and sizes** opens it; save, and every window changes at once. Leave out what you do not change. A mistake is named in the settings, and the style looks as it came until it is fixed.
+- **Languages:** every language is a file in `languages` beside `state.json`, such as `vi.json`, with each English text and what to show instead. **Settings → Edit the translation** opens it; the change shows at the next start. A text that is left out stays in English. A new file named after a language code, such as `de.json`, adds that language to the settings.
 - **Portable:** put an empty file named `portable` (or `portable.txt`) next to `FoldCall.exe`, and everything is kept in a `data` folder beside it instead, as on a USB stick.
 - Windows does not pass `Win+E` on while a window that runs as administrator has the focus.
 

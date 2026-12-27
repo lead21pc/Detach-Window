@@ -45,6 +45,8 @@ internal static class Tests
         ("Typing a path suggests folders, and Tab completes it", AddressSuggestions),
         ("This PC lists the drives, and Up from a drive goes there", ThisPc),
         ("Alt and the arrows, and Ctrl+L, move around as in Explorer", ExplorerKeys),
+        ("A key changed in the settings works at once, and a taken key is refused", KeyTableChanges),
+        ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view creates only the tiles on screen", TilesAreVirtual),
@@ -510,6 +512,7 @@ internal static class Tests
         await Input.ClickAsync(CenterOf(List(target.Pane)));
         await Input.PressAsync(Key.V, Command);
         await WaitAsync(() => Names(source.Pane) is ["copied"], "the move");
+        await WaitAsync(() => app.Host.History.Latest is MovedStep, $"the move to be in the history, not {app.Host.History.Latest?.Description ?? "nothing"}");
         await UndoAsync(source);
         await WaitAsync(() => Names(source.Pane) is ["copied", "moved"] && Names(target.Pane) is ["there"], "the file to move back");
 
@@ -624,6 +627,100 @@ internal static class Tests
         await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "inner", "Alt+Left");
         await Input.PressAsync(Key.L, Command);
         await WaitAsync(() => Find<TextBox>(window.Pane, "AddressBox").IsKeyboardFocusWithin, "Ctrl+L");
+    }
+
+    private static async Task KeyTableChanges(Session app)
+    {
+        var dir = app.Folder("keytable", "a.txt");
+        var window = await app.OpenAsync(dir, 60, 60, 760);
+        try
+        {
+            var table = await OpenKeyTableAsync(window);
+            var filterRow = table.GetVisualDescendants().OfType<DockPanel>().Single(d => d.Name == "KeyRowfilter");
+            await Input.ClickAsync(CenterOf(Find<KeyBox>(filterRow, "AddKeyBox")));
+            await Input.PressAsync(Key.F9);
+            await WaitAsync(() => app.Host.Keys.ActionAt(new Shortcut(0, 0x78)) == KeyTable.Filter, "F9 to filter");
+            await SettleAsync();
+            await app.ScreenshotAsync("key-table");
+            Check(WorkspaceStorage.Load().Keys.GetValueOrDefault(KeyTable.Filter)?.Contains("F9") == true, "The new key is not saved.");
+
+            // Another action's key is refused, and said why.
+            await SettleAsync();
+            filterRow = table.GetVisualDescendants().OfType<DockPanel>().Single(d => d.Name == "KeyRowfilter");
+            filterRow.BringIntoView();
+            await SettleAsync();
+            await Input.ClickAsync(CenterOf(Find<KeyBox>(filterRow, "AddKeyBox")));
+            await Input.PressAsync(Key.L, Command);
+            await WaitAsync(() => Find<TextBlock>(table, "KeyTableFeedback").Text?.Contains("Type an address", StringComparison.Ordinal) == true, "the refusal");
+            Check(app.Host.Keys.ActionAt(new Shortcut(Shortcut.Control, 'L')) == KeyTable.Address, "Ctrl+L was taken from the address.");
+            window.HideSettings();
+
+            await ClickRowAsync(window.Pane, "a.txt");
+            await Input.PressAsync(Key.F9);
+            await WaitAsync(() => Find<TextBox>(window.Pane, "FilterBox").IsKeyboardFocusWithin, "F9 to go to the filter");
+
+            // A preset is warned about a key of FoldCall's windows.
+            var preset = app.Host.SavePreset(window, "Keys");
+            var (verdict, reason) = app.Host.SetKey(preset, new Shortcut(Shortcut.Control, 'L'));
+            Check(verdict == ShortcutVerdict.Doubtful && reason?.Contains("Type an address", StringComparison.Ordinal) == true, $"The preset was told: {verdict} {reason}");
+            app.Host.DeletePreset(preset.Id);
+
+            table = await OpenKeyTableAsync(window);
+            await Input.ClickAsync(CenterOf(Find<Button>(table, "ResetKeysfilter")));
+            await WaitAsync(() => !app.Host.Keys.IsChanged(KeyTable.Filter), "the filter keys to be put back");
+            Check(app.Host.Keys.ActionAt(new Shortcut(0, 0x78)) is null, "F9 still filters.");
+        }
+        finally
+        {
+            window.HideSettings();
+            app.Host.Keys.Reset(KeyTable.Filter);
+        }
+
+        static async Task<Visual> OpenKeyTableAsync(GlassWindow window)
+        {
+            var panel = await OpenSettingsAsync(window);
+            await Input.ClickAsync(CenterOf(Find<Button>(panel, "KeysButton")));
+            await WaitAsync(() => window.KeysPanel is { IsOpen: true, Content: Visual }, "the key table to open");
+            await SettleAsync();
+            return (Visual)window.KeysPanel.Content!;
+        }
+    }
+
+    private static async Task Vietnamese(Session app)
+    {
+        Texts.Use("vi", Languages.Available["vi"]);
+        try
+        {
+            var dir = app.Folder("tiengviet", "a.txt", "b.txt");
+            var window = await app.OpenAsync(dir, 60, 60, 760, 520);
+            await WaitAsync(() => window.Pane.VisibleItems.Count == 2, "the files");
+            Check(Find<Button>(window.Pane, "NameHeader").Content as string == "Tên", "The name column is not in Vietnamese.");
+            Check(ToolTip.GetTip(Find<Button>(window.Pane, "BackButton")) as string == "Quay lại", "The back button is not in Vietnamese.");
+            await ClickRowAsync(window.Pane, "a.txt");
+            await WaitAsync(() => Find<TextBlock>(window, "StatusText").Text?.Contains("2 mục", StringComparison.Ordinal) == true, "the status in Vietnamese");
+
+            var panel = await OpenSettingsAsync(window);
+            var choice = Find<ComboBox>(panel, "LanguageChoice");
+            Check(choice.SelectedItem as string == "Tiếng Việt", $"The language shown is {choice.SelectedItem}.");
+            choice.BringIntoView();
+            await SettleAsync();
+            await app.ScreenshotAsync("vietnamese");
+            choice.SelectedIndex = 0;
+            await WaitAsync(() => Find<Button>(panel, "RestartButton").IsVisible, "the offer to restart");
+            Check(WorkspaceStorage.Load().Language == Texts.English, "English is not saved for the next start.");
+            window.HideSettings();
+
+            await Input.ClickAsync(CenterOf(Find<Button>(await OpenSettingsAsync(window), "KeysButton")));
+            await WaitAsync(() => window.KeysPanel is { IsOpen: true, Content: Visual }, "the key table to open");
+            await SettleAsync();
+            window.HideSettings();
+            Check(Texts.Missed.Count == 0, "Not translated: " + string.Join(" | ", Texts.Missed));
+        }
+        finally
+        {
+            app.Host.SetLanguage("");
+            Texts.Use(Texts.English, null);
+        }
     }
 
     private static async Task SendToPane(Session app)

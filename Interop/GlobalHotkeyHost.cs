@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using FoldCall.Core;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Interop;
 
@@ -114,8 +115,8 @@ public sealed class GlobalHotkeyHost : IHotkeyHost
         {
             var code = Marshal.GetLastWin32Error();
             error = code == 1409
-                ? "Windows or another program is already using it."
-                : $"RegisterHotKey failed (Win32 error {code}).";
+                ? Tr("Windows or another program is already using it.")
+                : Tr("RegisterHotKey failed (Win32 error {0}).", code);
             return false;
         }
 

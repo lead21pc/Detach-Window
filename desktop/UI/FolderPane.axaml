@@ -62,15 +62,15 @@
           </Border>
         </StackPanel>
         <StackPanel Name="PaneTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" Margin="4,0,0,0"/>
-        <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="Filter" AutomationProperties.Name="Filter"/>
+        <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="{ui:Tr 'Filter'}" AutomationProperties.Name="{ui:Tr 'Filter'}"/>
         <Panel>
-          <TextBox Name="AddressBox" Classes="field" MinWidth="0" PlaceholderText="Folder path" AutomationProperties.Name="Folder path"/>
+          <TextBox Name="AddressBox" Classes="field" MinWidth="0" PlaceholderText="{ui:Tr 'Folder path'}" AutomationProperties.Name="{ui:Tr 'Folder path'}"/>
           <!-- The steps of the path stand on the box while it is not being typed in. -->
           <ui:CrumbBar Name="Crumbs" Margin="3,0" ClipToBounds="True"/>
           <Popup Name="SuggestionPopup" PlacementTarget="{Binding #AddressBox}" Placement="BottomEdgeAlignedLeft" IsLightDismissEnabled="True"
                  MinWidth="{Binding #AddressBox.Bounds.Width}">
             <Border Background="{DynamicResource PopupBrush}" CornerRadius="{DynamicResource StyleCorner}" Padding="3" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
-              <ListBox Name="SuggestionList" MaxHeight="260" Background="Transparent" AutomationProperties.Name="Suggested folders"/>
+              <ListBox Name="SuggestionList" MaxHeight="260" Background="Transparent" AutomationProperties.Name="{ui:Tr 'Suggested folders'}"/>
             </Border>
           </Popup>
         </Panel>
@@ -78,10 +78,10 @@
 
       <!-- Stays until dismissed, navigated away from, or replaced by the next file operation. -->
       <UserControl Name="ErrorBar" DockPanel.Dock="Top" IsVisible="False" Margin="0,0,0,4"
-                   AutomationProperties.Name="Error" AutomationProperties.LiveSetting="Assertive">
+                   AutomationProperties.Name="{ui:Tr 'Error'}" AutomationProperties.LiveSetting="Assertive">
         <Border Background="{StaticResource ErrorBrush}" CornerRadius="{DynamicResource StyleCorner}" Padding="10,6">
           <DockPanel>
-            <Button Name="CloseErrorButton" DockPanel.Dock="Right" Content="Dismiss" Foreground="White" Background="#33FFFFFF" BorderThickness="0"
+            <Button Name="CloseErrorButton" DockPanel.Dock="Right" Content="{ui:Tr 'Dismiss'}" Foreground="White" Background="#33FFFFFF" BorderThickness="0"
                     Padding="8,3" FontSize="12" VerticalAlignment="Top" Margin="8,0,0,0"/>
             <StackPanel Spacing="2">
               <TextBlock Name="ErrorTitle" Foreground="White" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
@@ -93,10 +93,10 @@
 
       <Border Name="DetailsHeader" DockPanel.Dock="Top" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,0" Margin="0,0,0,2">
         <DockPanel>
-          <Button Name="SizeHeader" Classes="header" DockPanel.Dock="Right" Width="85" Content="Size" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
-          <Button Classes="header wide" DockPanel.Dock="Right" Width="105" Content="Type" Tag="{x:Static ui:FolderPane.ByType}"/>
-          <Button Classes="header medium" DockPanel.Dock="Right" Width="130" Content="Date modified" Tag="{x:Static ui:FolderPane.ByDate}"/>
-          <Button Name="NameHeader" Classes="header" Margin="22,0,0,0" Content="Name" Tag="{x:Static ui:FolderPane.ByName}"/>
+          <Button Name="SizeHeader" Classes="header" DockPanel.Dock="Right" Width="85" Content="{ui:Tr 'Size'}" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
+          <Button Classes="header wide" DockPanel.Dock="Right" Width="105" Content="{ui:Tr 'Type'}" Tag="{x:Static ui:FolderPane.ByType}"/>
+          <Button Classes="header medium" DockPanel.Dock="Right" Width="130" Content="{ui:Tr 'Date modified'}" Tag="{x:Static ui:FolderPane.ByDate}"/>
+          <Button Name="NameHeader" Classes="header" Margin="22,0,0,0" Content="{ui:Tr 'Name'}" Tag="{x:Static ui:FolderPane.ByName}"/>
         </DockPanel>
       </Border>
 

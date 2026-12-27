@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using FoldCall.Interop;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Platform;
 
@@ -48,7 +49,7 @@ internal sealed partial class X11HotkeyHost : IHotkeyHost
             var keyCode = _disposed ? 0 : XKeysymToKeycode(_display, ToKeysym(virtualKey));
             if (keyCode == 0)
             {
-                error = "This keyboard has no such key.";
+                error = Tr("This keyboard has no such key.");
                 return false;
             }
 
@@ -60,7 +61,7 @@ internal sealed partial class X11HotkeyHost : IHotkeyHost
             }
 
             Release(grab);
-            error = "That shortcut is already registered by another application.";
+            error = Tr("That shortcut is already registered by another application.");
             return false;
         }
     }

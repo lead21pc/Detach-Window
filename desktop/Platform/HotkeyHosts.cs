@@ -1,4 +1,5 @@
 using FoldCall.Interop;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Platform;
 
@@ -19,12 +20,12 @@ public static class HotkeyHosts
             if (OperatingSystem.IsMacOS())
                 return new MacHotkeyHost();
             if (_onWayland)
-                return new NoHotkeyHost("Global hotkeys are not available on a Wayland desktop yet.");
+                return new NoHotkeyHost(Tr("Global hotkeys are not available on a Wayland desktop yet."));
             return new X11HotkeyHost();
         }
         catch (Exception ex)
         {
-            return new NoHotkeyHost($"Global hotkeys are not available: {ex.Message}");
+            return new NoHotkeyHost(Tr("Global hotkeys are not available: {0}", ex.Message));
         }
     }
 

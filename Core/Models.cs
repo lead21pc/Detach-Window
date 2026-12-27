@@ -41,7 +41,7 @@ public sealed class FolderWindowState
 public sealed class FolderGroupState
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = "Group";
+    public string Name { get; set; } = Texts.Tr("Group");
     public List<Guid> MemberIds { get; set; } = new();
 
     /// <summary>One pane for every member, in the same order.</summary>
@@ -57,6 +57,13 @@ public sealed class WorkspacePersistedState
 
     /// <summary>Glass, Paper or Ink: see <see cref="LookStyle"/>.</summary>
     public string Style { get; set; } = LookStyle.Glass;
+
+    /// <summary>The keys of FoldCall's windows that the user changed, written as Ctrl+L: see <see cref="KeyTable"/>.</summary>
+    public Dictionary<string, List<string>> Keys { get; set; } = new();
+
+    /// <summary>The code of the language file, such as "vi", or "en"; empty for that of Windows: see <see cref="Texts"/>.</summary>
+    public string Language { get; set; } = "";
+
     public const double DefaultGlassOpacity = 0.6;
 
     public bool InterceptWinE { get; set; }

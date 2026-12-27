@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using FoldCall.Interop;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Platform;
 
@@ -44,7 +45,7 @@ internal sealed partial class MacHotkeyHost : IHotkeyHost
         var type = new EventType { Class = KeyboardClass, Kind = HotKeyPressed };
         var status = InstallEventHandler(GetEventDispatcherTarget(), &OnEvent, 1, type, IntPtr.Zero, out _handler);
         if (status != 0)
-            throw new InvalidOperationException($"macOS error {status}");
+            throw new InvalidOperationException(Tr("macOS error {0}", status));
     }
 
     public event EventHandler<Guid>? HotkeyPressed;
@@ -55,7 +56,7 @@ internal sealed partial class MacHotkeyHost : IHotkeyHost
         var id = _nextId++;
         if (ToKeyCode(virtualKey) is not { } keyCode)
         {
-            error = "This key is not supported on macOS.";
+            error = Tr("This key is not supported on macOS.");
             return false;
         }
 
@@ -63,8 +64,8 @@ internal sealed partial class MacHotkeyHost : IHotkeyHost
         if (status != 0)
         {
             error = status == AlreadyExists
-                ? "That shortcut is already registered by macOS or another application."
-                : $"macOS refused the shortcut (error {status}).";
+                ? Tr("That shortcut is already registered by macOS or another application.")
+                : Tr("macOS refused the shortcut (error {0}).", status);
             return false;
         }
 
