@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using FoldCall.Core;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -12,7 +13,7 @@ internal sealed class PresetRow : StackPanel
     private readonly WindowHost _host;
     private readonly KeyBox _key;
     private readonly TextBlock _feedback = new() { Name = "KeyFeedback", FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly Button _insist = new() { Name = "UseAnywayButton", Content = "Use anyway", FontSize = 12, IsVisible = false };
+    private readonly Button _insist = new() { Name = "UseAnywayButton", Content = Tr("Use anyway"), FontSize = 12, IsVisible = false };
     private Shortcut? _doubtful;
 
     public PresetRow(Preset preset, GlassWindow window, WindowHost host)
@@ -27,7 +28,7 @@ internal sealed class PresetRow : StackPanel
             (Parent as Panel)?.Children.Remove(this);
             host.DeletePreset(preset.Id);
         };
-        var call = Icons.Button("CallPresetButton", $"Call or send home\n{Describe(preset)}", Icons.Play);
+        var call = Icons.Button("CallPresetButton", Tr("Call or send home\n{0}", Describe(preset)), Icons.Play);
         call.Click += (_, _) =>
         {
             window.HideSettings();
@@ -55,7 +56,7 @@ internal sealed class PresetRow : StackPanel
             name.Text = preset.Name;
         }
 
-        var shown = new CheckBox { Name = "OnTitleBarCheck", Content = "On the title bar", IsChecked = preset.OnTitleBar, FontSize = 12, MinHeight = 24 };
+        var shown = new CheckBox { Name = "OnTitleBarCheck", Content = Tr("On the title bar"), IsChecked = preset.OnTitleBar, FontSize = 12, MinHeight = 24 };
         shown.IsCheckedChanged += (_, _) => host.ShowOnTitleBar(preset, shown.IsChecked == true);
         DockPanel.SetDock(shown, Dock.Right);
         var folders = new TextBlock
@@ -72,7 +73,7 @@ internal sealed class PresetRow : StackPanel
         Children.Add(new DockPanel { Children = { shown, folders } });
         Children.Add(_feedback);
         Children.Add(_insist);
-        Say(host.KeyProblem(preset.Id) is { } problem ? $"{preset.Key} does not work now. {problem}" : "", isProblem: true);
+        Say(host.KeyProblem(preset.Id) is { } problem ? Tr("{0} does not work now. {1}", preset.Key, problem) : "", isProblem: true);
     }
 
     public static string Describe(Preset preset) => string.Join("\n", preset.Directories) + (preset.Key is { } key ? $"\nKey: {key}" : "");
@@ -82,7 +83,7 @@ internal sealed class PresetRow : StackPanel
         var (verdict, reason) = _host.SetKey(_preset, key, insist);
         _key.Show(_preset.Key);
         _doubtful = verdict == ShortcutVerdict.Doubtful ? key : null;
-        Say(reason ?? (key is null ? "" : $"{key} now calls these folders from any program, and sends them home."), isProblem: verdict != ShortcutVerdict.Fine);
+        Say(reason ?? (key is null ? "" : Tr("{0} now calls these folders from any program, and sends them home.", key)), isProblem: verdict != ShortcutVerdict.Fine);
     }
 
     private void Say(string text, bool isProblem = false)

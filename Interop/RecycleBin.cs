@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 using System.Text;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Interop;
 
@@ -102,13 +103,13 @@ public static class RecycleBin
                 .MaxBy(e => e.DeletedUtc);
             if (entry is null || !Path.Exists(entry.ItemPath))
             {
-                problems.Add($"{name}: it is no longer in the Recycle Bin.");
+                problems.Add(Tr("{0}: it is no longer in the Recycle Bin.", name));
                 continue;
             }
 
             if (Path.Exists(original))
             {
-                problems.Add($"{name}: something with that name is there again.");
+                problems.Add(Tr("{0}: something with that name is there again.", name));
                 continue;
             }
 

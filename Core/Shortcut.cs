@@ -1,3 +1,4 @@
+using static FoldCall.Core.Texts;
 namespace FoldCall.Core;
 
 public enum ShortcutVerdict
@@ -26,6 +27,9 @@ public readonly record struct Shortcut(uint Modifiers, uint VirtualKey)
     };
 
     /// <summary>What Windows and nearly every program do with these. Windows refuses only a few of them by itself.</summary>
+    /// <summary>What the keys that most programs use do there, as <see cref="Judge"/> says it.</summary>
+    public static IEnumerable<string> KnownUses => Known.Values.Distinct();
+
     private static readonly Dictionary<string, string> Known = new()
     {
         ["Ctrl+A"] = "selects everything", ["Ctrl+C"] = "copies", ["Ctrl+X"] = "cuts", ["Ctrl+V"] = "pastes", ["Ctrl+Z"] = "undoes", ["Ctrl+Y"] = "repeats",
@@ -41,6 +45,55 @@ public readonly record struct Shortcut(uint Modifiers, uint VirtualKey)
         ["Win+T"] = "goes through the taskbar", ["Win+V"] = "opens the clipboard history", ["Win+W"] = "opens widgets", ["Win+X"] = "opens the power menu", ["Win+Z"] = "opens snap layouts",
         ["Win+Tab"] = "shows all windows", ["Win+Left"] = "snaps a window", ["Win+Right"] = "snaps a window", ["Win+Up"] = "snaps a window", ["Win+Down"] = "snaps a window"
     };
+
+    /// <summary>Reads keys as <see cref="ToString"/> writes them, such as Ctrl+Shift+T, Alt+Left or F4, in any order.</summary>
+    public static bool TryParse(string? text, out Shortcut shortcut)
+    {
+        shortcut = default;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var parts = text.Trim().Split('+').Select(p => p.Trim()).ToList();
+        // "Num +" is a key with a plus in its name.
+        if (parts.Count > 1 && parts[^1].Length == 0 && parts[^2] == "Num")
+        {
+            parts.RemoveAt(parts.Count - 1);
+            parts[^1] = "Num +";
+        }
+
+        uint modifiers = 0;
+        string? keyName = null;
+        foreach (var part in parts)
+        {
+            uint? flag = part.ToLowerInvariant() switch
+            {
+                "win" => Windows,
+                "ctrl" => Control,
+                "alt" => Alt,
+                "shift" => Shift,
+                _ => null
+            };
+            if (flag is { } f)
+                modifiers |= f;
+            else if (keyName is null && part.Length > 0)
+                keyName = part;
+            else
+                return false;
+        }
+
+        uint? key = keyName switch
+        {
+            null => null,
+            [var c] when char.ToUpperInvariant(c) is >= 'A' and <= 'Z' or >= '0' and <= '9' => char.ToUpperInvariant(c),
+            _ when keyName.StartsWith("Num ", StringComparison.OrdinalIgnoreCase) && keyName.Length == 5 && char.IsAsciiDigit(keyName[4]) => (uint)(0x60 + keyName[4] - '0'),
+            _ when keyName.Length > 1 && keyName[0] is 'F' or 'f' && int.TryParse(keyName[1..], out var n) && n is >= 1 and <= 24 => (uint)(0x6F + n),
+            _ => KeyNames.Where(p => string.Equals(p.Value, keyName, StringComparison.OrdinalIgnoreCase)).Select(p => (uint?)p.Key).FirstOrDefault()
+        };
+        if (key is not { } found)
+            return false;
+        shortcut = new Shortcut(modifiers, found);
+        return true;
+    }
 
     public override string ToString()
     {
@@ -74,21 +127,21 @@ public readonly record struct Shortcut(uint Modifiers, uint VirtualKey)
         if ((Modifiers & ~Shift) == 0 && !isFunctionKey)
         {
             return Modifiers == 0
-                ? (ShortcutVerdict.Impossible, "Hold Ctrl, Alt or the Windows key as well, otherwise you could not type with this key any more.")
-                : (ShortcutVerdict.Doubtful, $"{this} is needed for typing, and would not type in any program any more.");
+                ? (ShortcutVerdict.Impossible, Tr("Hold Ctrl, Alt or the Windows key as well, otherwise you could not type with this key any more."))
+                : (ShortcutVerdict.Doubtful, Tr("{0} is needed for typing, and would not type in any program any more.", this));
         }
 
         if (Known.TryGetValue(ToString(), out var use))
-            return (ShortcutVerdict.Doubtful, $"{this} {use} in most programs, and would not do that any more.");
+            return (ShortcutVerdict.Doubtful, Tr("{0} {1} in most programs, and would not do that any more.", this, Tr(use)));
         if (types is { } typed)
-            return (ShortcutVerdict.Doubtful, $"{this} types {typed} on your keyboard, and would not do that any more.");
+            return (ShortcutVerdict.Doubtful, Tr("{0} types {1} on your keyboard, and would not do that any more.", this, typed));
         if ((Modifiers & Windows) != 0)
-            return (ShortcutVerdict.Doubtful, "Windows keeps shortcuts with the Windows key for itself, so a later update may take this one.");
+            return (ShortcutVerdict.Doubtful, Tr("Windows keeps shortcuts with the Windows key for itself, so a later update may take this one."));
         return Modifiers switch
         {
-            0 or Shift => (ShortcutVerdict.Doubtful, $"Other programs may need {this}, and would not get it any more."),
-            Control => (ShortcutVerdict.Doubtful, $"Many programs use {this} for something of their own, and would not get it any more."),
-            Alt => (ShortcutVerdict.Doubtful, $"Many programs open menus with {this}, and would not get it any more."),
+            0 or Shift => (ShortcutVerdict.Doubtful, Tr("Other programs may need {0}, and would not get it any more.", this)),
+            Control => (ShortcutVerdict.Doubtful, Tr("Many programs use {0} for something of their own, and would not get it any more.", this)),
+            Alt => (ShortcutVerdict.Doubtful, Tr("Many programs open menus with {0}, and would not get it any more.", this)),
             _ => (ShortcutVerdict.Fine, null)
         };
     }

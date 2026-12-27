@@ -35,9 +35,15 @@ var tests = new (string Name, Func<Task> Run)[]
     ("ListReconciler reaches the desired order without touching unaffected items", Sync(TestListReconciler)),
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
+    ("Ctrl+Z takes back only what the copy or move did, not what another program put there meanwhile", TestUndoTakesOnlyWhatItDid),
+    ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
     ("A style file is written once, may leave things out, and a broken one gives the defaults", Sync(TestLookStyles)),
+    ("Keys are read as they are written", Sync(TestShortcutText)),
+    ("The key table lets no key do two things, and keeps only what the user changed", Sync(TestKeyTable)),
+    ("A language file is written once, gets the new texts, and what it lacks stays English", Sync(TestTexts)),
+    ("The Vietnamese file has every text of the app, and none it does not use", Sync(TestVietnameseIsComplete)),
     ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
@@ -968,6 +974,63 @@ static void TestListReconciler()
     }
 }
 
+static void TestShortcutText()
+{
+    foreach (var text in new[] { "Ctrl+Shift+T", "Alt+Left", "F4", "Delete", "Backspace", "Num 1", "Ctrl+Num +", "Win+Alt+Shift+F12", "Ctrl+;" })
+    {
+        AssertEqual(true, Shortcut.TryParse(text, out var key), $"{text} is read");
+        AssertEqual(text, key.ToString(), $"{text} is written back the same");
+    }
+
+    AssertEqual(true, Shortcut.TryParse("shift+ctrl+t", out var any), "In another order and case");
+    AssertEqual("Ctrl+Shift+T", any.ToString(), "It is the same key");
+    foreach (var bad in new[] { "", "Ctrl+", "Ctrl+Q+W", "Hyper+A", "F25" })
+        AssertEqual(false, Shortcut.TryParse(bad, out _), $"'{bad}' is not a key");
+}
+
+static void TestKeyTable()
+{
+    Shortcut Key(string text) => Shortcut.TryParse(text, out var k) ? k : throw new InvalidOperationException(text);
+    var table = new KeyTable();
+    AssertEqual(KeyTable.Address, table.ActionAt(Key("Ctrl+L")), "Ctrl+L types an address");
+    AssertEqual(KeyTable.Up, table.ActionAt(Key("Backspace")), "Backspace goes up");
+    AssertEqual(0, table.ToSaved().Count, "Nothing changed, nothing to save");
+
+    Preset[] presets = [new Preset { Name = "Work", Key = Key("Ctrl+Alt+W") }];
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Ctrl+L"), presets)?.Contains("Type an address") == true, "A key of another action is refused");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Alt+2"), presets)?.Contains("pane 2") == true, "Alt with a number sends to a pane");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Ctrl+Alt+W"), presets)?.Contains("Work") == true, "A preset's key never arrives");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Q"), presets) is not null, "A letter alone is for typing");
+    AssertEqual(true, table.Add(KeyTable.Filter, Key("Alt+F4"), presets) is not null, "Windows keeps Alt+F4");
+    AssertEqual(null, table.Add(KeyTable.Filter, Key("F6"), presets), "A free function key is fine");
+    AssertEqual(KeyTable.Filter, table.ActionAt(Key("F6")), "and now filters");
+
+    table.Remove(KeyTable.Address, Key("Ctrl+L"));
+    AssertEqual(null, table.ActionAt(Key("Ctrl+L")), "Ctrl+L is free again");
+    AssertEqual(null, table.Add(KeyTable.Reopen, Key("Ctrl+L"), presets), "and may go elsewhere");
+
+    var saved = table.ToSaved();
+    AssertEqual(3, saved.Count, "Only the changed actions are saved");
+    var again = new KeyTable(saved);
+    AssertEqual(KeyTable.Reopen, again.ActionAt(Key("Ctrl+L")), "The saved table reads back");
+    AssertEqual(KeyTable.Reopen, again.ActionAt(Key("Ctrl+Shift+T")), "with the keys it had");
+    AssertEqual(KeyTable.Filter, again.ActionAt(Key("F6")), "and the added one");
+
+    // Put back, address cannot have Ctrl+L while Reopen uses it.
+    again.Reset(KeyTable.Address);
+    AssertEqual(KeyTable.Reopen, again.ActionAt(Key("Ctrl+L")), "Reset does not take a key from another action");
+    AssertEqual(KeyTable.Address, again.ActionAt(Key("Alt+D")), "but puts back the rest");
+
+    // A file edited by hand with the same key twice keeps it in one place only.
+    var doubled = new KeyTable(new Dictionary<string, List<string>> { [KeyTable.Copy] = ["Ctrl+Q"], [KeyTable.Paste] = ["Ctrl+Q", "nonsense"] });
+    AssertEqual(KeyTable.Copy, doubled.ActionAt(Key("Ctrl+Q")), "The first one keeps it");
+    AssertEqual(0, doubled.KeysOf(KeyTable.Paste).Count, "and nonsense is left out");
+    var moved = new KeyTable(new Dictionary<string, List<string>> { [KeyTable.Address] = ["Ctrl+F"] });
+    AssertEqual(KeyTable.Address, moved.ActionAt(Key("Ctrl+F")), "A key the user chose wins over a default");
+    AssertEqual(false, moved.KeysOf(KeyTable.Filter).Contains(Key("Ctrl+F")), "which then does not do two things");
+    AssertEqual(true, moved.KeysOf(KeyTable.Filter).Contains(Key("F3")), "and keeps its other key");
+}
+
 static void TestLookStyles() => WithTempDirectory(root =>
 {
     LookStyle.WriteMissing(root);
@@ -996,6 +1059,117 @@ static void TestLookStyles() => WithTempDirectory(root =>
     LookStyle.WriteMissing(root);
     AssertEqual("{ nope", File.ReadAllText(LookStyle.FileFor(root, LookStyle.Glass)), "and left for the user to repair");
 });
+
+static void TestTexts() => WithTempDirectory(root =>
+{
+    var shipped = new Dictionary<string, string>
+    {
+        ["vi"] = Texts.Write(new Language { Name = "Tiếng Việt", Texts = new() { ["Open"] = "Mở", ["{0} items"] = "{0} mục", ["Bad {0}"] = "Hỏng {1}", ["Up"] = "Lên" } })
+    };
+    try
+    {
+        var found = Texts.Load(root, shipped, out var errors);
+        AssertEqual(0, errors.Count, "Nothing is wrong at first");
+        AssertTrue(File.Exists(Texts.FileFor(root, "vi")), "The file the app came with is written for the user");
+        Texts.Use("vi", found["vi"]);
+        AssertEqual("Mở", Texts.Tr("Open"), "A translated text");
+        AssertEqual("3 mục", Texts.Tr("{0} items", 3), "with its value");
+        AssertEqual("Close", Texts.Tr("Close"), "What has no translation stays English");
+        AssertTrue(Texts.Missed.Contains("Close"), "and is noted");
+        AssertEqual("Bad x", Texts.Tr("Bad {0}", "x"), "A broken translation gives the English one");
+
+        // The user changed one and took one away; the app's new texts come in again, the change stays.
+        var file = Texts.FileFor(root, "vi");
+        var edited = Texts.Read(File.ReadAllText(file))!;
+        edited.Texts["Open"] = "Mở ra";
+        edited.Texts.Remove("Up");
+        File.WriteAllText(file, Texts.Write(edited));
+        File.WriteAllText(Texts.FileFor(root, "de"), "{ nope");
+        File.WriteAllText(Texts.FileFor(root, "fr"), "{ \"texts\": { \"Open\": \"Ouvrir\" } }");
+        found = Texts.Load(root, shipped, out errors);
+        AssertEqual("Mở ra", found["vi"].Texts["Open"], "The user's own translation wins");
+        AssertEqual("Lên", found["vi"].Texts["Up"], "A text that is missing comes from the app");
+        AssertTrue(File.ReadAllText(file).Contains("Lên", StringComparison.Ordinal), "and is written into the file");
+        AssertEqual(2, errors.Count, "A broken file and one without a name are reported");
+        AssertTrue(!found.ContainsKey("de") && !found.ContainsKey("fr"), "and not offered");
+
+        File.WriteAllText(Texts.FileFor(root, "de"), "{ \"name\": \"Deutsch\", \"texts\": { \"Open\": \"Öffnen\" } }");
+        found = Texts.Load(root, shipped, out _);
+        AssertEqual("Deutsch", found["de"].Name, "A file the user adds is another language");
+        var vietnamese = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
+        var french = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+        AssertEqual("vi", Texts.Pick("", found, vietnamese), "With nothing chosen, that of Windows");
+        AssertEqual(Texts.English, Texts.Pick("", found, french), "or English when there is no file for it");
+        AssertEqual(Texts.English, Texts.Pick("en", found, vietnamese), "English when it is chosen");
+        AssertEqual("de", Texts.Pick("DE", found, vietnamese), "The chosen one");
+        AssertEqual(Texts.English, Texts.Pick("xx", found, vietnamese), "English for one that is gone");
+    }
+    finally
+    {
+        Texts.Use(Texts.English, null);
+    }
+    AssertEqual("Open", Texts.Tr("Open"), "English again");
+});
+
+static void TestVietnameseIsComplete()
+{
+    var repo = AppContext.BaseDirectory;
+    while (!File.Exists(Path.Combine(repo, "AGENTS.md")))
+        repo = Path.GetDirectoryName(repo) ?? throw new InvalidOperationException("The repository was not found.");
+    var vi = Texts.Read(File.ReadAllText(Path.Combine(repo, "languages", "vi.json")))!;
+
+    var sources = new[] { "Core", "Interop", "desktop" }
+        .SelectMany(d => Directory.EnumerateFiles(Path.Combine(repo, d), "*.*", SearchOption.AllDirectories))
+        .Where(f => (f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".axaml", StringComparison.Ordinal))
+            && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+            && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+        .ToDictionary(f => f, File.ReadAllText);
+
+    const string literal = "\"((?:[^\"\\\\]|\\\\.)*)\"";
+    static string Unescape(string s) => s.Replace("\\n", "\n").Replace("\\\"", "\"").Replace("\\\\", "\\");
+    var needed = new HashSet<string>(StringComparer.Ordinal);
+    void All(string text, string pattern)
+    {
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, pattern))
+        {
+            foreach (var g in m.Groups.Cast<System.Text.RegularExpressions.Group>().Skip(1).Where(g => g.Success))
+                needed.Add(Unescape(g.Value));
+        }
+    }
+
+    foreach (var (file, text) in sources)
+    {
+        All(text, @"\bTr\(" + literal);
+        All(text, @"\bTr\([\w.]+(?:\(\))?\s*\?\s*" + literal + @"\s*:\s*" + literal);
+        All(text, @"\{ui:Tr '([^']*)'\}");
+        if (file.EndsWith("SettingsPanel.cs", StringComparison.Ordinal))
+        {
+            // Its helpers translate what they are given.
+            All(text, @"\b(?:Section|Choice)\(" + literal);
+            All(text, @"\b(?:Button|Switch)\(""(?:[^""\\]|\\.)*"",\s*" + literal);
+            foreach (var line in text.Split('\n').Where(l => l.Contains("Choice(", StringComparison.Ordinal)))
+                All(line, @"\(" + literal + @",\s*[\w""]");
+        }
+    }
+
+    needed.UnionWith(KeyTable.Actions.Select(a => a.Name));
+    needed.UnionWith(Enumerable.Range(1, 9).SelectMany(n => PaneLayout.Choices(n)).Select(c => c.Name));
+    needed.UnionWith(Shortcut.KnownUses);
+    needed.ExceptWith(KeyTable.Actions.Select(a => a.Id));
+
+    var missing = needed.Where(n => !vi.Texts.ContainsKey(n)).Order(StringComparer.Ordinal).ToList();
+    AssertTrue(missing.Count == 0, "Not in languages/vi.json: " + string.Join(" | ", missing));
+
+    var everything = string.Concat(sources.Values);
+    static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
+    var unused = vi.Texts.Keys.Where(k => !everything.Contains('"' + Escape(k) + '"', StringComparison.Ordinal)
+        && !everything.Contains("{ui:Tr '" + k + "'}", StringComparison.Ordinal)).ToList();
+    AssertTrue(unused.Count == 0, "Not in the app any more: " + string.Join(" | ", unused));
+
+    static string Holes(string s) => string.Join(",", System.Text.RegularExpressions.Regex.Matches(s, @"\{\d[^}]*\}").Select(m => m.Value).Order(StringComparer.Ordinal));
+    var wrong = vi.Texts.Where(t => Holes(t.Key) != Holes(t.Value) || t.Value.Trim().Length == 0).Select(t => t.Key).ToList();
+    AssertTrue(wrong.Count == 0, "These translations lose or add a {0}: " + string.Join(" | ", wrong));
+}
 
 static void TestPortable() => WithTempDirectory(root =>
 {
@@ -1049,7 +1223,7 @@ static void TestUndoHistory() => WithTempDirectory(root =>
     var before = UndoHistory.NamesIn(to);
     foreach (var source in sources)
         File.Copy(source, Path.Combine(to, Path.GetFileName(source)), overwrite: true);
-    var copy = UndoHistory.ForTransfer(before, sources, to, move: false) as CreatedStep;
+    var copy = UndoHistory.ForTransfer(before, Arrived(sources, to), move: false) as CreatedStep;
     AssertEqual("a.txt,b.txt", string.Join(",", copy!.Paths.Select(Path.GetFileName).Order()), "Only new items are taken back");
 
     // A move: a moved, b stayed (it failed), c replaced the old one.
@@ -1059,11 +1233,11 @@ static void TestUndoHistory() => WithTempDirectory(root =>
     before = UndoHistory.NamesIn(to);
     File.Move(sources[0], Path.Combine(to, "a.txt"));
     File.Move(sources[2], Path.Combine(to, "c.txt"), overwrite: true);
-    var move = UndoHistory.ForTransfer(before, sources, to, move: true) as MovedStep;
+    var move = UndoHistory.ForTransfer(before, [new(sources[0], Path.Combine(to, "a.txt")), new(sources[2], Path.Combine(to, "c.txt"))], move: true) as MovedStep;
     AssertEqual(1, move!.Items.Count, "One item moved without replacing");
     AssertEqual(sources[0], move.Items[0].From, "It knows where it came from");
 
-    AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), sources, to, move: false) is null, "Nothing changed, nothing to undo");
+    AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), Arrived(sources, to), move: false) is null, "Nothing changed, nothing to undo");
 
     var history = new UndoHistory();
     for (var i = 0; i < UndoHistory.Limit + 5; i++)
@@ -1071,6 +1245,107 @@ static void TestUndoHistory() => WithTempDirectory(root =>
     history.Push(null);
     AssertEqual(UndoHistory.Limit, history.Count, "The history keeps the latest steps");
     AssertTrue(history.TryPop(out var latest) && latest.Description == $"Rename {UndoHistory.Limit + 4}", "Newest first");
+});
+
+static List<TransferredItem> Arrived(IEnumerable<string> sources, string to) =>
+    sources.Select(s => new TransferredItem(s, Path.Combine(to, Path.GetFileName(s)))).ToList();
+
+static async Task TestUndoTakesOnlyWhatItDid()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-undo-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var (from, to, bin) = (Path.Combine(root, "from"), Path.Combine(root, "to"), Path.Combine(root, "bin"));
+        foreach (var dir in new[] { from, to, bin })
+            Directory.CreateDirectory(dir);
+        var a = Path.Combine(from, "A.txt");
+        File.WriteAllText(a, "a");
+        var shell = new TestShell(bin);
+        var files = new FileActions(new UndoHistory(), shell);
+
+        // Another program writes B.txt into the folder while A.txt is copied there: Ctrl+Z leaves it alone.
+        shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "B.txt"), "not ours");
+        var report = await files.TransferAsync([a], to, move: false, "", 0);
+        AssertEqual(null, report.Error, "The copy worked");
+        shell.Meanwhile = null;
+        AssertEqual("Copy of 1 item", files.History.Latest?.Description, "Only the copy is in the history");
+        report = await files.UndoAsync(0);
+        AssertEqual(null, report.Error, "The undo worked");
+        AssertTrue(!File.Exists(Path.Combine(to, "A.txt")), "The copy is taken back");
+        AssertTrue(File.Exists(Path.Combine(to, "B.txt")), "What another program made stays");
+        AssertTrue(!File.Exists(Path.Combine(bin, "B.txt")), "and is not in the bin");
+
+        // Windows gave the copy another name, as with "Keep both": that one goes, the one that was there stays.
+        File.WriteAllText(Path.Combine(to, "A.txt"), "old");
+        shell.RenameTo = "A (2).txt";
+        await files.TransferAsync([a], to, move: false, "", 0);
+        shell.RenameTo = null;
+        await files.UndoAsync(0);
+        AssertTrue(!File.Exists(Path.Combine(to, "A (2).txt")), "The renamed copy is taken back");
+        AssertEqual("old", File.ReadAllText(Path.Combine(to, "A.txt")), "The one that was there stays");
+
+        // A move goes back home, also when something else arrived meanwhile.
+        shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "C.txt"), "not ours");
+        File.Delete(Path.Combine(to, "A.txt"));
+        await files.TransferAsync([a], to, move: true, "", 0);
+        shell.Meanwhile = null;
+        AssertTrue(File.Exists(Path.Combine(to, "A.txt")) && !File.Exists(a), "Moved");
+        await files.UndoAsync(0);
+        AssertTrue(File.Exists(a) && !File.Exists(Path.Combine(to, "A.txt")), "Moved home again");
+        AssertTrue(File.Exists(Path.Combine(to, "C.txt")), "What another program made stays here too");
+
+        // Moving into the folder it is in does nothing, and a folder does not go into itself.
+        report = await files.TransferAsync([a], from, move: true, "", 0);
+        AssertEqual("Moved 0 item(s).", report.Message, "Already there");
+        report = await files.TransferAsync([from], Path.Combine(from), move: false, "", 0);
+        AssertTrue(report.Error?.Contains("cannot go into itself", StringComparison.Ordinal) == true, "Into itself is refused");
+
+        // Rename, a new folder and a delete, each taken back in turn.
+        report = await files.RenameAsync(a, "Z.txt");
+        AssertEqual(Path.Combine(from, "Z.txt"), report.Select, "The renamed one is selected");
+        report = await files.CreateFolderAsync(from);
+        var made = report!.Select!;
+        AssertTrue(Directory.Exists(made), "A new folder");
+        report = await files.DeleteAsync([Path.Combine(from, "Z.txt")], mayBeForGood: false, 0);
+        AssertEqual("Deleted 1 item(s).", report.Message, "Deleted");
+        AssertEqual("New folder 'New folder'", files.History.Latest?.Description, "A bin that cannot give back adds no step");
+        await files.UndoAsync(0);
+        AssertTrue(!Directory.Exists(made), "The new folder is taken back");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error?.Contains("is gone", StringComparison.Ordinal) == true, "A rename of a deleted item cannot be taken back: " + report.Error);
+        AssertEqual("Nothing to undo.", (await files.UndoAsync(0)).Message, "And then there is nothing more");
+        report = await files.TransferAsync([a], PathResolver.ThisPcName, move: false, "", 0);
+        AssertTrue(report.Error is not null, "Nothing is pasted into This PC");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestStateSaver() => WithTempDirectory(root =>
+{
+    var blocker = Path.Combine(root, "data");
+    File.WriteAllText(blocker, "a file where the folder should be");
+    var state = new WorkspacePersistedState { Theme = "Dark" };
+    var saver = new StateSaver(() => state, Path.Combine(blocker, "state.json"));
+    var told = new List<string?>();
+    saver.ProblemChanged += told.Add;
+
+    AssertTrue(!saver.Save(), "Saving into a file instead of a folder fails");
+    AssertTrue(saver.Problem?.Contains("could not be saved", StringComparison.Ordinal) == true, "and says why: " + saver.Problem);
+    saver.Save();
+    AssertEqual(1, told.Count, "Told once, not at every change");
+
+    File.Delete(blocker);
+    AssertTrue(saver.Save(), "Saving works again");
+    AssertEqual(null, saver.Problem, "No problem any more");
+    AssertEqual(2, told.Count, "Told that it works again");
+    AssertEqual(null, told[1], "with no problem");
+    AssertEqual("Dark", WorkspaceStorage.Load(Path.Combine(blocker, "state.json")).Theme, "What was saved reads back");
+    saver.Save();
+    AssertEqual(2, told.Count, "Nothing more to tell");
 });
 
 static void TestRecycleBin() => WithTempDirectory(root =>
@@ -1378,4 +1653,46 @@ static async Task TestSaveWhileFileIsHeldAsync()
     {
         Directory.Delete(dir, recursive: true);
     }
+}
+
+/// <summary>Plain file work with a bin of its own; another program may write into the target while it copies.</summary>
+sealed class TestShell(string bin) : IFileShell
+{
+    private readonly PlainFileShell _plain = new(paths =>
+    {
+        foreach (var path in paths)
+        {
+            var to = Path.Combine(bin, Path.GetFileName(path));
+            if (Directory.Exists(path))
+                Directory.Move(path, to);
+            else
+                File.Move(path, to, overwrite: true);
+        }
+        return null;
+    });
+
+    /// <summary>Done in the middle of the copy, as another program would.</summary>
+    public Action<string>? Meanwhile { get; set; }
+
+    /// <summary>A name that Windows gives the copy instead, as with "Keep both".</summary>
+    public string? RenameTo { get; set; }
+
+    public bool CanRestore => false;
+
+    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
+    {
+        Meanwhile?.Invoke(target);
+        if (RenameTo is { } name)
+        {
+            File.Copy(sources[0], Path.Combine(target, name));
+            return ([new TransferredItem(sources[0], Path.Combine(target, name))], []);
+        }
+
+        return await _plain.TransferAsync(sources, target, move, owner);
+    }
+
+    public Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner) => _plain.MoveBackAsync(items, owner);
+    public Task<string?> TrashAsync(IReadOnlyList<string> paths, nint owner) => _plain.TrashAsync(paths, owner);
+    public bool MayDeleteForGood(string path) => false;
+    public Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<string> paths, DateTime atUtc) => _plain.RestoreAsync(paths, atUtc);
 }

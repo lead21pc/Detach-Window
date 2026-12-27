@@ -1,3 +1,4 @@
+using static FoldCall.Core.Texts;
 namespace FoldCall.Core;
 
 /// <summary>Something the user did to files that Ctrl+Z can take back.</summary>
@@ -10,6 +11,9 @@ public sealed record CreatedStep(IReadOnlyList<string> Paths, string Description
 public sealed record MovedStep(IReadOnlyList<MovedItem> Items, string Description) : UndoStep(Description);
 
 public sealed record MovedItem(string From, string To);
+
+/// <summary>One item that a copy or move took to <paramref name="To"/>, as the operation itself reported it.</summary>
+public sealed record TransferredItem(string From, string To);
 
 public sealed record RenamedStep(string From, string To, string Description) : UndoStep(Description);
 
@@ -63,25 +67,24 @@ public sealed class UndoHistory
     }
 
     /// <summary>
-    /// What a copy or move into <paramref name="target"/> changed, found by comparing the folder with how it was.
-    /// Items that replaced others are left out: what they replaced cannot be brought back.
+    /// What a copy or move can take back: exactly the items the operation reported, never something another program put
+    /// into the folder meanwhile. Items that replaced others, or folders merged into one that was there, are left out:
+    /// what was there before cannot be brought back. <paramref name="namesBefore"/> is the target folder before.
     /// </summary>
-    public static UndoStep? ForTransfer(IReadOnlySet<string> namesBefore, IReadOnlyList<string> sources, string target, bool move)
+    public static UndoStep? ForTransfer(IReadOnlySet<string> namesBefore, IReadOnlyList<TransferredItem> done, bool move)
     {
-        var namesAfter = NamesIn(target);
+        var mine = done
+            .Where(item => Path.Exists(item.To) && !namesBefore.Contains(PathResolver.NameOf(item.To)))
+            .DistinctBy(item => item.To, PathResolver.Comparer)
+            .ToList();
         if (move)
         {
-            var moved = sources
-                .Where(source => !Path.Exists(source))
-                .Select(source => new MovedItem(source, Path.Combine(target, PathResolver.NameOf(source))))
-                .Where(item => Path.Exists(item.To) && !namesBefore.Contains(PathResolver.NameOf(item.To)))
-                .ToList();
-            return moved.Count == 0 ? null : new MovedStep(moved, $"Move of {Items(moved.Count)}");
+            var moved = mine.Where(item => !Path.Exists(item.From)).Select(item => new MovedItem(item.From, item.To)).ToList();
+            return moved.Count == 0 ? null : new MovedStep(moved, Tr("Move of {0}", Items(moved.Count)));
         }
 
-        var created = namesAfter.Where(name => !namesBefore.Contains(name)).Select(name => Path.Combine(target, name)).ToList();
-        return created.Count == 0 ? null : new CreatedStep(created, $"Copy of {Items(created.Count)}");
+        return mine.Count == 0 ? null : new CreatedStep(mine.Select(item => item.To).ToList(), Tr("Copy of {0}", Items(mine.Count)));
     }
 
-    public static string Items(int count) => count == 1 ? "1 item" : $"{count} items";
+    public static string Items(int count) => count == 1 ? Tr("1 item") : Tr("{0} items", count);
 }

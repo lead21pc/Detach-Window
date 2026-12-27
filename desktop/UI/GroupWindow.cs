@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using FoldCall.Core;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -23,7 +24,7 @@ public sealed class GroupWindow : GlassWindow
     {
         get
         {
-            var detach = Icons.Button("DetachAllButton", "Detach all: every folder returns to its place", Icons.Detach);
+            var detach = Icons.Button("DetachAllButton", Tr("Detach all: every folder returns to its place"), Icons.Detach);
             detach.Click += (_, _) => Host.DetachGroup(Id);
             yield return detach;
         }
@@ -128,7 +129,7 @@ public sealed class GroupWindow : GlassWindow
         if (Coordinator.FindGroup(Id) is not { } group)
             return;
         var folders = group.MemberIds.Select(id => PathResolver.NameOf(Coordinator.FindWindow(id)?.Directory ?? "")).ToList();
-        SetTitle(string.Join("  +  ", folders), $"{group.Name} ({folders.Count} panes) — FoldCall", group.Name);
+        SetTitle(string.Join("  +  ", folders), Tr("{0} ({1} panes) — FoldCall", group.Name, folders.Count), group.Name);
     }
 
     protected override void RecordBounds(WindowBounds bounds, bool maximized)
