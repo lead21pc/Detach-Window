@@ -32,6 +32,8 @@ jobs:
     name: Desktop tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # FoldCall is made and tested for Windows; the other systems still run, to see how they do, but do not fail CI.
+    continue-on-error: ${{ matrix.os != 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
