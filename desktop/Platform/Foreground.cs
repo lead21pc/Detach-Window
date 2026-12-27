@@ -15,6 +15,18 @@ internal static class Foreground
         return ShellInterop.SetForegroundWindow(window);
     }
 
+    /// <summary>Where the mouse pointer is on the whole desktop, in pixels. Only Windows tells.</summary>
+    public static (int X, int Y)? Pointer => OperatingSystem.IsWindows() && GetCursorPos(out var p) ? (p.X, p.Y) : null;
+
+    private struct Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
+
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr window);
 

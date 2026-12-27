@@ -24,6 +24,10 @@ internal sealed class DialogStrip : Window
     private FileDialogs.ForegroundWatch? _watch;
     private IntPtr _dialog;
 
+    // A dialog box that came to the front may get its file name box only a moment later.
+    private IntPtr _maybe;
+    private long _maybeUntil;
+
     public DialogStrip(WindowHost host)
     {
         _host = host;
@@ -54,7 +58,7 @@ internal sealed class DialogStrip : Window
             }
         };
 
-        _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Follow());
+        _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Tick());
         Opened += (_, _) =>
         {
             // A click on the strip must leave the dialog in front, with its keyboard.
@@ -97,22 +101,50 @@ internal sealed class DialogStrip : Window
     {
         if (window == IntPtr.Zero || window == TryGetPlatformHandle()?.Handle)
             return;
+        _maybe = IntPtr.Zero;
         if (FileDialogs.IsFileDialog(window))
         {
-            _dialog = window;
-            Fill();
-            Follow();
-            _follow.Start();
+            Take(window);
         }
         else
         {
             Leave();
+            if (FileDialogs.IsDialogBox(window))
+            {
+                _maybe = window;
+                _maybeUntil = Environment.TickCount64 + 3000;
+                _follow.Start();
+            }
         }
+    }
+
+    private void Take(IntPtr dialog)
+    {
+        _maybe = IntPtr.Zero;
+        _dialog = dialog;
+        Fill();
+        Follow();
+        _follow.Start();
+    }
+
+    private void Tick()
+    {
+        if (_maybe == IntPtr.Zero)
+        {
+            Follow();
+            return;
+        }
+
+        if (FileDialogs.IsFileDialog(_maybe) && FoldCall.Platform.Foreground.Current == _maybe)
+            Take(_maybe);
+        else if (Environment.TickCount64 > _maybeUntil || !FileDialogs.IsAlive(_maybe))
+            Leave();
     }
 
     private void Leave()
     {
         _dialog = IntPtr.Zero;
+        _maybe = IntPtr.Zero;
         _follow.Stop();
         if (IsVisible)
             Hide();
