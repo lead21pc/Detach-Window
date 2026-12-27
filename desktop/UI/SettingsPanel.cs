@@ -25,7 +25,7 @@ internal sealed class SettingsPanel : UserControl
         {
             Spacing = 14,
             Width = 360,
-            Children = { WindowSection(), PresetSection(), TitleBarSection(), LookSection(), SystemSection() }
+            Children = { WindowSection(), PresetSection(), TitleBarSection(), LookSection(), KeySection(), SystemSection() }
         };
     }
 
@@ -206,6 +206,15 @@ internal sealed class SettingsPanel : UserControl
             edit,
             styleError,
             hidden);
+    }
+
+    private Control KeySection()
+    {
+        // In a panel of its own, as it is long.
+        var keys = Button("KeysButton", "Change keys...", _window.ShowKeys);
+        keys.HorizontalAlignment = HorizontalAlignment.Left;
+        ToolTip.SetTip(keys, "Every key of FoldCall in one table: change those of its windows, and see which keys the presets use in every program.");
+        return Section("Keys", keys);
     }
 
     private Control SystemSection()

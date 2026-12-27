@@ -57,6 +57,9 @@ public sealed class WorkspacePersistedState
 
     /// <summary>Glass, Paper or Ink: see <see cref="LookStyle"/>.</summary>
     public string Style { get; set; } = LookStyle.Glass;
+
+    /// <summary>The keys of FoldCall's windows that the user changed, written as Ctrl+L: see <see cref="KeyTable"/>.</summary>
+    public Dictionary<string, List<string>> Keys { get; set; } = new();
     public const double DefaultGlassOpacity = 0.6;
 
     public bool InterceptWinE { get; set; }

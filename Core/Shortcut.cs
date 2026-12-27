@@ -42,6 +42,55 @@ public readonly record struct Shortcut(uint Modifiers, uint VirtualKey)
         ["Win+Tab"] = "shows all windows", ["Win+Left"] = "snaps a window", ["Win+Right"] = "snaps a window", ["Win+Up"] = "snaps a window", ["Win+Down"] = "snaps a window"
     };
 
+    /// <summary>Reads keys as <see cref="ToString"/> writes them, such as Ctrl+Shift+T, Alt+Left or F4, in any order.</summary>
+    public static bool TryParse(string? text, out Shortcut shortcut)
+    {
+        shortcut = default;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var parts = text.Trim().Split('+').Select(p => p.Trim()).ToList();
+        // "Num +" is a key with a plus in its name.
+        if (parts.Count > 1 && parts[^1].Length == 0 && parts[^2] == "Num")
+        {
+            parts.RemoveAt(parts.Count - 1);
+            parts[^1] = "Num +";
+        }
+
+        uint modifiers = 0;
+        string? keyName = null;
+        foreach (var part in parts)
+        {
+            uint? flag = part.ToLowerInvariant() switch
+            {
+                "win" => Windows,
+                "ctrl" => Control,
+                "alt" => Alt,
+                "shift" => Shift,
+                _ => null
+            };
+            if (flag is { } f)
+                modifiers |= f;
+            else if (keyName is null && part.Length > 0)
+                keyName = part;
+            else
+                return false;
+        }
+
+        uint? key = keyName switch
+        {
+            null => null,
+            [var c] when char.ToUpperInvariant(c) is >= 'A' and <= 'Z' or >= '0' and <= '9' => char.ToUpperInvariant(c),
+            _ when keyName.StartsWith("Num ", StringComparison.OrdinalIgnoreCase) && keyName.Length == 5 && char.IsAsciiDigit(keyName[4]) => (uint)(0x60 + keyName[4] - '0'),
+            _ when keyName.Length > 1 && keyName[0] is 'F' or 'f' && int.TryParse(keyName[1..], out var n) && n is >= 1 and <= 24 => (uint)(0x6F + n),
+            _ => KeyNames.Where(p => string.Equals(p.Value, keyName, StringComparison.OrdinalIgnoreCase)).Select(p => (uint?)p.Key).FirstOrDefault()
+        };
+        if (key is not { } found)
+            return false;
+        shortcut = new Shortcut(modifiers, found);
+        return true;
+    }
+
     public override string ToString()
     {
         var parts = new List<string>();
