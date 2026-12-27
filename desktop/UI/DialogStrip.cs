@@ -58,12 +58,9 @@ internal sealed class DialogStrip : Window
         };
 
         _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Normal, (_, _) => Follow());
-        Opened += (_, _) =>
-        {
-            // A click on the strip must leave the dialog in front, with its keyboard.
-            if (TryGetPlatformHandle()?.Handle is { } handle)
-                SetWindowLongPtrW(handle, GWL_EXSTYLE, GetWindowLongPtrW(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        };
+        // Before it is ever shown: neither showing the strip nor a click on it may take the keyboard from the dialog.
+        NoActivate();
+        Opened += (_, _) => NoActivate();
     }
 
     /// <summary>The dialog that is in front now, if there is one.</summary>
@@ -226,6 +223,12 @@ internal sealed class DialogStrip : Window
         var place = new PixelPoint(r.Left + 16, y);
         if (Position != place)
             Position = place;
+    }
+
+    private void NoActivate()
+    {
+        if (TryGetPlatformHandle()?.Handle is { } handle && handle != IntPtr.Zero)
+            SetWindowLongPtrW(handle, GWL_EXSTYLE, GetWindowLongPtrW(handle, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
     }
 
     private const int GWL_EXSTYLE = -20;

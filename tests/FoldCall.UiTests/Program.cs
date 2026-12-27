@@ -557,7 +557,7 @@ static void OpenDialogGoesToFolder(AppSession app)
                 AppWindow.Describe(AutomationElement.FromHandle(dialog), text, 1);
                 return text.ToString();
             });
-        Check(Native.IsInFront(dialog), "The dialog lost the keyboard to the strip.");
+        Check(Native.IsInFront(dialog), $"The dialog lost the keyboard to '{Native.Title(Native.Foreground)}'.");
         if (nameBox is not null)
             Wait.Until(() => ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "keep this name", "the name typed before to come back", timeoutMs: 5000);
 
