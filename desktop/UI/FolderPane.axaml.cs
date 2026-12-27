@@ -42,6 +42,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly Button _closeButton = Icons.Button("ClosePaneButton", "Close this folder", Icons.Close);
 
     private GlassWindow? _window;
+    private int? _slot;
     private List<FileEntry> _allEntries = new();
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource _iconCts = new();
@@ -154,6 +155,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     public void SetHost(GlassWindow window, int? slot)
     {
         _window = window;
+        _slot = slot;
         SlotBadge.IsVisible = _detachButton.IsVisible = _closeButton.IsVisible = slot is not null;
         SlotText.Text = $"{slot}";
         ReportSelection();
@@ -745,7 +747,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             Run(action);
         else if (e.Key == Key.Back && e.KeyModifiers == KeyModifiers.None)
             GoUp();
-        else if (!ExplorerKey(e.Key, e.KeyModifiers, command))
+        else if (!ExplorerKey(e.Key, e.KeyModifiers, command) && !SendToPaneKey(e.Key, e.KeyModifiers))
             return;
         e.Handled = true;
     }
@@ -796,8 +798,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private Task ShowPropertiesAsync()
     {
-        if (OperatingSystem.IsWindows() && _window is not null &&
-            !ShellMenu.Properties(_window.Handle, Selected.Select(vm => vm.FullPath).ToList(), _state.Directory, out var error))
+        if (!OperatingSystem.IsWindows() || _window is null)
+            return Task.CompletedTask;
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (ShellMenu.Properties(_window.Handle, paths, _state.Directory, out var error))
+            ReportStatus($"Properties of {(paths.Count == 1 ? PathResolver.NameOf(paths[0]) : paths.Count == 0 ? PathResolver.NameOf(_state.Directory) : UndoHistory.Items(paths.Count))}.");
+        else
             ReportError(error ?? "Windows cannot show the properties.");
         return Task.CompletedTask;
     }
@@ -988,6 +994,69 @@ public sealed partial class FolderPane : UserControl, IDisposable
         await RefreshAsync();
         Select(created);
         ReportStatus($"Created '{Path.GetFileName(created)}'.");
+    }
+
+    /// <summary>
+    /// In a group, Alt and the number of another pane move the selection there; with Shift as well, they copy it.
+    /// True when the key was one of these.
+    /// </summary>
+    private bool SendToPaneKey(Key key, KeyModifiers modifiers)
+    {
+        if (_slot is null || modifiers is not (KeyModifiers.Alt or (KeyModifiers.Alt | KeyModifiers.Shift)))
+            return false;
+        int number = key switch
+        {
+            >= Key.D1 and <= Key.D9 => key - Key.D0,
+            >= Key.NumPad1 and <= Key.NumPad9 => key - Key.NumPad0,
+            _ => 0
+        };
+        if (number == 0)
+            return false;
+
+        Run(() => SendToPaneAsync(number, move: !modifiers.HasFlag(KeyModifiers.Shift)));
+        return true;
+    }
+
+    private async Task SendToPaneAsync(int number, bool move)
+    {
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (paths.Count == 0)
+        {
+            ReportStatus("Choose what to send first.");
+            return;
+        }
+
+        var group = _state.GroupId is { } id ? _coordinator.FindGroup(id) : null;
+        if (group is null || number > group.MemberIds.Count)
+        {
+            ReportStatus($"There is no pane {number} here.");
+            return;
+        }
+
+        var targetId = group.MemberIds[number - 1];
+        if (targetId == WindowId)
+            return;
+        var target = _host.PaneFor(targetId);
+        var directory = _coordinator.FindWindow(targetId)!.Directory;
+        await TransferAsync(paths, directory, move && !InThisPc(), $" to {number} ({PathResolver.NameOf(directory)})");
+        target.ShowArrived(paths.Select(p => Path.Combine(directory, Path.GetFileName(Path.TrimEndingDirectorySeparator(p)))).ToList());
+    }
+
+    /// <summary>Selects what was just sent here, once the list has it.</summary>
+    internal async void ShowArrived(IReadOnlyList<string> paths)
+    {
+        try
+        {
+            await RefreshAsync();
+            var names = paths.ToHashSet(PathResolver.Comparer);
+            ActiveList.SelectedItems?.Clear();
+            foreach (var item in VisibleItems.Where(i => names.Contains(i.FullPath)))
+                ActiveList.SelectedItems?.Add(item);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            // The list is shown again at the next refresh in any case.
+        }
     }
 
     /// <summary>The keys that move around in Explorer. True when the key was one of them.</summary>

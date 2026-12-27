@@ -39,7 +39,10 @@ public static class PathResolver
         var steps = new List<(string, string)>();
         for (var current = directory; current is not null; current = ParentOf(current))
         {
-            var name = IsThisPc(current) ? ThisPcName : Path.GetFileName(Path.TrimEndingDirectorySeparator(current)) is { Length: > 0 } n ? n : Path.TrimEndingDirectorySeparator(current);
+            var name = IsThisPc(current) ? ThisPcName
+                : Path.GetFileName(Path.TrimEndingDirectorySeparator(current)) is { Length: > 0 } n ? n
+                // A root: "C:" as Explorer writes it, but "/" stays.
+                : current.Length > 1 ? current.TrimEnd('\\', '/') : current;
             steps.Insert(0, (current, name));
         }
 
