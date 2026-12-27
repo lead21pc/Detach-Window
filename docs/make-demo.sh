@@ -39,9 +39,25 @@ xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
   "$app" --demo "$home"
   kill %1 %2'
 
-for scene in bind button; do
-  ffmpeg -y -loglevel error -i "$home/$scene.mkv" -filter_complex \
-    'fps=20,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle' "$out/images/$scene.gif"
+# Captions the demo said while filming: "start end key|line text".
+font=/usr/share/fonts/opentype/inter/Inter-SemiBold.otf
+captions() {
+  local n=0 start end kind text
+  [ -f "$home/$1.captions" ] || return 0
+  while read -r start end kind text; do
+    n=$((n + 1))
+    printf '%s' "$text" >"$home/$1.$n.txt"
+    if [ "$kind" = key ]; then
+      printf "drawtext=fontfile=%s:textfile='%s':enable='between(t,%s,%s)':x=(w-text_w)/2:y=h-150:fontsize=40:fontcolor=0x1b1d22:box=1:boxcolor=0xffffffee:boxborderw=16|20," "$font" "$home/$1.$n.txt" "$start" "$end"
+    else
+      printf "drawtext=fontfile=%s:textfile='%s':enable='between(t,%s,%s)':x=(w-text_w)/2:y=h-78:fontsize=32:fontcolor=white:box=1:boxcolor=0x1b1d22d9:boxborderw=14|22," "$font" "$home/$1.$n.txt" "$start" "$end"
+    fi
+  done <"$home/$1.captions"
+}
+
+for scene in story bind button; do
+  printf '[0:v]%sfps=20,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle' "$(captions $scene)" >"$home/$scene.filter"
+  ffmpeg -y -loglevel error -i "$home/$scene.mkv" -filter_complex_script "$home/$scene.filter" "$out/images/$scene.gif"
   gifsicle -O3 --lossy=30 -b "$out/images/$scene.gif"
 done
 ls -l "$out"/images/*.gif
