@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using FoldCall.Core;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -33,10 +34,10 @@ internal sealed class KeyTableView : StackPanel
         foreach (var action in KeyTable.Actions)
             _rows.Children.Add(Row(action));
 
-        _rows.Children.Add(Fixed("Move to pane 1 to 9 of a group", "Alt+1 … Alt+9"));
-        _rows.Children.Add(Fixed("Copy to pane 1 to 9 of a group", "Alt+Shift+1 … 9"));
+        _rows.Children.Add(Fixed(Tr("Move to pane 1 to 9 of a group"), "Alt+1 … Alt+9"));
+        _rows.Children.Add(Fixed(Tr("Copy to pane 1 to 9 of a group"), "Alt+Shift+1 … 9"));
         foreach (var preset in _host.Presets.Where(p => p.Key is not null))
-            _rows.Children.Add(Fixed($"Preset \"{preset.Name}\", in every program", preset.Key!.Value.ToString()));
+            _rows.Children.Add(Fixed(Tr("Preset \"{0}\", in every program", preset.Name), preset.Key!.Value.ToString()));
     }
 
     private DockPanel Row(KeyAction action)
@@ -55,7 +56,7 @@ internal sealed class KeyTableView : StackPanel
             VerticalAlignment = VerticalAlignment.Top,
             IsVisible = _host.Keys.IsChanged(action.Id)
         };
-        ToolTip.SetTip(reset, $"Put back {string.Join(", ", action.Defaults)}");
+        ToolTip.SetTip(reset, Tr("Put back {0}", string.Join(", ", action.Defaults)));
         reset.Click += (_, _) =>
         {
             _host.Keys.Reset(action.Id);
@@ -63,7 +64,7 @@ internal sealed class KeyTableView : StackPanel
             Fill();
         };
 
-        var name = new TextBlock { Text = action.Name, FontSize = 12, Width = 128, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = Tr(action.Name), FontSize = 12, Width = 128, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(name, Avalonia.Controls.Dock.Left);
         DockPanel.SetDock(reset, Avalonia.Controls.Dock.Right);
         return new DockPanel { Name = $"KeyRow{action.Id}", Tag = action.Id, Children = { name, reset, keys } };
@@ -73,8 +74,8 @@ internal sealed class KeyTableView : StackPanel
     {
         var box = new KeyBox(key, _host, inside: true) { Name = key is null ? "AddKeyBox" : "KeyBox", MinWidth = key is null ? 28 : 64, Padding = new Thickness(6, 2) };
         if (key is null)
-            ToolTip.SetTip(box, "Add a key");
-        Avalonia.Automation.AutomationProperties.SetName(box, key is null ? $"Add a key for {action.Name}" : $"{key} for {action.Name}");
+            ToolTip.SetTip(box, Tr("Add a key"));
+        Avalonia.Automation.AutomationProperties.SetName(box, key is null ? Tr("Add a key for {0}", Tr(action.Name)) : Tr("{0} for {1}", key, Tr(action.Name)));
         box.Said += text => Say(text, isProblem: false);
         box.Chosen += chosen =>
         {
@@ -93,7 +94,7 @@ internal sealed class KeyTableView : StackPanel
             }
 
             Fill();
-            Say($"{wanted} is now for \"{action.Name}\".", isProblem: false);
+            Say(Tr("{0} is now for \"{1}\".", wanted, Tr(action.Name)), isProblem: false);
         };
 
         if (key is { } shown)
@@ -103,7 +104,7 @@ internal sealed class KeyTableView : StackPanel
             {
                 _host.Keys.Remove(action.Id, shown);
                 Fill();
-                Say($"{shown} does nothing in FoldCall's windows now.", isProblem: false);
+                Say(Tr("{0} does nothing in FoldCall's windows now.", shown), isProblem: false);
             };
             box.ContextMenu = new ContextMenu { Items = { remove } };
         }

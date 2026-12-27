@@ -21,6 +21,9 @@ public sealed class WorkspaceCoordinator
     public bool HelpFileDialogs { get; set; } = true;
     public string Style { get; set; } = LookStyle.Glass;
     public KeyTable Keys { get; private set; } = new();
+
+    /// <summary>Takes effect at the next start: see <see cref="Texts"/>.</summary>
+    public string Language { get; set; } = "";
     public IReadOnlyList<FolderWindowState> Windows => _windows;
     public IReadOnlyList<FolderGroupState> ActiveGroups => _groups;
     public IReadOnlyList<Preset> Presets => _presets;
@@ -38,7 +41,8 @@ public sealed class WorkspaceCoordinator
             RememberWindows = state.RememberWindows,
             HelpFileDialogs = state.HelpFileDialogs,
             Style = LookStyle.IsName(state.Style) ? state.Style : LookStyle.Glass,
-            Keys = new KeyTable(state.Keys)
+            Keys = new KeyTable(state.Keys),
+            Language = state.Language ?? ""
         };
         coordinator._windows.AddRange(state.Windows);
         coordinator._groups.AddRange(state.ActiveGroups);
@@ -59,6 +63,7 @@ public sealed class WorkspaceCoordinator
         HelpFileDialogs = HelpFileDialogs,
         Style = Style,
         Keys = Keys.ToSaved(),
+        Language = Language,
         Windows = [.. _windows, .. _asleep?.Windows ?? []],
         ActiveGroups = [.. _groups, .. _asleep?.ActiveGroups ?? []],
         Called = [.. _called, .. _asleep?.Called ?? []],

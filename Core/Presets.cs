@@ -1,3 +1,4 @@
+using static FoldCall.Core.Texts;
 namespace FoldCall.Core;
 
 /// <summary>
@@ -7,7 +8,7 @@ namespace FoldCall.Core;
 public sealed class Preset
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = "Preset";
+    public string Name { get; set; } = Tr("Preset");
     public List<PresetItem> Items { get; set; } = new();
     public Shortcut? Key { get; set; }
     public bool OnTitleBar { get; set; } = true;

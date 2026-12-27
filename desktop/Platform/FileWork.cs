@@ -1,5 +1,6 @@
 using FoldCall.Core;
 using FoldCall.Interop;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Platform;
 
@@ -30,7 +31,7 @@ public static class FileWork
             foreach (var source in sources.Distinct(PathResolver.Comparer))
             {
                 if (Directory.Exists(source) && FileOperationService.IsSameOrDescendantDirectory(source, target))
-                    errors.Add($"{PathResolver.NameOf(source)}: a folder cannot go into itself.");
+                    errors.Add(Tr("{0}: a folder cannot go into itself.", PathResolver.NameOf(source)));
                 else if (move && PathResolver.Comparer.Equals(Path.GetDirectoryName(source), target.TrimEnd('\\')))
                     continue; // Already there.
                 else
@@ -76,7 +77,7 @@ public static class FileWork
                         moveError = MoveBack(back);
                 }
 
-                return moveError ?? (blocked > 0 ? $"{UndoHistory.Items(blocked)} could not go back: the item is gone, or something else is in its place." : null);
+                return moveError ?? (blocked > 0 ? Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(blocked)) : null);
 
             case RenamedStep renamed:
                 if (!Path.Exists(renamed.To))
@@ -88,7 +89,7 @@ public static class FileWork
                 return problems.Count == 0 ? null : FileOperationService.SummarizeErrors(problems);
 
             default:
-                return "This cannot be taken back here.";
+                return Tr("This cannot be taken back here.");
         }
     });
 

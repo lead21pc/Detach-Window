@@ -40,6 +40,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A style file is written once, may leave things out, and a broken one gives the defaults", Sync(TestLookStyles)),
     ("Keys are read as they are written", Sync(TestShortcutText)),
     ("The key table lets no key do two things, and keeps only what the user changed", Sync(TestKeyTable)),
+    ("A language file is written once, gets the new texts, and what it lacks stays English", Sync(TestTexts)),
+    ("The Vietnamese file has every text of the app, and none it does not use", Sync(TestVietnameseIsComplete)),
     ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
@@ -1055,6 +1057,117 @@ static void TestLookStyles() => WithTempDirectory(root =>
     LookStyle.WriteMissing(root);
     AssertEqual("{ nope", File.ReadAllText(LookStyle.FileFor(root, LookStyle.Glass)), "and left for the user to repair");
 });
+
+static void TestTexts() => WithTempDirectory(root =>
+{
+    var shipped = new Dictionary<string, string>
+    {
+        ["vi"] = Texts.Write(new Language { Name = "Tiếng Việt", Texts = new() { ["Open"] = "Mở", ["{0} items"] = "{0} mục", ["Bad {0}"] = "Hỏng {1}", ["Up"] = "Lên" } })
+    };
+    try
+    {
+        var found = Texts.Load(root, shipped, out var errors);
+        AssertEqual(0, errors.Count, "Nothing is wrong at first");
+        AssertTrue(File.Exists(Texts.FileFor(root, "vi")), "The file the app came with is written for the user");
+        Texts.Use("vi", found["vi"]);
+        AssertEqual("Mở", Texts.Tr("Open"), "A translated text");
+        AssertEqual("3 mục", Texts.Tr("{0} items", 3), "with its value");
+        AssertEqual("Close", Texts.Tr("Close"), "What has no translation stays English");
+        AssertTrue(Texts.Missed.Contains("Close"), "and is noted");
+        AssertEqual("Bad x", Texts.Tr("Bad {0}", "x"), "A broken translation gives the English one");
+
+        // The user changed one and took one away; the app's new texts come in again, the change stays.
+        var file = Texts.FileFor(root, "vi");
+        var edited = Texts.Read(File.ReadAllText(file))!;
+        edited.Texts["Open"] = "Mở ra";
+        edited.Texts.Remove("Up");
+        File.WriteAllText(file, Texts.Write(edited));
+        File.WriteAllText(Texts.FileFor(root, "de"), "{ nope");
+        File.WriteAllText(Texts.FileFor(root, "fr"), "{ \"texts\": { \"Open\": \"Ouvrir\" } }");
+        found = Texts.Load(root, shipped, out errors);
+        AssertEqual("Mở ra", found["vi"].Texts["Open"], "The user's own translation wins");
+        AssertEqual("Lên", found["vi"].Texts["Up"], "A text that is missing comes from the app");
+        AssertTrue(File.ReadAllText(file).Contains("Lên", StringComparison.Ordinal), "and is written into the file");
+        AssertEqual(2, errors.Count, "A broken file and one without a name are reported");
+        AssertTrue(!found.ContainsKey("de") && !found.ContainsKey("fr"), "and not offered");
+
+        File.WriteAllText(Texts.FileFor(root, "de"), "{ \"name\": \"Deutsch\", \"texts\": { \"Open\": \"Öffnen\" } }");
+        found = Texts.Load(root, shipped, out _);
+        AssertEqual("Deutsch", found["de"].Name, "A file the user adds is another language");
+        var vietnamese = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
+        var french = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+        AssertEqual("vi", Texts.Pick("", found, vietnamese), "With nothing chosen, that of Windows");
+        AssertEqual(Texts.English, Texts.Pick("", found, french), "or English when there is no file for it");
+        AssertEqual(Texts.English, Texts.Pick("en", found, vietnamese), "English when it is chosen");
+        AssertEqual("de", Texts.Pick("DE", found, vietnamese), "The chosen one");
+        AssertEqual(Texts.English, Texts.Pick("xx", found, vietnamese), "English for one that is gone");
+    }
+    finally
+    {
+        Texts.Use(Texts.English, null);
+    }
+    AssertEqual("Open", Texts.Tr("Open"), "English again");
+});
+
+static void TestVietnameseIsComplete()
+{
+    var repo = AppContext.BaseDirectory;
+    while (!File.Exists(Path.Combine(repo, "AGENTS.md")))
+        repo = Path.GetDirectoryName(repo) ?? throw new InvalidOperationException("The repository was not found.");
+    var vi = Texts.Read(File.ReadAllText(Path.Combine(repo, "languages", "vi.json")))!;
+
+    var sources = new[] { "Core", "Interop", "desktop" }
+        .SelectMany(d => Directory.EnumerateFiles(Path.Combine(repo, d), "*.*", SearchOption.AllDirectories))
+        .Where(f => (f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".axaml", StringComparison.Ordinal))
+            && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+            && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+        .ToDictionary(f => f, File.ReadAllText);
+
+    const string literal = "\"((?:[^\"\\\\]|\\\\.)*)\"";
+    static string Unescape(string s) => s.Replace("\\n", "\n").Replace("\\\"", "\"").Replace("\\\\", "\\");
+    var needed = new HashSet<string>(StringComparer.Ordinal);
+    void All(string text, string pattern)
+    {
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, pattern))
+        {
+            foreach (var g in m.Groups.Cast<System.Text.RegularExpressions.Group>().Skip(1).Where(g => g.Success))
+                needed.Add(Unescape(g.Value));
+        }
+    }
+
+    foreach (var (file, text) in sources)
+    {
+        All(text, @"\bTr\(" + literal);
+        All(text, @"\bTr\([\w.]+(?:\(\))?\s*\?\s*" + literal + @"\s*:\s*" + literal);
+        All(text, @"\{ui:Tr '([^']*)'\}");
+        if (file.EndsWith("SettingsPanel.cs", StringComparison.Ordinal))
+        {
+            // Its helpers translate what they are given.
+            All(text, @"\b(?:Section|Choice)\(" + literal);
+            All(text, @"\b(?:Button|Switch)\(""(?:[^""\\]|\\.)*"",\s*" + literal);
+            foreach (var line in text.Split('\n').Where(l => l.Contains("Choice(", StringComparison.Ordinal)))
+                All(line, @"\(" + literal + @",\s*[\w""]");
+        }
+    }
+
+    needed.UnionWith(KeyTable.Actions.Select(a => a.Name));
+    needed.UnionWith(Enumerable.Range(1, 9).SelectMany(n => PaneLayout.Choices(n)).Select(c => c.Name));
+    needed.UnionWith(Shortcut.KnownUses);
+    needed.ExceptWith(KeyTable.Actions.Select(a => a.Id));
+
+    var missing = needed.Where(n => !vi.Texts.ContainsKey(n)).Order(StringComparer.Ordinal).ToList();
+    AssertTrue(missing.Count == 0, "Not in languages/vi.json: " + string.Join(" | ", missing));
+
+    var everything = string.Concat(sources.Values);
+    static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
+    var unused = vi.Texts.Keys.Where(k => !everything.Contains('"' + Escape(k) + '"', StringComparison.Ordinal)
+        && !everything.Contains("{ui:Tr '" + k + "'}", StringComparison.Ordinal)).ToList();
+    AssertTrue(unused.Count == 0, "Not in the app any more: " + string.Join(" | ", unused));
+
+    static string Holes(string s) => string.Join(",", System.Text.RegularExpressions.Regex.Matches(s, @"\{\d[^}]*\}").Select(m => m.Value).Order(StringComparer.Ordinal));
+    var wrong = vi.Texts.Where(t => Holes(t.Key) != Holes(t.Value) || t.Value.Trim().Length == 0).Select(t => t.Key).ToList();
+    AssertTrue(wrong.Count == 0, "These translations lose or add a {0}: " + string.Join(" | ", wrong));
+}
 
 static void TestPortable() => WithTempDirectory(root =>
 {

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.UI;
 
@@ -22,7 +23,7 @@ public static class Dialogs
     private static async Task<bool> ShowAsync(Window owner, string title, Control content, string accept, Control? focus)
     {
         var acceptButton = new Button { Name = "AcceptButton", Content = accept, MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
-        var cancelButton = new Button { Name = "CancelButton", Content = "Cancel", MinWidth = 90, IsCancel = true, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var cancelButton = new Button { Name = "CancelButton", Content = Tr("Cancel"), MinWidth = 90, IsCancel = true, HorizontalContentAlignment = HorizontalAlignment.Center };
         if (focus is not null)
             acceptButton.Classes.Add("accent");
 

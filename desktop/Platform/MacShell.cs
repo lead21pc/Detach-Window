@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using static FoldCall.Core.Texts;
 
 namespace FoldCall.Platform;
 
@@ -21,7 +22,7 @@ internal static partial class MacShell
 
             var description = error == IntPtr.Zero ? IntPtr.Zero : Send(error, sel_registerName("localizedDescription"));
             return description == IntPtr.Zero
-                ? "macOS could not move it to the Trash."
+                ? Tr("macOS could not move it to the Trash.")
                 : Marshal.PtrToStringUTF8(Send(description, sel_registerName("UTF8String")));
         }
         finally
