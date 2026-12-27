@@ -48,9 +48,13 @@ public static class VirtualDesktops
             return false;
         try
         {
-            if (DesktopOf(here) is not { } desktop)
+            var target = DesktopOf(here);
+            FoldCall.Core.TraceLog.Line($"desktops: {window:X} is elsewhere; the user's window {here:X} is on {target}");
+            if (target is not { } desktop)
                 return false;
-            return manager.MoveWindowToDesktop(window, ref desktop) >= 0;
+            var result = manager.MoveWindowToDesktop(window, ref desktop);
+            FoldCall.Core.TraceLog.Line($"desktops: moved {window:X} to {desktop}: {result:X8}");
+            return result >= 0;
         }
         catch (COMException)
         {

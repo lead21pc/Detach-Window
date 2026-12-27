@@ -36,6 +36,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
+    ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
     ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
@@ -965,6 +966,16 @@ static void TestListReconciler()
         AssertTrue(current.SequenceEqual(target), $"Random round {round}");
     }
 }
+
+static void TestPortable() => WithTempDirectory(root =>
+{
+    AssertEqual(null, WorkspaceStorage.PortableDirectory(root), "Without the file the data stays in the profile");
+    File.WriteAllText(Path.Combine(root, "portable.txt"), "");
+    AssertEqual(Path.Combine(root, "data"), WorkspaceStorage.PortableDirectory(root), "With it, beside the app");
+    File.Delete(Path.Combine(root, "portable.txt"));
+    File.WriteAllText(Path.Combine(root, "portables.txt"), "");
+    AssertEqual(null, WorkspaceStorage.PortableDirectory(root), "Only that very name counts");
+});
 
 static void TestAddressSteps() => WithTempDirectory(root =>
 {

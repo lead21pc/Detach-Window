@@ -748,6 +748,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             (Key.A, var m) when m == command => SelectAllAsync,
             (Key.Z, var m) when m == command => UndoAsync,
             (Key.N, var m) when m == (command | KeyModifiers.Shift) => CreateFolderAsync,
+            (Key.T, var m) when m == (command | KeyModifiers.Shift) => ReopenClosedAsync,
             _ => null
         };
 
@@ -1065,6 +1066,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
         {
             // The list is shown again at the next refresh in any case.
         }
+    }
+
+    private async Task ReopenClosedAsync()
+    {
+        if (!await _host.ReopenClosedAsync())
+            ReportStatus("No folder was closed since the start.");
     }
 
     /// <summary>The keys that move around in Explorer. True when the key was one of them.</summary>
