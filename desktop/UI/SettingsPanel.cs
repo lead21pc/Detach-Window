@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -145,10 +146,19 @@ internal sealed class SettingsPanel : UserControl
             _host.SaveState();
         };
 
+        Control? background = null;
+        var styleError = new TextBlock { Name = "StyleError", Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+
         void Update()
         {
             percent.Text = $"{slider.Value:P0}";
-            slider.IsEnabled = _coordinator.Glass != GlassKind.Solid;
+            // Paper and Ink are not see-through.
+            var seeThrough = Looks.Current.SeeThrough;
+            slider.IsEnabled = seeThrough && _coordinator.Glass != GlassKind.Solid;
+            if (background is not null)
+                background.IsEnabled = seeThrough;
+            styleError.Text = Looks.Error;
+            styleError.IsVisible = Looks.Error is not null;
         }
 
         slider.ValueChanged += (_, _) =>
@@ -167,15 +177,34 @@ internal sealed class SettingsPanel : UserControl
         var hidden = new CheckBox { Name = "ShowHiddenCheck", Content = "Show hidden files", IsChecked = _coordinator.ShowHiddenFiles };
         hidden.IsCheckedChanged += (_, _) => _host.SetShowHidden(hidden.IsChecked == true);
 
+        background = Choice("Background", _coordinator.Glass, [("Blur", GlassKind.Blur), ("Clear", GlassKind.Clear), ("Solid", GlassKind.Solid)], kind =>
+        {
+            _host.SetGlass(kind, _coordinator.GlassOpacity);
+            Update();
+            _host.SaveState();
+        });
+        var style = Choice("Style", _coordinator.Style, [("Glass", LookStyle.Glass), ("Paper", LookStyle.Paper), ("Ink", LookStyle.Ink)], name =>
+        {
+            _host.SetStyle(name);
+            Update();
+        });
+        var edit = new Button { Name = "EditStyleButton", Content = "Edit colours and sizes", FontSize = 12, Padding = new Thickness(8, 3), HorizontalAlignment = HorizontalAlignment.Left };
+        ToolTip.SetTip(edit, "Opens the file of this style. Every window changes when you save it; a colour is written #RRGGBB.");
+        edit.Click += (_, _) =>
+        {
+            var file = Looks.FileOf(_coordinator.Style);
+            styleError.Text = FileOperationService.OpenDefault(file, out var error) ? Looks.Error : error;
+            styleError.IsVisible = styleError.Text is not null;
+        };
+        Update();
+
         return Section("Look",
-            Choice("Background", _coordinator.Glass, [("Blur", GlassKind.Blur), ("Clear", GlassKind.Clear), ("Solid", GlassKind.Solid)], kind =>
-            {
-                _host.SetGlass(kind, _coordinator.GlassOpacity);
-                Update();
-                _host.SaveState();
-            }),
+            style,
+            background,
             new DockPanel { Children = { label, percent, slider } },
             Choice("Theme", _coordinator.Theme, [("System", "System"), ("Light", "Light"), ("Dark", "Dark")], _host.SetTheme),
+            edit,
+            styleError,
             hidden);
     }
 

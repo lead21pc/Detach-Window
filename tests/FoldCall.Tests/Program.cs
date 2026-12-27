@@ -37,6 +37,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
+    ("A style file is written once, may leave things out, and a broken one gives the defaults", Sync(TestLookStyles)),
     ("Items come back from the Recycle Bin, the newest copy, and only once", Sync(TestRecycleBin)),
     ("FolderWatcher keeps notifying while a file is written continuously", TestFolderWatcherMaxWaitAsync),
     ("FolderWatcher starts working once a missing folder appears", TestFolderWatcherMissingFolderAsync),
@@ -966,6 +967,35 @@ static void TestListReconciler()
         AssertTrue(current.SequenceEqual(target), $"Random round {round}");
     }
 }
+
+static void TestLookStyles() => WithTempDirectory(root =>
+{
+    LookStyle.WriteMissing(root);
+    AssertEqual(3, Directory.GetFiles(root, "*.json").Length, "One file for each style");
+    var ink = LookStyle.Load(root, LookStyle.Ink, out var error);
+    AssertEqual(null, error, "The written file reads back");
+    AssertEqual(0.0, ink.Corner, "Ink is square");
+    AssertEqual(false, ink.SeeThrough, "Ink is not see-through");
+
+    // Only what the user changed: the rest stays as it was.
+    File.WriteAllText(LookStyle.FileFor(root, LookStyle.Paper), "{ // warmer\n \"fontSize\": 15, \"light\": { \"accent\": \"#123456\" }, }");
+    var paper = LookStyle.Load(root, LookStyle.Paper, out error);
+    AssertEqual(null, error, "Comments and a trailing comma are fine");
+    AssertEqual(15.0, paper.FontSize, "The size the user wrote");
+    AssertEqual("#123456", paper.Light.Accent, "The colour the user wrote");
+    AssertEqual("#F7F2E8", paper.Light.Surface, "What was left out comes from the defaults");
+    AssertEqual("Georgia, DejaVu Serif, serif", paper.NameFont, "Also outside the colours");
+
+    File.WriteAllText(LookStyle.FileFor(root, LookStyle.Glass), "{ \"light\": { \"text\": \"blue\" } }");
+    var glass = LookStyle.Load(root, LookStyle.Glass, out error);
+    AssertEqual(true, error?.Contains("blue", StringComparison.Ordinal) == true, "A wrong colour is named");
+    AssertEqual("#000000", glass.Light.Text, "and the defaults are used");
+    File.WriteAllText(LookStyle.FileFor(root, LookStyle.Glass), "{ nope");
+    LookStyle.Load(root, LookStyle.Glass, out error);
+    AssertEqual(true, error is not null, "A file that is not JSON is reported");
+    LookStyle.WriteMissing(root);
+    AssertEqual("{ nope", File.ReadAllText(LookStyle.FileFor(root, LookStyle.Glass)), "and left for the user to repair");
+});
 
 static void TestPortable() => WithTempDirectory(root =>
 {

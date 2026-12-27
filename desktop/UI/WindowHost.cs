@@ -44,6 +44,7 @@ public sealed class WindowHost
         }
 
         _tray = new AppTray(this);
+        Looks.Apply(coordinator.Style);
         ApplyTheme();
     }
 
@@ -820,6 +821,16 @@ public sealed class WindowHost
         "Dark" => ThemeVariant.Dark,
         _ => ThemeVariant.Default
     };
+
+    /// <summary>Glass, Paper or Ink; every window changes at once.</summary>
+    public void SetStyle(string name)
+    {
+        if (!LookStyle.IsName(name))
+            return;
+        _coordinator.Style = name;
+        Looks.Apply(name);
+        SaveState();
+    }
 
     public void SetGlass(GlassKind kind, double opacity)
     {

@@ -54,6 +54,9 @@ public sealed class FolderGroupState
 public sealed class WorkspacePersistedState
 {
     public string Theme { get; set; } = "System";
+
+    /// <summary>Glass, Paper or Ink: see <see cref="LookStyle"/>.</summary>
+    public string Style { get; set; } = LookStyle.Glass;
     public const double DefaultGlassOpacity = 0.6;
 
     public bool InterceptWinE { get; set; }

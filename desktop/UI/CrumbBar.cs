@@ -73,13 +73,24 @@ public sealed class CrumbBar : Panel
         InvalidateMeasure();
     }
 
+    private double _widths;
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var height = 0.0;
+        var widths = 0.0;
         foreach (var child in Children)
         {
             child.Measure(new Size(double.PositiveInfinity, availableSize.Height));
             height = Math.Max(height, child.DesiredSize.Height);
+            widths += child.DesiredSize.Width;
+        }
+
+        // The bar keeps its size when only its steps change, as with another font; they must still be placed again.
+        if (widths != _widths)
+        {
+            _widths = widths;
+            InvalidateArrange();
         }
 
         return new Size(double.IsInfinity(availableSize.Width) ? Children.Sum(c => c.DesiredSize.Width) : availableSize.Width, height);

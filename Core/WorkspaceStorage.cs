@@ -26,6 +26,9 @@ public static class WorkspaceStorage
     public static string? DataDirectoryOverride =>
         Environment.GetEnvironmentVariable(DataDirectoryVariable) is { } dir && !string.IsNullOrWhiteSpace(dir) ? dir : PortableDirectory();
 
+    /// <summary>Where the files of the styles are, beside state.json.</summary>
+    public static string StylesDirectory => Path.Combine(Path.GetDirectoryName(DefaultStatePath)!, "styles");
+
     /// <summary>The name of the file that, next to the app, makes it keep everything beside itself, as on a USB stick.</summary>
     public const string PortableMarker = "portable";
 

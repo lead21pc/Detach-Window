@@ -69,7 +69,7 @@ Nothing to pick from a list, no layout to choose first: you build the shape by p
 
 - **It remembers.** Your windows are back the next time you start it. You can switch that off.
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
-- **See-through windows.** Blurred, clear or solid, with a slider.
+- **Three styles, light or dark.** *Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour.
 - **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives.
 - **Where you are.** A folder you call comes to the virtual desktop and the screen you work on.
 - **Out of the way.** Close the last window and it waits in the tray.
@@ -147,6 +147,7 @@ On a Mac, use `Cmd` instead of `Ctrl`.
 <summary><b>Good to know</b></summary>
 
 - Settings live in one file on your computer, `state.json`. On Windows it is in `%LOCALAPPDATA%\FoldCall`.
+- **Your own colours and sizes:** every style is a small file in `styles` beside `state.json`. **Settings → Edit colours and sizes** opens it; save, and every window changes at once. Leave out what you do not change. A mistake is named in the settings, and the style looks as it came until it is fixed.
 - **Portable:** put an empty file named `portable` (or `portable.txt`) next to `FoldCall.exe`, and everything is kept in a `data` folder beside it instead, as on a USB stick.
 - Windows does not pass `Win+E` on while a window that runs as administrator has the focus.
 
