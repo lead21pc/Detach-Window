@@ -51,14 +51,7 @@ public static class VirtualDesktops
             var target = DesktopOf(here);
             FoldCall.Core.TraceLog.Line($"desktops: {window:X} is elsewhere; the user's window {here:X} is on {target}");
             if (target is not { } desktop)
-            {
-                // No window is in front on a desktop that was just made. Windows puts a window that is shown again
-                // on the desktop the user is on.
-                ShowWindow(window, SW_HIDE);
-                ShowWindow(window, SW_SHOWNA);
-                FoldCall.Core.TraceLog.Line($"desktops: shown {window:X} again, here now: {IsOnCurrent(window)}");
-                return IsOnCurrent(window);
-            }
+                return false;
             var result = manager.MoveWindowToDesktop(window, ref desktop);
             FoldCall.Core.TraceLog.Line($"desktops: moved {window:X} to {desktop}: {result:X8}");
             return result >= 0;
@@ -86,12 +79,6 @@ public static class VirtualDesktops
             return null;
         }
     }
-
-    private const int SW_HIDE = 0;
-    private const int SW_SHOWNA = 8;
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr window, int command);
 
     [ComImport, Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IVirtualDesktopManager

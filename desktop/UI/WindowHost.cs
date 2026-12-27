@@ -59,6 +59,8 @@ public sealed class WindowHost
 
     public void InitializeOnStartup(StartupCommand startup)
     {
+        // Before any window shows: a key pressed as soon as one is there must already work.
+        RebindHotkeys();
         if (!_coordinator.RememberWindows)
             _coordinator.ClearActiveSession();
         if (startup.StartInTray)
@@ -75,7 +77,6 @@ public sealed class WindowHost
         }
 
         SaveState();
-        RebindHotkeys();
         if (_hotkeyErrors.Count > 0)
         {
             var inactive = _coordinator.Presets.Where(p => _hotkeyErrors.ContainsKey(p.Id)).Select(p => $"{p.Key} ({p.Name}): {_hotkeyErrors[p.Id]}").ToList();
@@ -533,8 +534,13 @@ public sealed class WindowHost
     /// Opens, rebuilds and closes windows until they match the workspace. Panes move from window to window, so a
     /// folder keeps its history, selection and scroll position.
     /// </summary>
+    // Windows made by the latest Sync: they are on the desktop the user is on already.
+    private readonly HashSet<Guid> _fresh = new();
+    private Window? _desktopProbe;
+
     private void Sync()
     {
+        _fresh.Clear();
         var retired = new List<GlassWindow>();
         var outdated = new List<GroupWindow>();
         foreach (var window in _windows.Values.ToList())
@@ -570,6 +576,7 @@ public sealed class WindowHost
         {
             var window = new GroupWindow(group.Id, _coordinator, this);
             _windows[group.Id] = window;
+            _fresh.Add(group.Id);
             window.Rebuild();
             window.ShowAt(group.GroupBounds);
         }
@@ -578,6 +585,7 @@ public sealed class WindowHost
         {
             var window = new FolderWindow(PaneFor(folder.Id), _coordinator, this);
             _windows[folder.Id] = window;
+            _fresh.Add(folder.Id);
             window.ShowAt(folder.DetachedBounds);
         }
 
@@ -600,8 +608,8 @@ public sealed class WindowHost
         window.ShowAt(_coordinator.FindGroup(id)?.GroupBounds ?? _coordinator.FindWindow(id)!.DetachedBounds);
         // On another virtual desktop it would take the user there: it comes to the user instead. After the place is
         // set, because Windows may take a moment to answer, and the user may already be moving the window.
-        if (OperatingSystem.IsWindows())
-            VirtualDesktops.BringHere(window.Handle, WindowOnUsersDesktop());
+        if (OperatingSystem.IsWindows() && !_fresh.Remove(id) && !VirtualDesktops.IsOnCurrent(window.Handle))
+            BringToUsersDesktop(window);
         window.Activate();
         if (OperatingSystem.IsWindows())
             ShellInterop.BringWindowToFront(window.Handle);
@@ -615,6 +623,34 @@ public sealed class WindowHost
     }
 
     private GlassWindow? MainWindow => _windows.Values.OfType<GroupWindow>().FirstOrDefault() ?? _windows.Values.FirstOrDefault();
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private void BringToUsersDesktop(GlassWindow window)
+    {
+        var here = WindowOnUsersDesktop();
+        if (here == IntPtr.Zero)
+        {
+            // Nothing is in front, as on a desktop that was just made. A window shown now is on the user's desktop.
+            _desktopProbe ??= new Window
+            {
+                Title = "FoldCall desktop probe",
+                WindowDecorations = WindowDecorations.None,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Position = new PixelPoint(-32000, -32000),
+                Width = 1,
+                Height = 1,
+                ShowActivated = false,
+                Opacity = 0,
+                CanResize = false
+            };
+            _desktopProbe.Show();
+            here = _desktopProbe.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        }
+
+        VirtualDesktops.BringHere(window.Handle, here);
+        if (_desktopProbe?.IsVisible == true)
+            _desktopProbe.Hide();
+    }
 
     /// <summary>A window on the virtual desktop the user is on: the one in front, or else one of this app.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -833,6 +869,8 @@ public sealed class WindowHost
             _dialogStrip.SetEnabled(false);
             _dialogStrip.Close();
         }
+
+        _desktopProbe?.Close();
         _hotkeyHost.Dispose();
         foreach (var pane in _panes.Values)
             pane.Dispose();

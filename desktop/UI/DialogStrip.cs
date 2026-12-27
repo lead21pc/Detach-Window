@@ -26,7 +26,6 @@ internal sealed class DialogStrip : Window
 
     // A dialog box that came to the front may get its file name box only a moment later.
     private IntPtr _maybe;
-    private long _maybeUntil;
 
     public DialogStrip(WindowHost host)
     {
@@ -58,7 +57,7 @@ internal sealed class DialogStrip : Window
             }
         };
 
-        _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Background, (_, _) => Tick());
+        _follow = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Normal, (_, _) => Follow());
         Opened += (_, _) =>
         {
             // A click on the strip must leave the dialog in front, with its keyboard.
@@ -112,12 +111,31 @@ internal sealed class DialogStrip : Window
         {
             Leave();
             if (FileDialogs.IsDialogBox(window))
+                WaitForNameBox(window);
+        }
+    }
+
+    /// <summary>Looks again for a moment: some dialogs come to the front before their name box is made.</summary>
+    private async void WaitForNameBox(IntPtr dialog)
+    {
+        _maybe = dialog;
+        for (var i = 0; i < 30 && _maybe == dialog; i++)
+        {
+            await Task.Delay(100);
+            if (_maybe != dialog || !FileDialogs.IsAlive(dialog))
+                return;
+            var isFileDialog = FileDialogs.IsFileDialog(dialog);
+            if (TraceLog.IsOn && i % 5 == 0)
+                TraceLog.Line($"strip: looking again at {dialog:X}: file dialog {isFileDialog}; {FileDialogs.Describe(dialog)}");
+            if (isFileDialog)
             {
-                _maybe = window;
-                _maybeUntil = Environment.TickCount64 + 3000;
-                _follow.Start();
+                Take(dialog);
+                return;
             }
         }
+
+        if (_maybe == dialog)
+            _maybe = IntPtr.Zero;
     }
 
     private void Take(IntPtr dialog)
@@ -129,22 +147,7 @@ internal sealed class DialogStrip : Window
         _follow.Start();
     }
 
-    private void Tick()
-    {
-        if (_maybe == IntPtr.Zero)
-        {
-            Follow();
-            return;
-        }
 
-        var isFileDialog = FileDialogs.IsFileDialog(_maybe);
-        if (TraceLog.IsOn)
-            TraceLog.Line($"strip: looking again at {_maybe:X}: file dialog {isFileDialog}, in front {FoldCall.Platform.Foreground.Current == _maybe}; {FileDialogs.Describe(_maybe)}");
-        if (isFileDialog)
-            Take(_maybe);
-        else if (Environment.TickCount64 > _maybeUntil || !FileDialogs.IsAlive(_maybe))
-            Leave();
-    }
 
     private void Leave()
     {
