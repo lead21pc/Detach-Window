@@ -427,6 +427,8 @@ public sealed class WorkspaceCoordinator
 
     public static string NormalizeDirectory(string directory)
     {
+        if (PathResolver.IsThisPc(directory))
+            return PathResolver.ThisPc;
         var trimmed = PathResolver.CompleteBareDrive(directory.Trim());
         if (string.IsNullOrEmpty(trimmed))
             return trimmed;

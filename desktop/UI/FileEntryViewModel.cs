@@ -18,9 +18,10 @@ public sealed class FileEntryViewModel(FileEntry entry) : INotifyPropertyChanged
     public string TypeLabel => Entry.TypeLabel;
     public double Opacity => Entry.IsHidden ? 0.55 : 1;
     public string FormattedSize => FileOperationService.FormatSize(Entry);
-    public string FormattedDate => Entry.ModifiedUtc == DateTime.MinValue
+    /// <summary>The date, or for a drive the space left on it.</summary>
+    public string FormattedDate => Entry.Note ?? (Entry.ModifiedUtc == DateTime.MinValue
         ? string.Empty
-        : Entry.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+        : Entry.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
 
     public IImage Icon
     {

@@ -18,6 +18,8 @@ public static class FileOperationService
     {
         return Task.Run(() =>
         {
+            if (PathResolver.IsThisPc(directory))
+                return new DirectoryLoadResult(directory, Drives(), null);
             if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 return new DirectoryLoadResult(directory, Array.Empty<FileEntry>(), $"Directory not found: {directory}");
 
@@ -81,6 +83,41 @@ public static class FileOperationService
     }
 
     private static bool IsHidden(FileSystemInfo item) => (item.Attributes & FileAttributes.Hidden) != 0;
+
+    /// <summary>The drives that are ready, named as Explorer names them, with the space that is left.</summary>
+    public static List<FileEntry> Drives()
+    {
+        var drives = new List<FileEntry>();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!drive.IsReady)
+                    continue;
+                var letter = Path.TrimEndingDirectorySeparator(drive.Name);
+                var kind = drive.DriveType switch
+                {
+                    DriveType.Removable => "USB Drive",
+                    DriveType.Network => "Network Drive",
+                    DriveType.CDRom => "CD Drive",
+                    _ => "Local Disk"
+                };
+                var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? kind : drive.VolumeLabel;
+                var name = OperatingSystem.IsWindows() ? $"{label} ({letter})" : drive.Name;
+                var space = $"{FormatBytes(drive.AvailableFreeSpace)} free of {FormatBytes(drive.TotalSize)}";
+                drives.Add(new FileEntry(drive.Name, name, IsDirectory: true, 0, DateTime.MinValue, kind, string.Empty, Note: space));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A drive that is going away, or that the user may not read.
+            }
+        }
+
+        return drives;
+    }
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1L << 40 ? $"{bytes / (double)(1L << 40):0.#} TB" : bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.#} GB" : $"{bytes / (double)(1L << 20):0} MB";
 
     public static List<FileEntry> FilterAndSort(
         IEnumerable<FileEntry> entries,

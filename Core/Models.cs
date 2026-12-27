@@ -82,4 +82,5 @@ public sealed record FileEntry(
     DateTime ModifiedUtc,
     string TypeLabel,
     string Extension,
-    bool IsHidden = false);
+    bool IsHidden = false,
+    string? Note = null);

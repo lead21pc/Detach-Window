@@ -10,7 +10,7 @@ It is not:
 - a SaaS product
 - a multi-user product
 - a shell replacement or a competitor to established file managers (no tabs, tree, deep search, preview, sync)
-- a shell extension framework or plugin ecosystem
+- a shell extension framework or plugin ecosystem (Windows' own right-click menu is shown as it is, never extended)
 - a cloud sync tool
 
 Do not design for those use cases unless explicitly requested.
@@ -71,6 +71,9 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - One click binds: after the bind button, a click on another folder window puts the folders there. Escape stops.
 - Keyboard focus must follow the selected row when the list refreshes.
 - Drops are copied or moved by the app itself, which always answers "copied" to the source, so no other program deletes a file that failed to arrive.
+- On Windows, copy and move go through `SHFileOperation` (`FileWork`, on its own STA thread), so the user gets Windows' progress window and its question about taken names.
+- Every copy, move, rename, new folder and delete is pushed to `WindowHost.History`; Ctrl+Z takes back the latest one in any window. Undo touches only what the step made: never a file it replaced.
+- `PathResolver.ThisPc` lists the drives. It is above every drive on Windows, and nothing can be pasted or dropped there.
 
 ## Generated files
 

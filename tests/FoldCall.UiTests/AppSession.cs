@@ -309,7 +309,8 @@ public static class Wait
     public static void Until(Func<bool> condition, string what, int timeoutMs = 10000) =>
         For(condition, ok => ok, what, timeoutMs);
 
-    public static T For<T>(Func<T> read, Func<T, bool> accept, string what, int timeoutMs = 10000)
+    /// <param name="describe">What to add to the failure, such as the window that did not have what was waited for.</param>
+    public static T For<T>(Func<T> read, Func<T, bool> accept, string what, int timeoutMs = 10000, Func<string>? describe = null)
     {
         var deadline = Environment.TickCount64 + timeoutMs;
         while (true)
@@ -326,7 +327,7 @@ public static class Wait
             }
 
             if (Environment.TickCount64 > deadline)
-                throw new TestFailure($"Timed out waiting for {what}.");
+                throw new TestFailure($"Timed out waiting for {what}." + (describe is null ? "" : Environment.NewLine + describe()));
             Thread.Sleep(100);
         }
     }
