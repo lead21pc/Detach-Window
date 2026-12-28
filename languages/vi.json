@@ -306,6 +306,18 @@
     "Undone: {0}.": "Đã hoàn tác: {0}.",
     "{0} has no name for its language.": "{0} chưa có tên ngôn ngữ.",
     "'{0}' was called by an older version and cannot be sent home exactly; its folders stay where they are.": "'{0}' được gọi bằng bản cũ nên không trả về chính xác được; các thư mục của nó giữ nguyên chỗ.",
-    "Presets let go": "Bộ thư mục đã thả"
+    "Presets let go": "Bộ thư mục đã thả",
+    "'{0}' is not in the folder that Windows was asked about.": "'{0}' không nằm trong thư mục mà Windows được hỏi tới.",
+    "Folder": "Thư mục",
+    "Open a folder to search in it and its subfolders.": "Mở một thư mục để tìm trong nó và các thư mục con.",
+    "Open the folder it is in": "Mở thư mục chứa",
+    "Search subfolders too": "Tìm cả trong thư mục con",
+    "Searching subfolders too: click to search only this folder": "Đang tìm cả trong thư mục con: bấm để chỉ tìm trong thư mục này",
+    "Searching...": "Đang tìm...",
+    "Searching... {0} found": "Đang tìm... đã thấy {0}",
+    "Stopped at {0} results; type more to narrow it down.": "Dừng ở {0} kết quả; gõ thêm để thu hẹp.",
+    "Windows' menu works on items of one folder. Select items that are in the same folder.": "Menu của Windows chỉ dùng cho các mục trong cùng một thư mục. Hãy chọn các mục nằm chung một thư mục.",
+    "{0} folders could not be read, such as {1}.": "Không đọc được {0} thư mục, chẳng hạn {1}.",
+    "{0} found in {1} folders": "Thấy {0} trong {1} thư mục"
   }
 }

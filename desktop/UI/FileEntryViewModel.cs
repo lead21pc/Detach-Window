@@ -16,6 +16,12 @@ public sealed class FileEntryViewModel(FileEntry entry) : INotifyPropertyChanged
     public string Name => Entry.Name;
     public bool IsDirectory => Entry.IsDirectory;
     public string TypeLabel => Entry.TypeLabel;
+
+    /// <summary>Found by a search: the folder it is in, from the one searched.</summary>
+    public string Within => Entry.Within ?? string.Empty;
+
+    public bool IsFound => Entry.Within is not null;
+    public bool HasWithin => !string.IsNullOrEmpty(Entry.Within);
     public double Opacity => Entry.IsHidden ? 0.55 : 1;
     public string FormattedSize => FileOperationService.FormatSize(Entry);
     /// <summary>The date, or for a drive the space left on it.</summary>

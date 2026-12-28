@@ -65,6 +65,17 @@ Nothing to pick from a list, no layout to choose first: you build the shape by p
 
 **In a group,** `Alt+2` moves what you chose to pane 2 and `Alt+Shift+2` copies it there.
 
+## Find it in the subfolders
+
+Type in the filter box of a folder, then press the button beside it, or `Ctrl+Shift+F`. FoldCall looks in that folder and every folder under it, and the list fills while it looks. A *Folder* column says where each one is, so two files of the same name are never mixed up. Open, copy, rename or delete what it found as in any folder; `Ctrl+Enter` goes to the folder it is in, with it selected, and `Alt+←` comes back.
+
+- Words match any part of a name, and every word must match: `invoice 2026`.
+- `*` and `?` stand for any text and one letter: `*.pdf` finds PDFs only.
+- Hidden items are left out unless you show them. Folders it cannot read are counted and named in the status line, and the search goes on.
+- It stops at 10,000 results: type more to narrow it down.
+
+It looks only where you are, each time, so there is no index to build and nothing runs in the background. It reads names, not what is inside the files. Only the open folder is watched: what another program changes deeper down shows after `F5`.
+
 ## Small things that help
 
 - **It remembers.** Your windows are back the next time you start it. You can switch that off.
@@ -128,6 +139,8 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | `Alt+Left` / `Alt+Right`, mouse side buttons | Back / Forward |
 | `Ctrl+L` / `Alt+D` / `F4` | Type a path; `Tab` completes it |
 | `Ctrl+F` / `F3` | Filter |
+| `Ctrl+Shift+F` | Search the subfolders too |
+| `Ctrl+Enter` | Go to the folder a found item is in |
 | Type a name | Jump to it |
 | `F5` | Refresh folder |
 | `F2` | Rename selected item |

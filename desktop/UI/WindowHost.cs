@@ -901,7 +901,7 @@ public sealed class WindowHost
     {
         _coordinator.ShowHiddenFiles = show;
         foreach (var pane in _panes.Values)
-            pane.ApplyFilterAndSort();
+            pane.OnShowHiddenChanged();
         SaveState();
     }
 

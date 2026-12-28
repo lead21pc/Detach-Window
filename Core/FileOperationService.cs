@@ -38,35 +38,7 @@ public static class FileOperationService
                     ct.ThrowIfCancellationRequested();
                     try
                     {
-                        if (item is DirectoryInfo dir)
-                        {
-                            list.Add(new FileEntry(
-                                dir.FullName,
-                                dir.Name,
-                                IsDirectory: true,
-                                SizeBytes: 0,
-                                ModifiedUtc: dir.LastWriteTimeUtc,
-                                TypeLabel: Tr("File folder"),
-                                Extension: string.Empty,
-                                IsHidden: IsHidden(dir)));
-                        }
-                        else if (item is FileInfo file)
-                        {
-                            var ext = file.Extension;
-                            var typeLabel = string.IsNullOrEmpty(ext)
-                                ? Tr("File")
-                                : $"{ext.TrimStart('.').ToUpperInvariant()} File";
-
-                            list.Add(new FileEntry(
-                                file.FullName,
-                                file.Name,
-                                IsDirectory: false,
-                                SizeBytes: file.Length,
-                                ModifiedUtc: file.LastWriteTimeUtc,
-                                TypeLabel: typeLabel,
-                                Extension: ext,
-                                IsHidden: IsHidden(file)));
-                        }
+                        list.Add(ToEntry(item));
                     }
                     catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                     {
@@ -87,7 +59,21 @@ public static class FileOperationService
         }, ct);
     }
 
-    private static bool IsHidden(FileSystemInfo item) => (item.Attributes & FileAttributes.Hidden) != 0;
+    internal static bool IsHidden(FileSystemInfo item) => (item.Attributes & FileAttributes.Hidden) != 0;
+
+    /// <summary>A file or folder as a list shows it. A file that is gone meanwhile throws.</summary>
+    internal static FileEntry ToEntry(FileSystemInfo item, string? within = null)
+    {
+        if (item is DirectoryInfo dir)
+            return new FileEntry(dir.FullName, dir.Name, IsDirectory: true, SizeBytes: 0, ModifiedUtc: dir.LastWriteTimeUtc,
+                TypeLabel: Tr("File folder"), Extension: string.Empty, IsHidden: IsHidden(dir), Within: within);
+
+        var file = (FileInfo)item;
+        var ext = file.Extension;
+        var typeLabel = string.IsNullOrEmpty(ext) ? Tr("File") : $"{ext.TrimStart('.').ToUpperInvariant()} File";
+        return new FileEntry(file.FullName, file.Name, IsDirectory: false, SizeBytes: file.Length, ModifiedUtc: file.LastWriteTimeUtc,
+            TypeLabel: typeLabel, Extension: ext, IsHidden: IsHidden(file), Within: within);
+    }
 
     /// <summary>The drives that are ready, named as Explorer names them, with the space that is left.</summary>
     public static List<FileEntry> Drives()
@@ -134,8 +120,8 @@ public static class FileOperationService
         var query = showHidden ? entries : entries.Where(e => !e.IsHidden);
         if (!string.IsNullOrWhiteSpace(filter))
         {
-            var term = filter.Trim();
-            query = query.Where(e => e.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
+            var search = SearchQuery.Parse(filter);
+            query = query.Where(e => search.Matches(e.Name));
         }
 
         IOrderedEnumerable<FileEntry> ordered = query.OrderByDescending(e => e.IsDirectory);
@@ -149,6 +135,8 @@ public static class FileOperationService
             (SortField.Type, false) => ordered.ThenByDescending(e => e.TypeLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
             (SortField.Size, true) => ordered.ThenBy(e => e.SizeBytes).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
             (SortField.Size, false) => ordered.ThenByDescending(e => e.SizeBytes).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
+            (SortField.Folder, true) => ordered.ThenBy(e => e.Within ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
+            (SortField.Folder, false) => ordered.ThenByDescending(e => e.Within ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
             _ => ordered.ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
         };
 
