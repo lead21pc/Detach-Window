@@ -1,17 +1,17 @@
-**FoldCall v0.6.0.** Check two folders against each other before you send them, see how much you chose, and give one pane the whole window for a moment.
+**FoldCall v0.7.0.** Let two panes of a group go through their folders together, such as the originals and the copies you sent.
 
 ## New
 
-- **Compare two folders.** In a group, `Ctrl+Shift+D` or the right-click menu compares a pane with another. What only one side has is selected on that side, so `Alt+Shift+2` copies it over. Files of the same name with another size or date are named in the status line.
-- **How much you chose.** The status line adds up the size of the chosen files, such as *2 selected, 10.0 MB*. Chosen folders are not counted, and the status says so.
-- **One pane for a moment.** `F11` lets a pane fill its group window, and `F11` again shows all panes as they were. The other folders stay open and up to date meanwhile.
-- **Where a preset's dialogs go.** For a preset of several folders, the settings let you choose which one an Open or Save dialog goes to on its key or its button under the dialog, such as *Export*. Until you choose, it is the first folder, as before.
+- **Two panes that go together.** In a group, `Ctrl+Shift+L` or the right-click menu links a pane with another. The folders they show then are where both start. When you open `Month 1` on one side, the other side opens its own `Month 1`. Back, Forward and Up go along too, and either pane can lead.
+- **A folder one side lacks.** If the other side has no folder of that name, that pane stays where it is and the status line names the folder it did not find. When you open a folder both have, they line up again.
+- **The sign of a link.** A linked pane shows *1 ↔ 2* beside its number, and its tooltip names the two folders it started from.
 
 ## Good to know
 
-- Comparing goes by name, size and date, and two seconds apart counts as the same date. Two files it does not name may still differ inside: it never reads them, and it never copies anything by itself.
-- It compares what the panes list, so a filter such as `*.pdf` narrows it down. Search results and This PC cannot be compared.
-- `Ctrl+Shift+D` and `F11` can be changed in **Settings → Change keys...**.
+- Going above the folder a pane started from leaves the other pane where it is, and the status says so.
+- A link lasts until you press `Ctrl+Shift+L` again, a pane leaves the group or closes, or the group comes apart. It is not kept for the next start.
+- With more than two panes in a group, you choose which pane to go with.
+- `Ctrl+Shift+L` can be changed in **Settings → Change keys...**.
 
 ## Install
 
