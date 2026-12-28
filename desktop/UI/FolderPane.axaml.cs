@@ -961,7 +961,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var paths = Selected.Select(vm => vm.FullPath).ToList();
         if (MenuFolder(paths) is not { } folder)
             return;
-        Action? rename = paths.Count == 1 ? () => Run(RenameSelectedAsync) : null;
+        Action? rename = paths.Count > 0 ? () => Run(RenameSelectedAsync) : null;
         if (!ShellMenu.Show(_window.Handle, paths, folder, _menuPoint.X, _menuPoint.Y, extended, rename, out var error) || error is not null)
             ReportError(error ?? Tr("Windows has no menu for this."));
     }
@@ -1035,7 +1035,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             Add(Tr("Paste"), $"{command}+V", PasteAsync);
         if (_host.History.Latest is { } latest)
             Add(Tr("Undo {0}", latest.Description), $"{command}+Z", UndoAsync);
-        if (selected.Count == 1 && !InThisPc())
+        if (selected.Count > 0 && !InThisPc())
             Add(Tr("Rename"), "F2", RenameSelectedAsync);
         if (selected.Count > 0)
         {
@@ -1317,8 +1317,16 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private async Task RenameSelectedAsync()
     {
-        if (Selected is not [var target] || _window is null || InThisPc())
+        var selected = Selected;
+        if (selected.Count == 0 || _window is null || InThisPc())
             return;
+        if (selected.Count > 1)
+        {
+            await RenameManyAsync(selected, _window);
+            return;
+        }
+
+        var target = selected[0];
 
         var dot = target.IsDirectory ? -1 : target.Name.LastIndexOf('.');
         var name = await Dialogs.AskTextAsync(_window, Tr("Rename"), target.Name, dot > 0 ? dot : target.Name.Length, Tr("Rename"));
@@ -1328,6 +1336,34 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var report = await _host.Files.RenameAsync(target.FullPath, name);
         if (report.Error is null)
             await RefreshAsync();
+        Show(report);
+    }
+
+    /// <summary>
+    /// Several files at once, after a preview, in the order the list shows them. The table is taken when the preview
+    /// opens, and the renaming follows it even if the list changes meanwhile.
+    /// </summary>
+    private async Task RenameManyAsync(List<FileEntryViewModel> selected, Window window)
+    {
+        if (selected.Any(vm => vm.IsDirectory))
+        {
+            ReportError(Tr("Several items are renamed at once only when all of them are files. Leave the folders out of the selection."));
+            return;
+        }
+
+        var shown = new Dictionary<FileEntryViewModel, int>();
+        for (var i = 0; i < _visibleItems.Count; i++)
+            shown[_visibleItems[i]] = i;
+        var files = selected.OrderBy(vm => shown.TryGetValue(vm, out var i) ? i : int.MaxValue).ToList();
+        var paths = files.Select(vm => vm.FullPath).ToList();
+        var where = files.Any(vm => vm.IsFound) ? files.Select(vm => Path.GetDirectoryName(vm.FullPath) ?? string.Empty).ToList() : null;
+        var names = await BatchRenameDialog.AskAsync(window, paths, where);
+        if (names is null)
+            return;
+
+        ErrorBar.IsVisible = false;
+        var report = await _host.Files.RenameManyAsync(paths, names);
+        await RefreshAsync();
         Show(report);
     }
 

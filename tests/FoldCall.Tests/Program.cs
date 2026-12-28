@@ -74,7 +74,15 @@ var tests = new (string Name, Func<Task> Run)[]
     ("The status adds up the size of the chosen files and names the folders it leaves out", Sync(TestSelectionSize)),
     ("Comparing two folders finds what one side lacks and what differs in size or date, and never calls two files the same", Sync(TestFolderComparison)),
     ("A preset's Open and Save dialogs go to the chosen folder, which is saved, and else to its first", Sync(TestDialogFolder)),
-    ("Linked panes find the same way below their own anchors, and nothing outside them", Sync(TestPaneLink))
+    ("Linked panes find the same way below their own anchors, and nothing outside them", Sync(TestPaneLink)),
+    ("Batch rename numbers in the order shown, replaces exactly, and keeps the extension", Sync(TestBatchRenameNames)),
+    ("Batch rename refuses bad names, and two files that would end with one name in one folder", Sync(TestBatchRenamePreview)),
+    ("Batch rename orders a chain from its free end and takes a cycle through a temporary name", Sync(TestBatchRenamePlan)),
+    ("A rename of capitals alone that fails half way puts the item back under its own name", Sync(TestCaseOnlyRenameFailsBack)),
+    ("A batch rename never replaces a file, also one that appears after the preview", TestBatchRenameNeverReplacesAsync),
+    ("A swap that fails half way is put back whole, the rest is renamed, and one Ctrl+Z takes the batch back", TestBatchRenameSwapFailsWholeAsync),
+    ("Ctrl+Z of a batch leaves a file that took an old name alone and tells it", TestBatchRenameUndoLeavesNewFilesAsync),
+    ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync)
 };
 
 var passed = 0;
@@ -2371,6 +2379,271 @@ static void TestPaneLink()
     AssertEqual(Path.Combine(originals, "Month 1"), nested.TargetFor(right, Path.Combine(originals, "Copy", "Month 1")), "Out of the copy");
 }
 
+static void TestBatchRenameNames()
+{
+    // One number for each file in the order shown, across folders, with as many digits as # and more when needed.
+    var names = Enumerable.Range(1, 101).Select(i => i % 2 == 0 ? $"scan{i}.pdf" : $"scan{i}.jpg").ToList();
+    var numbered = BatchRename.Numbered(names, "HD##")!;
+    AssertEqual("HD01.jpg", numbered[0], "From 1, the extension of each file kept");
+    AssertEqual("HD02.pdf", numbered[1], "Then 2");
+    AssertEqual("HD99.jpg", numbered[98], "Two digits as long as they suffice");
+    AssertEqual("HD100.pdf", numbered[99], "Then the number widens");
+    AssertEqual("01 - Report.txt", BatchRename.Numbered(["a.txt"], "## - Report")![0], "The number may stand anywhere");
+    AssertEqual("HD1", BatchRename.Numbered(["noext"], "HD#")![0], "A file without an extension");
+    AssertEqual("HD01", BatchRename.Numbered([".gitignore"], "HD##")![0], "A name that starts with its only dot has no extension");
+    AssertTrue(BatchRename.Numbered(names, "HD") is null && BatchRename.PatternProblem("HD") is not null, "A pattern without # cannot number");
+    AssertTrue(BatchRename.PatternProblem("A##B##") is not null, "Two rows of # are refused");
+    AssertEqual<string?>(null, BatchRename.PatternProblem("HD###"), "One row is fine");
+
+    // Exact text, capitals count, only before the extension.
+    var replaced = BatchRename.Replaced(["hd 1.hd", "HD 2.pdf", "xhdx.txt"], "hd", "HD");
+    AssertEqual("HD 1.hd,HD 2.pdf,xHDx.txt", string.Join(",", replaced), "Small hd becomes HD; the extension and capitals already there stay");
+    AssertEqual("a.b.txt", BatchRename.Replaced(["a.b.txt"], "", "x")[0], "Nothing to find changes nothing");
+    AssertEqual("a-b.txt", BatchRename.Replaced(["a.b.txt"], ".", "-")[0], "A dot inside the name is text like any other");
+}
+
+static void TestBatchRenamePreview()
+{
+    var here = Path.Combine(Path.GetTempPath(), "fc-batch", "Here");
+    var there = Path.Combine(Path.GetTempPath(), "fc-batch", "There");
+    string In(string folder, string name) => Path.Combine(folder, name);
+    RenameRow Row(IReadOnlyList<RenameRow> rows, string name) => rows.Single(r => r.OldName == name);
+
+    var paths = new[] { In(here, "a.pdf"), In(here, "b.pdf"), In(there, "a.pdf"), In(here, "same.pdf") };
+    var rows = BatchRename.Preview(paths, ["HD01.pdf", "HD02.pdf", "HD01.pdf", "same.pdf"], _ => false);
+    AssertTrue(rows.All(r => r.Problem is null), "Two folders may each have an HD01.pdf: " + string.Join(" | ", rows.Select(r => r.Problem)));
+    AssertTrue(Row(rows, "same.pdf").Unchanged && !rows[0].Unchanged, "The same name is unchanged");
+
+    rows = BatchRename.Preview([In(here, "a.pdf"), In(here, "b.pdf")], ["x.pdf", "X.pdf"], _ => false);
+    if (OperatingSystem.IsWindows())
+        AssertTrue(rows.All(r => r.Problem is not null && !r.Taken), "x.pdf and X.pdf are one name in one folder on Windows");
+    rows = BatchRename.Preview([In(here, "a.pdf"), In(here, "b.pdf")], ["b.pdf", "b.pdf"], _ => false);
+    AssertTrue(Row(rows, "a.pdf").Problem is not null && Row(rows, "b.pdf").Unchanged, "A name that a file of the batch keeps cannot be had");
+
+    // A name that another item has, unless its file is renamed in the same batch.
+    var taken = new HashSet<string>(PathResolver.Comparer) { In(here, "c.pdf"), In(here, "b.pdf") };
+    rows = BatchRename.Preview([In(here, "a.pdf"), In(here, "b.pdf")], ["b.pdf", "c.pdf"], taken.Contains);
+    AssertTrue(Row(rows, "a.pdf").Problem is null, "b.pdf gives its name up");
+    AssertTrue(Row(rows, "b.pdf").Taken, "c.pdf is another item's");
+    rows = BatchRename.Preview([In(here, "a.pdf"), In(here, "b.pdf")], ["b.pdf", "a.pdf"], taken.Contains);
+    AssertTrue(rows.All(r => r.Problem is null), "A swap is fine");
+    rows = BatchRename.Preview([In(here, "hd01.pdf")], ["HD01.pdf"], taken.Contains);
+    AssertTrue(rows[0].Problem is null && !rows[0].Unchanged, "Capitals alone are a change");
+
+    // Names that Windows refuses or would change.
+    foreach (var bad in new[] { ".pdf", "a?.pdf", "a/b.pdf", "trail.", "CON.pdf", "con", "Lpt9.tar.gz", "NUL .txt", "end " })
+    {
+        rows = BatchRename.Preview([In(here, "a.pdf")], [bad], _ => false);
+        AssertTrue(rows[0].Problem is not null, $"'{bad}' is refused");
+    }
+
+    foreach (var good in new[] { "CONSOLE.pdf", "COM10.pdf", "a. b.pdf", " lead.pdf" })
+    {
+        rows = BatchRename.Preview([In(here, "a.pdf")], [good], _ => false);
+        AssertTrue(rows[0].Problem is null, $"'{good}' is fine: {rows[0].Problem}");
+    }
+
+    AssertTrue(BatchRename.Preview([In(here, "noext")], [""], _ => false)[0].Problem is not null, "An empty name");
+}
+
+static void TestBatchRenamePlan()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "fc-plan");
+    string P(string name) => Path.Combine(dir, name);
+    string Steps(RenameGroup group) => string.Join(" ", group.Moves.Select(m => $"{Name(m.From)}>{Name(m.To)}"));
+    static string Name(string path) => Path.GetFileName(path).StartsWith(".rename_", StringComparison.Ordinal) ? "tmp" : Path.GetFileName(path);
+
+    // a to b, b to c with c free: b goes first.
+    var groups = BatchRename.Plan([new(P("a"), P("b")), new(P("b"), P("c")), new(P("x"), P("y"))]);
+    AssertEqual(2, groups.Count, "The chain and the lone rename");
+    AssertEqual("b>c a>b", Steps(groups[0]), "From the free end");
+    AssertEqual("x>y", Steps(groups[1]), "Alone");
+
+    // Given the other way round, the same order.
+    groups = BatchRename.Plan([new(P("b"), P("c")), new(P("a"), P("b"))]);
+    AssertEqual("b>c a>b", Steps(groups.Single()), "The order given does not matter");
+
+    // a to b, b to a: one gives its name up for a while.
+    groups = BatchRename.Plan([new(P("a"), P("b")), new(P("b"), P("a"))]);
+    AssertEqual("a>tmp b>a tmp>b", Steps(groups.Single()), "A swap");
+    AssertEqual(dir, Path.GetDirectoryName(groups[0].Moves[0].To), "The temporary name is in the same folder");
+    groups = BatchRename.Plan([new(P("x"), P("y")), new(P("y"), P("z")), new(P("z"), P("x"))]);
+    AssertEqual("x>tmp z>x y>z tmp>y", Steps(groups.Single()), "A cycle of three");
+    AssertTrue(groups[0].Moves.All(m => m.Original == m.From || Name(m.From) == "tmp"), "Each step knows its file");
+
+    if (PathResolver.Comparer.Equals("a", "A"))
+    {
+        groups = BatchRename.Plan([new(P("hd01.pdf"), P("HD01.pdf"))]);
+        AssertEqual("hd01.pdf>tmp tmp>HD01.pdf", Steps(groups.Single()), "Capitals alone go through a temporary name");
+    }
+}
+
+static void TestCaseOnlyRenameFailsBack() => WithTempDirectory(root =>
+{
+    if (!PathResolver.Comparer.Equals("a", "A"))
+        return;
+
+    var file = Path.Combine(root, "report.txt");
+    File.WriteAllText(file, "r");
+    void Move(string from, string to, bool folder) => File.Move(from, to);
+    bool Refused(string from, string to, bool folder, bool alsoBack)
+    {
+        if (Path.GetFileName(from).StartsWith(".rename_", StringComparison.Ordinal) && (alsoBack || Path.GetFileName(to) == "REPORT.txt"))
+            throw new IOException("Refused for the test.");
+        Move(from, to, folder);
+        return true;
+    }
+
+    var ok = FileOperationService.RenameItem(file, "REPORT.txt", out _, out var error, out _, (f, t, d) => Refused(f, t, d, alsoBack: false));
+    AssertTrue(!ok && error is not null, "The rename failed");
+    AssertEqual("report.txt", Directory.GetFiles(root).Select(Path.GetFileName).Single(), "Back under its own name, no temporary name left");
+
+    ok = FileOperationService.RenameItem(file, "REPORT.txt", out _, out error, out _, (f, t, d) => Refused(f, t, d, alsoBack: true));
+    var now = Directory.GetFiles(root).Single();
+    AssertTrue(!ok && error!.Contains($"'report.txt' is now at {now}.", StringComparison.Ordinal), "Where it is now is told: " + error);
+    File.Move(now, file);
+
+    AssertTrue(FileOperationService.RenameItem(file, "REPORT.txt", out var renamed, out _), "Without a failure it works");
+    AssertEqual("REPORT.txt", Path.GetFileName(Directory.GetFiles(root).Single()), "The capitals changed");
+});
+
+static async Task WithBatch(Func<string, TestShell, FileActions, Task> body)
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var shell = new TestShell(Path.Combine(root, "bin"));
+        await body(root, shell, new FileActions(new UndoHistory(), shell));
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static string Contents(string folder) =>
+    string.Join(",", Directory.GetFiles(folder).Order(StringComparer.Ordinal).Select(f => $"{Path.GetFileName(f)}={File.ReadAllText(f)}"));
+
+static Task TestBatchRenameNeverReplacesAsync() => WithBatch(async (root, shell, files) =>
+{
+    foreach (var name in new[] { "a", "b", "m", "n" })
+        File.WriteAllText(Path.Combine(root, name + ".txt"), name);
+    string P(string name) => Path.Combine(root, name);
+
+    // A chain: b goes to c first, then a takes b.
+    var report = await files.RenameManyAsync([P("a.txt"), P("b.txt")], ["b.txt", "c.txt"]);
+    AssertEqual(null, report.Error, "The chain is renamed");
+    AssertEqual("b.txt=a,c.txt=b,m.txt=m,n.txt=n", Contents(root), "Each file under its new name with its own content");
+    AssertEqual("Renamed 2 file(s).", report.Message, "Told");
+
+    // o.txt appears after the preview: m is not put over it, n is renamed all the same.
+    File.WriteAllText(P("o.txt"), "other");
+    report = await files.RenameManyAsync([P("m.txt"), P("n.txt")], ["o.txt", "r.txt"]);
+    AssertTrue(report.Error is { } e && e.Contains("m.txt: An item named 'o.txt' already exists.", StringComparison.Ordinal), "The taken name is told: " + report.Error);
+    AssertEqual("Renamed 1 of 2 file(s)", report.Message, "One of two");
+    AssertEqual("b.txt=a,c.txt=b,m.txt=m,o.txt=other,r.txt=n", Contents(root), "Nothing replaced");
+
+    // It appears even later, between the check and the move: the system refuses, nothing is replaced.
+    shell.BeforeMove = (from, to) =>
+    {
+        if (Path.GetFileName(to) == "s.txt")
+            File.WriteAllText(to, "late");
+    };
+    report = await files.RenameManyAsync([P("m.txt")], ["s.txt"]);
+    shell.BeforeMove = null;
+    AssertTrue(report.Error is not null, "Refused at the move");
+    AssertEqual("late", File.ReadAllText(P("s.txt")), "The late file stays");
+    AssertEqual("m", File.ReadAllText(P("m.txt")), "And m with it");
+
+    // A batch that changes nothing adds no step.
+    var steps = files.History.Count;
+    report = await files.RenameManyAsync([P("m.txt"), P("r.txt")], ["m.txt", "r.txt"]);
+    AssertEqual("Every name stays as it is.", report.Message, "Nothing to do");
+    AssertEqual(steps, files.History.Count, "No step for it");
+    report = await files.RenameManyAsync([P("m.txt"), P("r.txt")], ["x.txt", "x.txt"]);
+    AssertTrue(report.Error is not null && File.Exists(P("m.txt")) && File.Exists(P("r.txt")), "A table with two files to one name is refused whole");
+    AssertEqual(steps, files.History.Count, "No step for that either");
+    AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
+});
+
+static Task TestBatchRenameSwapFailsWholeAsync() => WithBatch(async (root, shell, files) =>
+{
+    string P(string name) => Path.Combine(root, name);
+    foreach (var name in new[] { "a", "b", "d" })
+        File.WriteAllText(P(name + ".txt"), name.ToUpperInvariant());
+
+    // b is refused right after a took its temporary name.
+    shell.FailMove = (from, to) => from == P("b.txt");
+    var report = await files.RenameManyAsync([P("a.txt"), P("b.txt"), P("d.txt")], ["b.txt", "a.txt", "e.txt"]);
+    shell.FailMove = null;
+    AssertTrue(shell.Moves.Any(m => m.From == P("a.txt") && Path.GetFileName(m.To).StartsWith(".rename_", StringComparison.Ordinal)), "a went to its temporary name first");
+    AssertEqual("a.txt=A,b.txt=B,e.txt=D", Contents(root), "a and b keep their names and contents, d is now e");
+    AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
+    AssertTrue(report.Error is { } e && e.Contains("a.txt, b.txt: Refused for the test: b.txt", StringComparison.Ordinal), "The pair is told: " + report.Error);
+    AssertEqual("Renamed 1 of 3 file(s)", report.Message, "One of three");
+
+    var step = files.History.Latest as RenamedManyStep;
+    AssertEqual(1, step?.Items.Count, "The step holds only what was renamed");
+    AssertEqual("Rename of 1 item", step!.Description, "Named");
+    report = await files.UndoAsync(0);
+    AssertEqual(null, report.Error, "Taken back");
+    AssertEqual("a.txt=A,b.txt=B,d.txt=D", Contents(root), "e is d again");
+    AssertEqual(0, files.History.Count, "In one step");
+
+    // Without the failure the swap works, and one Ctrl+Z swaps them back.
+    report = await files.RenameManyAsync([P("a.txt"), P("b.txt"), P("d.txt")], ["b.txt", "a.txt", "e.txt"]);
+    AssertEqual(null, report.Error, "Swapped");
+    AssertEqual("a.txt=B,b.txt=A,e.txt=D", Contents(root), "Each content under the other name");
+    report = await files.UndoAsync(0);
+    AssertEqual(null, report.Error, "Taken back");
+    AssertEqual("a.txt=A,b.txt=B,d.txt=D", Contents(root), "As before");
+
+    // A failure while putting back is told by where the file is now.
+    shell.FailMove = (from, to) => from == P("b.txt") || Path.GetFileName(from).StartsWith(".rename_", StringComparison.Ordinal);
+    report = await files.RenameManyAsync([P("a.txt"), P("b.txt")], ["b.txt", "a.txt"]);
+    shell.FailMove = null;
+    var stranded = Directory.EnumerateFiles(root, ".rename_*").Single();
+    AssertTrue(report.Error!.Contains($"'a.txt' is now at {stranded}.", StringComparison.Ordinal), "Where a is now: " + report.Error);
+    var after = files.History.Latest as RenamedManyStep;
+    AssertEqual(stranded, after?.Items.Single().To, "Ctrl+Z knows where it is");
+    report = await files.UndoAsync(0);
+    AssertEqual(null, report.Error, "And brings it back");
+    AssertEqual("a.txt=A,b.txt=B,d.txt=D", Contents(root), "Nothing lost");
+});
+
+static Task TestBatchRenameUndoLeavesNewFilesAsync() => WithBatch(async (root, shell, files) =>
+{
+    string P(string name) => Path.Combine(root, name);
+    foreach (var name in new[] { "x", "p" })
+        File.WriteAllText(P(name + ".txt"), name);
+    var report = await files.RenameManyAsync([P("x.txt"), P("p.txt")], ["y.txt", "q.txt"]);
+    AssertEqual(null, report.Error, "Renamed");
+
+    // Another program makes a new x.txt meanwhile.
+    File.WriteAllText(P("x.txt"), "new");
+    report = await files.UndoAsync(0);
+    AssertTrue(report.Error is { } e && e.Contains("y.txt could not go back: An item named 'x.txt' already exists.", StringComparison.Ordinal), "Told: " + report.Error);
+    AssertEqual("p.txt=p,x.txt=new,y.txt=x", Contents(root), "The new file stays; the rest went back");
+});
+
+static Task TestBatchRenameNamesUsersAsync() => WithBatch(async (root, shell, files) =>
+{
+    if (!OperatingSystem.IsWindows())
+        return;
+
+    string P(string name) => Path.Combine(root, name);
+    foreach (var name in new[] { "a", "b", "d" })
+        File.WriteAllText(P(name + ".txt"), name);
+    shell.Users = [new(4242, "notepad.exe", [P("b.txt")])];
+    FileReport report;
+    using (new FileStream(P("b.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        report = await files.RenameManyAsync([P("a.txt"), P("b.txt"), P("d.txt")], ["b.txt", "a.txt", "e.txt"]);
+    AssertTrue(report.Error is { } e && e.Contains("\nUsed by notepad.exe (4242).", StringComparison.Ordinal), "The program is named: " + report.Error);
+    AssertEqual(1, shell.AskedWhoUses, "Asked once, for the file in use");
+    AssertEqual("a.txt=a,b.txt=b,e.txt=d", Contents(root), "The pair stays as it was, d is renamed");
+    AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
+});
+
 sealed class TestShell(string bin) : IFileShell
 {
     /// <summary>What WhoUsesAsync answers, and how often it was asked.</summary>
@@ -2414,6 +2687,23 @@ sealed class TestShell(string bin) : IFileShell
         }
 
         return await _plain.TransferAsync(sources, target, move, owner);
+    }
+
+    /// <summary>Refuses the moves it says yes to, as Windows refuses a file in use.</summary>
+    public Func<string, string, bool>? FailMove { get; set; }
+
+    /// <summary>Done just before a move, as another program would.</summary>
+    public Action<string, string>? BeforeMove { get; set; }
+
+    public List<(string From, string To)> Moves { get; } = [];
+
+    public void MoveFile(string from, string to)
+    {
+        BeforeMove?.Invoke(from, to);
+        if (FailMove?.Invoke(from, to) == true)
+            throw new IOException($"Refused for the test: {Path.GetFileName(from)}");
+        File.Move(from, to, overwrite: false);
+        Moves.Add((from, to));
     }
 
     public Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner) => _plain.MoveBackAsync(items, owner);
