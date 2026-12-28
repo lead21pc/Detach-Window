@@ -112,7 +112,7 @@ Expected ignored paths include:
 - `desktop/bin/`, `desktop/obj/`
 - `__pycache__/`
 
-`docs/images/*.gif` are films of the real app, made by `docs/make-demo.sh`. Make them again when the look of the windows changes.
+`docs/images/*.gif` are films of the real app, made by `docs/make-demo.ps1` on a Windows machine of GitHub (the workflow *Demo films*, started by pushing a branch `demo/<anything>`), never on a computer of a person, whose screen could show in them. Make them again when the look of the windows changes, and look at every film before committing it.
 
 ## Verification priority
 

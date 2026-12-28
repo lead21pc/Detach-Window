@@ -1,0 +1,45 @@
+# Films the README scenes on a Windows machine of GitHub, so that nobody's own screen can ever be in them, and attaches
+# the GIFs to the run, to be checked and then committed by hand. Push a branch named demo/<anything>, or start it from
+# the Actions tab once this file is on master.
+name: Demo films
+
+on:
+  push:
+    branches: ['demo/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  films:
+    name: Film the README scenes
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Install ffmpeg
+        run: choco install ffmpeg -y --no-progress
+      - name: Make the screen large enough for the films
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "The screen is $($screen.Width)x$($screen.Height)."
+          if ($screen.Width -lt 1280 -or $screen.Height -lt 800) { throw 'The films need at least 1280x800.' }
+      - name: Film
+        shell: pwsh
+        run: ./docs/make-demo.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-films
+          path: docs/images/*.gif
+          if-no-files-found: error

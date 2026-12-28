@@ -11,7 +11,7 @@ using FoldCall.DesktopTests;
 using FoldCall.UI;
 
 // Runs the real app inside this process and drives it with real mouse and keyboard input. Usage:
-//   dotnet run --project tests/FoldCall.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag] [--demo <folder>]
+//   dotnet run --project tests/FoldCall.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag] [--demo <folder> --films <folder>]
 // It uses a data folder of its own. Do not touch the computer until it finishes.
 
 string? Option(string name)
@@ -75,7 +75,7 @@ async Task RunAsync()
     {
         try
         {
-            await (Option("--demo") is { } demo ? new Demo(session, demo).RunAsync() : DragMeasurement.RunAsync(session));
+            await (Option("--demo") is { } demo ? new Demo(session, demo, Option("--films") ?? demo).RunAsync() : DragMeasurement.RunAsync(session));
         }
         catch (Exception ex)
         {
