@@ -21,7 +21,9 @@ dotnet run --project tests/FoldCall.UiTests -- [--only <text>] [--exe <path>]
 packaging/package.sh linux-x64
 ```
 
-To release a version, set `<Version>` in `desktop/FoldCall.Desktop.csproj`, write `packaging/release-notes.md`, and push a branch named `release/v<version>`. GitHub builds the packages, starts each one, and attaches them to a draft release. Publishing the draft creates the tag.
+CI runs the core tests on Windows and Linux, and the desktop and UI tests on Windows, for every pull request and push to master.
+
+To release a version, set `<Version>` in `desktop/FoldCall.Desktop.csproj`, write `packaging/release-notes.md`, and push a branch named `release/v<version>`. GitHub builds the packages for Windows and Linux, starts each one, and attaches them to a draft release. Publishing the draft creates the tag. No package is built for macOS; `packaging/package.sh` makes one on a Mac.
 
 On Linux the tests need `xdotool` and ImageMagick.
 
