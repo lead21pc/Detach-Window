@@ -4,8 +4,17 @@
 
 <p align="center">
   <a href="https://github.com/lead21pc/FoldCall/actions/workflows/ci.yml"><img src="https://github.com/lead21pc/FoldCall/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="https://github.com/lead21pc/FoldCall/releases/latest"><img src="https://img.shields.io/github/v/release/lead21pc/FoldCall?color=4c6da3" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/made%20for-Windows%2010%20%7C%2011-4c6da3" alt="Made for Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8a7fa6" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#keyboard-shortcuts">Keyboard shortcuts</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/lead21pc/FoldCall/releases">Changelog</a>
 </p>
 
 <img src="docs/images/story.gif" width="100%" alt="Ctrl+Alt+F brings the folders Footage and Music together. Pointing at the window Export adds it. Ctrl+Alt+F again: Footage and Music leave, and Export goes back to where it was.">
@@ -14,13 +23,26 @@ FoldCall does one thing. It is for people who work in the same few folders, job 
 
 You know the routine. Open four folders, drag them around until you can see them all, lose them under other windows, and do it all again tomorrow. FoldCall remembers the arrangement, brings it with one key, and puts everything back when you are done.
 
+## Contents
+
+- [Is it for you?](#is-it-for-you)
+- [Install](#install)
+- [Features](#features)
+- [What it will not do](#what-it-will-not-do)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Settings and your data](#settings-and-your-data)
+- [Linux and macOS](#linux-and-macos)
+- [Contributing](#contributing)
+- [Acknowledgements](#acknowledgements)
+- [License](#license)
+
 ## Is it for you?
 
 **Yes, if** you open the same groups of folders again and again, you like your windows where you put them, and you would rather press a key than look for a menu.
 
-**No, if** you want a file manager to live in, with tabs, a folder tree, deep search or a preview pane. [Directory Opus](https://www.gpsoft.com.au), [Total Commander](https://www.ghisler.com) and [Files](https://files.community) do that well, and FoldCall does not try to beat them at it.
+**No, if** you want a file manager to live in, with tabs, a folder tree, a search index of the whole computer or a preview pane. [Directory Opus](https://www.gpsoft.com.au), [Total Commander](https://www.ghisler.com) and [Files](https://files.community) do that well, and FoldCall does not try to beat them at it.
 
-## Why not just use…
+### Why not just use…
 
 | | What it does well | Why it is not this |
 |---|---|---|
@@ -31,7 +53,33 @@ You know the routine. Open four folders, drag them around until you can see them
 
 FoldCall opens its own windows, so nothing it does depends on how Explorer works this month.
 
-## Call them. Send them home.
+## Install
+
+**[Download the latest version](https://github.com/lead21pc/FoldCall/releases/latest)** for Windows 10 or 11 (x64), unpack it and start `FoldCall.exe`. There is nothing else to install: .NET comes inside.
+
+The app is not signed with a paid certificate, so Windows asks once whether you trust it: choose *More info*, then *Run anyway*.
+
+To update, exit FoldCall from its tray icon and unpack the new version over the old one. Your presets and settings are kept.
+
+> **Coming from FolderWorkspace?** That was the name until version 0.3. Exit the old app from its tray icon, then start FoldCall. It takes over your presets, keys and settings.
+
+### Build it yourself
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```bash
+git clone https://github.com/lead21pc/FoldCall.git
+```
+
+```bash
+dotnet run -c Release --project FoldCall/desktop/FoldCall.Desktop.csproj
+```
+
+How to run the tests and make a package is in [docs/development.md](docs/development.md).
+
+## Features
+
+### Call them. Send them home.
 
 Make a preset for a job you do often. One press brings its folders, in the places you gave them. Press it again, and they leave.
 
@@ -53,7 +101,7 @@ Going home means what it says. What the preset opened is closed. What was open b
 
 FoldCall tells you when Windows or another program already uses those keys, and warns you before you take away something you need, like `Ctrl+C`.
 
-## Point at the window. Skip the menu.
+### Point at the window. Skip the menu.
 
 Press 🔗 on a title bar, then point at another folder window. The half under your mouse lights up: left, right, top or bottom. Click, and the folder goes there. Press detach, and they all go home.
 
@@ -61,15 +109,22 @@ Press 🔗 on a title bar, then point at another folder window. The half under y
 
 Nothing to pick from a list, no layout to choose first: you build the shape by pointing. Or hold `Ctrl` and drag one folder window onto another.
 
-**Saving from another program?** Under its Save or Open dialog a strip lists the folders you have open in FoldCall and your presets. Click one and the dialog is there, with the file name it proposed. The key of a preset does the same while the dialog is in front. A preset of several folders goes to its first one, or to the one you choose for it in the settings, such as *Export*.
+### Work in a group
 
-**In a group,** `Alt+2` moves what you chose to pane 2 and `Alt+Shift+2` copies it there.
+Every pane of a group has a number.
 
-- **Compare two folders.** `Ctrl+Shift+D`, or the right-click menu, compares a pane with another: what only one side has is selected there, so `Alt+Shift+2` copies it over, and the status line names the files of the same name with another size or date. It goes by name, size and date: two files it does not name may still differ inside. Only what is listed is compared, so a filter such as `*.pdf` narrows it down.
-- **Two panes that go together.** `Ctrl+Shift+L`, or the right-click menu, links a pane with another, from the folders they show now. Open `Month 2` on one side and the other goes to its own `Month 2`; where it has none, it stays and says which folder is missing, and the two line up again at the next month. Back, Forward and Up go along too. The number of each pane shows the link, such as `1 ↔ 2`, and the link ends when you press the key again or the group comes apart.
+- **Move or copy across.** `Alt+2` moves what you chose to pane 2, and `Alt+Shift+2` copies it there.
+- **Compare two folders.** `Ctrl+Shift+D`, or the right-click menu, compares a pane with another. What only one side has is selected there, so `Alt+Shift+2` copies it over, and the status line names the files of the same name with another size or date. It goes by name, size and date: two files it does not name may still differ inside. Only what is listed is compared, so a filter such as `*.pdf` narrows it down.
+- **Two panes that go together.** `Ctrl+Shift+L`, or the right-click menu, links a pane with another, from the folders they show now. Open `Month 2` on one side and the other goes to its own `Month 2`; where it has none, it stays and says which folder is missing, and the two line up again at the next month. Back, Forward and Up go along too, and either pane can lead. The number of each pane shows the link, such as `1 ↔ 2`. The link ends when you press the key again, a pane leaves the group or closes, or the group comes apart, and it is not kept for the next start.
 - **One pane for a moment.** `F11` lets a pane fill the window, and `F11` again shows them all as they were. The other folders stay open and up to date meanwhile.
 
-## Find it in the subfolders
+### Save from any program into your folders
+
+Under the Save or Open dialog of another program, a strip lists the folders you have open in FoldCall and your presets. Click one and the dialog is there, with the file name it proposed. The key of a preset does the same while the dialog is in front. A preset of several folders goes to its first one, or to the one you choose for it in the settings, such as *Export*.
+
+FoldCall does only what you could do yourself: it types the folder into the name box of the dialog, presses Open, and puts the name back.
+
+### Find it in the subfolders
 
 Type in the filter box of a folder, then press the button beside it, or `Ctrl+Shift+F`. FoldCall looks in that folder and every folder under it, and the list fills while it looks. A *Folder* column says where each one is, so two files of the same name are never mixed up. Open, copy, rename or delete what it found as in any folder; `Ctrl+Enter` goes to the folder it is in, with it selected, and `Alt+←` comes back.
 
@@ -80,17 +135,22 @@ Type in the filter box of a folder, then press the button beside it, or `Ctrl+Sh
 
 It looks only where you are, each time, so there is no index to build and nothing runs in the background. It reads names, not what is inside the files. Only the open folder is watched: what another program changes deeper down shows after `F5`.
 
-## Small things that help
+### Three styles, light or dark
+
+*Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour. Every colour and size is in a small file you can change.
+
+<img src="docs/images/styles.png" width="100%" alt="The same group of two folders in six looks: Glass, Paper and Ink, each light and dark.">
+
+### Small things that help
 
 - **How much it holds.** The status line adds up the size of the files you choose. The size of a folder is not counted, and the status says so.
 - **It remembers.** Your windows are back the next time you start it. You can switch that off.
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
-- **Three styles, light or dark.** *Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour.
 - **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives.
 - **Who holds it.** When Windows will not rename a file or folder because a program has it open, FoldCall says which program, and for a folder what it holds inside, such as a terminal standing in a subfolder. It only looks; closing is up to you. Programs of another user or running as administrator cannot be seen.
 - **English or Vietnamese.** It speaks the language of Windows when it knows it, and you can choose another in the settings. A translation is one small file you can change, or copy to add a language.
 - **Where you are.** A folder you call comes to the virtual desktop and the screen you work on.
-- **Out of the way.** Close the last window and it waits in the tray.
+- **Out of the way.** Close the last window and it waits in the tray. Starting at sign-in and opening with `Win+E` are there if you want them, off until you switch them on.
 - **Private.** No account, no telemetry, nothing leaves your computer.
 
 ## What it will not do
@@ -99,44 +159,12 @@ It looks only where you are, each time, so there is no index to build and nothin
 - **Tabs, a folder tree, cloud sync or plugins.** Each would make it a file manager like the others, only worse.
 - **Change your system for good.** Nothing is written to the Windows Registry, and Explorer stays exactly as it is.
 
-## Try it
+## Keyboard shortcuts
 
-**[Download the latest version](https://github.com/lead21pc/FoldCall/releases/latest)**, unpack it and start it. There is nothing else to install.
-
-The app is not signed with a paid certificate, so Windows asks once whether you trust it: choose *More info*, then *Run anyway*.
-
-Or build it yourself with the [.NET 10 SDK](https://dotnet.microsoft.com/download):
-
-```bash
-git clone https://github.com/lead21pc/FoldCall.git
-```
-
-```bash
-dotnet run -c Release --project FoldCall/desktop/FoldCall.Desktop.csproj
-```
-
-> **Coming from FolderWorkspace?** That was the name until version 0.3. Exit the old app from its tray icon, then start FoldCall. It takes over your presets, keys and settings.
+These are the keys FoldCall comes with. **Settings → Change keys...** shows every key in one table, the keys of your presets too: click a key to press another one instead, right click to take it away. A key that already does something is refused, with the reason.
 
 <details>
-<summary><b>Linux and macOS</b></summary>
-
-FoldCall is made for Windows, and that is where it is used every day. It also runs on Linux and macOS, with automatic tests, but nobody uses it there daily yet. If you do, [tell me](https://github.com/lead21pc/FoldCall/issues) what is odd, or send a fix.
-
-| | Windows 10 and 11 | Linux (X11 or XWayland) | macOS |
-|---|---|---|---|
-| Bind, detach, presets | yes | yes | yes |
-| Keys for presets | yes | yes, but not in a native Wayland session | yes |
-| Hold `Ctrl` and drag to bind | yes | no | no |
-| Blurred background | yes | if the desktop provides it | yes |
-| Start at sign-in | yes | yes | yes |
-| Open with `Win+E` | optional, off by default | no | no |
-
-On a Mac, the system asks once whether you trust the app: go to *System Settings → Privacy & Security* and choose *Open Anyway*.
-
-</details>
-
-<details>
-<summary><b>Keyboard shortcuts</b></summary>
+<summary><b>All keys</b></summary>
 
 | Shortcut | Action |
 |---|---|
@@ -151,36 +179,50 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | `F5` | Refresh folder |
 | `F2` | Rename selected item |
 | `Delete` | Delete to Recycle Bin (or prompt on removable/network drives) |
+| `Ctrl+A` | Select all |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste |
 | `Ctrl+Shift+N` | Create new folder |
 | `Ctrl+Shift+T` | Open the folder you closed last, where it was |
 | `Alt+1` … `Alt+9` | In a group: move the selection to that pane (`Alt+Shift` copies) |
 | `Ctrl+Shift+D` | In a group: compare with another pane |
-| `F11` | In a group: let this pane fill the window, or show all again |
 | `Ctrl+Shift+L` | In a group: let this pane and another go together, or alone again |
+| `F11` | In a group: let this pane fill the window, or show all again |
 | `Ctrl+Z` | Undo the latest copy, move, rename, new folder or delete |
 | `Alt+Enter` | Properties |
 | `Shift` + right click | The right-click menu of Windows, with what other programs add |
 
-These are the keys FoldCall comes with. **Settings → Change keys...** shows every key in one table, the keys of your presets too: click a key to press another one instead, right click to take it away. A key that already does something is refused, with the reason.
-
-On a Mac, use `Cmd` instead of `Ctrl`.
-
 </details>
 
-<details>
-<summary><b>Good to know</b></summary>
+## Settings and your data
 
-- Settings live in one file on your computer, `state.json`. On Windows it is in `%LOCALAPPDATA%\FoldCall`.
+- Settings live in one file on your computer, `state.json`, in `%LOCALAPPDATA%\FoldCall`.
 - **Your own colours and sizes:** every style is a small file in `styles` beside `state.json`. **Settings → Edit colours and sizes** opens it; save, and every window changes at once. Leave out what you do not change. A mistake is named in the settings, and the style looks as it came until it is fixed.
 - **Languages:** every language is a file in `languages` beside `state.json`, such as `vi.json`, with each English text and what to show instead. **Settings → Edit the translation** opens it; the change shows at the next start. A text that is left out stays in English. A new file named after a language code, such as `de.json`, adds that language to the settings.
 - **Portable:** put an empty file named `portable` (or `portable.txt`) next to `FoldCall.exe`, and everything is kept in a `data` folder beside it instead, as on a USB stick.
 - Windows does not pass `Win+E` on while a window that runs as administrator has the focus.
 
-</details>
+## Linux and macOS
 
-## Look inside
+FoldCall is made and tested for Windows, and only Windows is supported. The code also builds on Linux (X11 or XWayland) and macOS, and the rules without the windows are tested on Linux, but nobody uses it there and nothing else is checked.
 
-Built with C#, .NET 10 and [Avalonia](https://avaloniaui.net). [How to build and test it](docs/development.md).
+- **Linux:** a package is attached to each release. The build starts it once; nobody tries it by hand.
+- **macOS:** there is no package. You can [build it yourself](#build-it-yourself), or make a package on a Mac with `packaging/package.sh osx-arm64`.
 
-[MIT License](LICENSE)
+On both, `Win+E`, holding `Ctrl` to drag a window onto another, and the strip under Open and Save dialogs are missing, and the keys of presets do not work in a native Wayland session. Fixes that keep Windows as it is are welcome.
+
+## Contributing
+
+Bug reports, translations and fixes are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first: it says what FoldCall will and will not become, how to build and test it, and what a pull request needs. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Found a security problem? Do not open an issue: see [SECURITY.md](SECURITY.md).
+
+## Acknowledgements
+
+- [Avalonia](https://avaloniaui.net), which draws every window of FoldCall.
+- [File Locksmith](https://github.com/microsoft/PowerToys) of Microsoft PowerToys, from which FoldCall learned how to find the programs that hold a file (MIT, kept in `Interop/ItemUsers.cs`).
+
+The licences of everything inside a package are listed in [packaging/licenses](packaging/licenses/README.txt).
+
+## License
+
+FoldCall is under the [MIT License](LICENSE).

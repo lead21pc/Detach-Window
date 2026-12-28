@@ -1,0 +1,36 @@
+name: Feature request
+description: An idea that would make FoldCall better at what it does.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        FoldCall stays small on purpose: no tabs, folder tree, preview pane, search index of the whole computer, plugins or reaching into Explorer. [CONTRIBUTING.md](https://github.com/lead21pc/FoldCall/blob/master/CONTRIBUTING.md) says why.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The work you do, and where FoldCall gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How it could work, as you would use it.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it now
+      description: Another program, a workaround, or nothing.
+  - type: checkboxes
+    id: fit
+    attributes:
+      label: Before sending
+      options:
+        - label: I read what FoldCall is not in CONTRIBUTING.md, and this fits.
+          required: true
+        - label: I looked through the open issues and this is not one of them.
+          required: true

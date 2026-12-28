@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/lead21pc/FoldCall/security/advisories/new
+    about: Report it privately, not in an issue.
+  - name: Download the latest version
+    url: https://github.com/lead21pc/FoldCall/releases/latest
+    about: Check that the problem is still there in it.
