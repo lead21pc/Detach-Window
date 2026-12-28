@@ -21,10 +21,12 @@ dotnet run --project tests/FoldCall.UiTests -- [--only <text>] [--exe <path>]
 packaging/package.sh linux-x64
 ```
 
-To release a version, set `<Version>` in `desktop/FoldCall.Desktop.csproj`, write `packaging/release-notes.md`, and push a branch named `release/v<version>`. GitHub builds the packages, starts each one, and attaches them to a draft release. Publishing the draft creates the tag.
+CI runs the core tests on Windows and Linux, and the desktop and UI tests on Windows, for every pull request and push to master.
+
+To release a version, set `<Version>` in `desktop/FoldCall.Desktop.csproj`, write `packaging/release-notes.md`, and push a branch named `release/v<version>`. GitHub builds the packages for Windows and Linux, starts each one, and attaches them to a draft release. Publishing the draft creates the tag. No package is built for macOS; `packaging/package.sh` makes one on a Mac.
 
 On Linux the tests need `xdotool` and ImageMagick.
 
-The animations in the README are films of the real app. `docs/make-demo.sh` makes them again on a virtual Linux desktop.
+The animations in the README are films of the real app, made by `docs/make-demo.ps1` over a wallpaper it draws itself. Make them on GitHub: push a branch named `demo/<anything>`, and the workflow *Demo films* attaches the GIFs to its run. Look at every frame before committing them. The script also runs on your own Windows, but then a window that comes in front could end up in a film: the demo stops and deletes the film when it sees one.
 
 The first version, made with WinUI 3 for Windows only, is still there [as v0.1.0](https://github.com/lead21pc/FoldCall/releases/tag/v0.1.0).

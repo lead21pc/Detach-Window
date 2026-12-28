@@ -17,4 +17,4 @@
 
 Download the file for Windows below, unpack it, and start `FoldCall.exe`. Your settings and presets are kept. The app is not signed with a paid certificate, so Windows asks once whether you trust it: choose *More info*, then *Run anyway*.
 
-FoldCall is made for Windows and tried out on Windows 10. Packages for Linux and Mac are built automatically when they build, but they are not tested by hand.
+FoldCall is made for Windows and tried out on Windows 10. A package for Linux is built automatically, but it is not tested by hand. There is no package for macOS.

@@ -1,6 +1,7 @@
-# Push a branch named release/v<version> to get a draft release: packages for every system, each one unpacked and
+# Push a branch named release/v<version> to get a draft release: packages for Windows and Linux, each one unpacked and
 # started before it is attached. Nothing is public, and no tag exists, until somebody presses Publish.
-# The draft waits only for Windows. The other systems are added when they are ready, and cannot hold it up.
+# The draft waits only for Windows. The Linux package is added when it is ready, and cannot hold it up.
+# No package is built for macOS: FoldCall is made for Windows, and a Mac package can be made on a Mac with package.sh.
 # A branch named package/<anything> only builds and tests the packages, which can be downloaded from the run.
 name: Release
 
@@ -80,8 +81,6 @@ jobs:
       matrix:
         include:
           - { rid: linux-x64, os: ubuntu-latest }
-          - { rid: osx-arm64, os: macos-latest }
-          - { rid: osx-x64, os: macos-15-intel }
     defaults:
       run:
         shell: bash
@@ -94,17 +93,12 @@ jobs:
           dotnet-version: 10.0.x
       - run: packaging/package.sh ${{ matrix.rid }}
       - name: Start the unpacked package
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xfwm4 xdotool imagemagick dbus-x11
           xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c '
             xfwm4 --compositor=on & sleep 2
             packaging/smoke-test.sh dist/*.tar.gz screenshots/smoke.png'
-      - name: Start the unpacked package
-        if: runner.os == 'macOS'
-        run: packaging/smoke-test.sh dist/*.zip screenshots/smoke.png
-
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.rid }}
