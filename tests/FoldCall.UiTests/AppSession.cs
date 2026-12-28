@@ -277,7 +277,7 @@ public sealed class AppWindow(IntPtr hwnd, int processId)
     }
 
     /// <summary>Looks in this window first, then in the app's flyouts, which are windows of their own.</summary>
-    private AutomationElement Find(string id) => Wait.For(
+    public AutomationElement Find(string id) => Wait.For(
         () => Element.FindFirst(TreeScope.Descendants, ById(id)) ??
               AutomationElement.RootElement
                   .FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, processId))

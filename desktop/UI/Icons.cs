@@ -21,6 +21,7 @@ public static class Icons
     public static readonly Geometry Refresh = Geometry.Parse("M18,12 A6,6 0 1 1 15.8,7.4 M16,4 V8 H12");
     public static readonly Geometry Details = Geometry.Parse("M5,7 H19 M5,12 H19 M5,17 H19");
     public static readonly Geometry Tiles = Geometry.Parse("M6,6 H10.5 V10.5 H6 Z M13.5,6 H18 V10.5 H13.5 Z M6,13.5 H10.5 V18 H6 Z M13.5,13.5 H18 V18 H13.5 Z");
+    public static readonly Geometry Subfolders = Geometry.Parse("M4,5 V17 H8 M4,10 H8 M14.5,8 A4,4 0 1 0 14.51,8 M17.4,14.4 L20.5,17.5");
     public static readonly Geometry Delete = Geometry.Parse("M6,8 H18 M10,8 V6 H14 V8 M8,8 L8.6,18 H15.4 L16,8");
 
     public static readonly IImage Folder = Draw("M2,5 A1.5,1.5 0 0 1 3.5,3.5 H9 L11,6 H20.5 A1.5,1.5 0 0 1 22,7.5 V18.5 A1.5,1.5 0 0 1 20.5,20 H3.5 A1.5,1.5 0 0 1 2,18.5 Z", "#F2B63D", null);

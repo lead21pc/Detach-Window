@@ -13,6 +13,8 @@ public sealed class KeyTable
 {
     public const string Address = "address";
     public const string Filter = "filter";
+    public const string Subfolders = "subfolders";
+    public const string Locate = "locate";
     public const string Back = "back";
     public const string Forward = "forward";
     public const string Up = "up";
@@ -141,6 +143,8 @@ public sealed class KeyTable
         [
             new(Address, "Type an address", [K(Ctrl, 'L'), K(Alt, 'D'), K(0, 0x73)]),
             new(Filter, "Filter the list", [K(Ctrl, 'F'), K(0, 0x72)]),
+            new(Subfolders, "Search subfolders too", [K(Ctrl | Shift, 'F')]),
+            new(Locate, "Open the folder it is in", [K(Ctrl, 0x0D)]),
             new(Back, "Go back", [K(Alt, 0x25)]),
             new(Forward, "Go forward", [K(Alt, 0x27)]),
             new(Up, "Go up one folder", [K(Alt, 0x26), K(0, 0x08)]),

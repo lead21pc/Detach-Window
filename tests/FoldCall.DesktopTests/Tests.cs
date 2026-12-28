@@ -59,7 +59,11 @@ internal static class Tests
         ("The windows are remembered for the next start", Remember),
         ("A global hotkey calls its group from another window", GlobalHotkey),
         ("Starting at sign-in can be switched on and off", StartAtSignIn),
-        ("More presets lists and calls the hidden title bar buttons in order", MorePresets)
+        ("More presets lists and calls the hidden title bar buttons in order", MorePresets),
+        ("Only the latest search reaches the list, whatever arrives late", SearchRounds),
+        ("Searching the subfolders finds names deep down, shows their folder and goes there", SearchSubfolders),
+        ("Found items of the same name are renamed, deleted and copied as the ones chosen", SearchSameNames),
+        ("The pane keeps working during a long search, and a new search shows only its own results", SearchStaysResponsive)
     ];
 
     private static void Check(bool condition, string message)
@@ -1269,5 +1273,246 @@ internal static class Tests
         await SettleAsync();
         Check(VisibleButtons().Select(b => b.Tag).SequenceEqual(presets.Select(p => (object)p.Id)),
             "The wide bar should show every preset and no overflow button.");
+    }
+
+    private static async Task SearchRounds(Session app)
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var gates = new System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>();
+        var started = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+        // Like a slow disk, it hands over what it found even when the search was cancelled meanwhile.
+        SearchSummary Fake(string root, SearchQuery query, bool hidden, Action<IReadOnlyList<FileEntry>> found, CancellationToken ct)
+        {
+            started[root] = true;
+            gates.GetOrAdd(root, _ => new SemaphoreSlim(0)).Wait();
+            found([new FileEntry(root, root, false, 0, DateTime.MinValue, "", "", Within: "")]);
+            return new SearchSummary(1, root[0], 0, null, false, false);
+        }
+
+        var search = new PaneSearch(posted.Enqueue, Fake, TimeSpan.Zero);
+        async Task StartAsync(string root)
+        {
+            gates.GetOrAdd(root, _ => new SemaphoreSlim(0));
+            search.Restart(root, "x", false, true);
+            await WaitAsync(() => started.ContainsKey(root), $"search {root} to start");
+        }
+
+        async Task FinishAsync(string root)
+        {
+            var before = posted.Count;
+            gates[root].Release();
+            await WaitAsync(() => posted.Count >= before + 2, $"search {root} to hand over");
+            while (posted.TryDequeue(out var action))
+                action();
+        }
+
+        string Shows() => $"{string.Join(",", search.Found.Select(f => f.Name))} {(search.IsSearching ? "searching" : search.Summary?.FoldersSearched.ToString() ?? "-")}";
+
+        // A arrives while B still runs, then B.
+        await StartAsync("A");
+        await StartAsync("B");
+        await FinishAsync("A");
+        Check(Shows() == " searching", $"A got through while B runs: {Shows()}");
+        await FinishAsync("B");
+        Check(Shows() == $"B {(int)'B'}", $"B is not shown alone: {Shows()}");
+
+        // D is done before C, which arrives last.
+        await StartAsync("C");
+        await StartAsync("D");
+        await FinishAsync("D");
+        await FinishAsync("C");
+        Check(Shows() == $"D {(int)'D'}", $"C came over D: {Shows()}");
+
+        // Switched off, or another folder, while E is handing over.
+        await StartAsync("E");
+        search.Stop();
+        await FinishAsync("E");
+        Check(!search.IsOn && search.Found.Count == 0 && search.Summary is null, $"E came after the search was switched off: {Shows()}");
+        await StartAsync("F");
+        search.Restart("G", "", false, true);
+        await FinishAsync("F");
+        Check(!search.IsOn && search.Found.Count == 0, $"F came after nothing was typed any more: {Shows()}");
+    }
+
+    /// <summary>A folder whose files hold where they are, so that the wrong one is told apart.</summary>
+    private static string Tree(Session app, string name, params string[] files)
+    {
+        var root = app.Folder(name);
+        foreach (var file in files)
+        {
+            var path = Path.Combine(root, file.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, file);
+        }
+
+        return root;
+    }
+
+    private static string StatusOf(GlassWindow window) => Find<TextBlock>(window, "StatusText").Text ?? "";
+
+    private static async Task SearchAsync(FolderPane pane, string text)
+    {
+        var box = Find<TextBox>(pane, "FilterBox");
+        await Input.ClickAsync(CenterOf(box));
+        box.Text = text;
+        await SettleAsync();
+    }
+
+    private static async Task SearchSubfolders(Session app)
+    {
+        var root = Tree(app, "search/Ho so", "hoadon.pdf", "ghichu.txt", "Khach A/2026/hoadon-03.pdf", "Khach A/2026/hopdong.docx",
+            "Khach B/hoadon-07.xlsx", "Khach B/hoadon-07.pdf", "Khach C/thu.txt");
+        var window = await app.OpenAsync(root, 60, 60, 980, 460);
+        var pane = window.Pane;
+
+        // The filter of the open folder reads *.pdf too, and then the button looks further down.
+        await SearchAsync(pane, "hoadon *.pdf");
+        await WaitAsync(() => Names(pane) is ["hoadon.pdf"], "the filter to read *.pdf in the open folder");
+        await Input.PressAsync(Key.F, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Names(pane).Count == 3 && StatusOf(window).Contains("found in", StringComparison.Ordinal), "the PDFs of the subfolders");
+        var rows = pane.VisibleItems.Select(i => $"{i.Within}|{i.Name}").Order(StringComparer.Ordinal).ToList();
+        var expected = new[] { "|hoadon.pdf", $"{Path.Combine("Khach A", "2026")}|hoadon-03.pdf", "Khach B|hoadon-07.pdf" };
+        Check(rows.SequenceEqual(expected.Order(StringComparer.Ordinal)), $"Found {string.Join(", ", rows)}.");
+        Check(Find<Button>(pane, "FolderHeader").IsVisible, "There is no Folder column.");
+        Check(Find<Button>(pane, "SubfoldersButton").Classes.Contains("on"), "The button does not show that it is on.");
+        var cell = pane.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("within") && t.Text == Path.Combine("Khach A", "2026"));
+        Check(cell is { IsEffectivelyVisible: true }, "The folder of a found file is not shown in its row.");
+        await app.ScreenshotAsync("search");
+
+        // Ctrl+Enter goes to where it is, with it selected; Back comes out again.
+        var deep = pane.VisibleItems.Single(i => i.Name == "hoadon-03.pdf");
+        List(pane).SelectedItem = deep;
+        await WaitAsync(() => StatusOf(window) == deep.FullPath, "the status to show the whole path of what is selected");
+        List(pane).ContainerFromItem(deep)?.Focus();
+        await Input.PressAsync(Key.Enter, Command);
+        await WaitAsync(() => DirectoryOf(pane) == Path.Combine(root, "Khach A", "2026") && Selected(pane) is ["hoadon-03.pdf"], "the folder it is in, with it selected");
+        Check(!Find<Button>(pane, "SubfoldersButton").Classes.Contains("on") && Find<TextBox>(pane, "FilterBox").Text is null or "", "The search went along into the other folder.");
+        Check(!Find<Button>(pane, "FolderHeader").IsVisible, "The Folder column stayed.");
+        await Input.PressAsync(Key.Left, KeyModifiers.Alt);
+        await WaitAsync(() => DirectoryOf(pane) == root, "Back to the folder searched");
+
+        // Switched off, the list is the folder again.
+        await SearchAsync(pane, "hoadon");
+        await ClickAsync(pane, "SubfoldersButton");
+        await WaitAsync(() => Names(pane).Count == 4, "four names with hoadon below");
+        await ClickAsync(pane, "SubfoldersButton");
+        await WaitAsync(() => Names(pane) is ["hoadon.pdf"], "only the open folder again");
+        Check(!Find<Button>(pane, "FolderHeader").IsVisible, "The Folder column stayed after switching off.");
+
+        // An opened folder of the results is gone into, and the search ends.
+        await SearchAsync(pane, "Khach");
+        await ClickAsync(pane, "SubfoldersButton");
+        await WaitAsync(() => Names(pane).Count == 3, "the three client folders");
+        await ClickRowAsync(pane, "Khach B", 2);
+        await WaitAsync(() => DirectoryOf(pane) == Path.Combine(root, "Khach B") && Names(pane) is ["hoadon-07.pdf", "hoadon-07.xlsx"], "the found folder to open");
+    }
+
+    private static async Task SearchSameNames(Session app)
+    {
+        var root = Tree(app, "same/Ho so", "hoadon.pdf", "Khach A/hoadon.pdf", "Khach B/hoadon.pdf");
+        var to = app.Folder("same/to");
+        var target = await app.OpenAsync(to, 620, 60);
+        var window = await app.OpenAsync(root, 60, 60, 540);
+        var pane = window.Pane;
+        string Content(params string[] parts) => File.ReadAllText(Path.Combine([root, .. parts]));
+        void Untouched(string when)
+        {
+            Check(Content("hoadon.pdf") == "hoadon.pdf" && Content("Khach A", "hoadon.pdf") == "Khach A/hoadon.pdf", $"{when}: another hoadon.pdf was touched.");
+        }
+
+        await SearchAsync(pane, "hoadon");
+        await ClickAsync(pane, "SubfoldersButton");
+        await WaitAsync(() => Names(pane).Count == 3, "the three of the same name");
+        FileEntryViewModel Of(string within) => pane.VisibleItems.Single(i => i.Within == within);
+        async Task ChooseAsync(params string[] within)
+        {
+            await WaitAsync(() => within.All(w => pane.VisibleItems.Any(i => i.Within == w)), "the found items");
+            List(pane).SelectedItems!.Clear();
+            foreach (var w in within)
+                List(pane).SelectedItems!.Add(Of(w));
+            List(pane).ContainerFromItem(Of(within[0]))?.Focus();
+            await SettleAsync();
+        }
+
+        // Renamed, and back.
+        await ChooseAsync("Khach B");
+        await Input.PressAsync(Key.F2);
+        await WaitAsync(() => window.OwnedWindows.Count == 1, "the rename box");
+        window.OwnedWindows[0].GetVisualDescendants().OfType<TextBox>().Single().Text = "hoadon-b.pdf";
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => File.Exists(Path.Combine(root, "Khach B", "hoadon-b.pdf")), "the rename");
+        Check(Content("Khach B", "hoadon-b.pdf") == "Khach B/hoadon.pdf", "Another file was renamed.");
+        Untouched("Renaming");
+        await WaitAsync(() => pane.VisibleItems.Any(i => i.Name == "hoadon-b.pdf"), "the search to find the new name");
+        await ChooseAsync("Khach B");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => File.Exists(Path.Combine(root, "Khach B", "hoadon.pdf")), "the rename to be undone");
+        Untouched("Undoing the rename");
+
+        // Two of the same name copied together both arrive.
+        await ChooseAsync("Khach A", "Khach B");
+        await Input.PressAsync(Key.C, Command);
+        await Task.Delay(300);
+        await Input.ClickAsync(CenterOf(List(target.Pane)));
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Directory.GetFiles(to).Length == 2, "both copies");
+        var copied = Directory.GetFiles(to).Select(File.ReadAllText).Order(StringComparer.Ordinal).ToList();
+        Check(copied.SequenceEqual(["Khach A/hoadon.pdf", "Khach B/hoadon.pdf"]), $"The copies hold {string.Join(", ", copied)}.");
+
+        // Deleted, and on Windows back from the bin; where somebody lives, their bin is left alone.
+        if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("CI") is null)
+            return;
+        await ChooseAsync("Khach B");
+        await Input.PressAsync(Key.Delete);
+        await WaitAsync(() => !File.Exists(Path.Combine(root, "Khach B", "hoadon.pdf")), "the delete");
+        Untouched("Deleting");
+        if (!OperatingSystem.IsWindows())
+            return;
+        await ChooseAsync("Khach A");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => File.Exists(Path.Combine(root, "Khach B", "hoadon.pdf")), "the file to come back from the bin");
+        Untouched("Undoing the delete");
+    }
+
+    private static async Task SearchStaysResponsive(Session app)
+    {
+        var root = app.Folder("big");
+        for (var i = 0; i < 2500; i++)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, $"k{i % 50}", $"d{i}")).FullName;
+            File.WriteAllText(Path.Combine(folder, $"drop-{i}.txt"), "");
+            File.WriteAllText(Path.Combine(folder, $"keep-{i}.txt"), "");
+        }
+
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await SearchAsync(pane, "no such name");
+        await ClickAsync(pane, "SubfoldersButton");
+
+        // The thread of the windows must stay free: a short wait is never much longer than asked.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var late = TimeSpan.Zero;
+        var searching = 0;
+        while (clock.ElapsedMilliseconds < 4000 && !StatusOf(window).Contains("found in", StringComparison.Ordinal))
+        {
+            var step = System.Diagnostics.Stopwatch.StartNew();
+            await Task.Delay(20);
+            late = TimeSpan.FromTicks(Math.Max(late.Ticks, (step.Elapsed - TimeSpan.FromMilliseconds(20)).Ticks));
+            if (StatusOf(window).StartsWith("Searching", StringComparison.Ordinal))
+                searching++;
+        }
+
+        Check(StatusOf(window).Contains("0 found in", StringComparison.Ordinal), $"The search did not end well: {StatusOf(window)}");
+        Check(late < TimeSpan.FromMilliseconds(250), $"The window was held up for {late.TotalMilliseconds:F0} ms during the search.");
+        Console.WriteLine($"       {searching} checks while searching, held up at most {late.TotalMilliseconds:F0} ms");
+
+        // Changed while it runs: only the new one's results show.
+        await SearchAsync(pane, "drop");
+        await Task.Delay(300);
+        Find<TextBox>(pane, "FilterBox").Text = "keep-7";
+        await WaitAsync(() => StatusOf(window).Contains("found in", StringComparison.Ordinal) && Names(pane).Count > 0, "the second search", 15000);
+        await Task.Delay(500);
+        Check(Names(pane).All(n => n.StartsWith("keep-7", StringComparison.Ordinal)), $"The first search leaked in: {Names(pane).FirstOrDefault(n => !n.StartsWith("keep-7", StringComparison.Ordinal))}");
+        Check(Names(pane).Count == 1 + 10 + 100, $"Found {Names(pane).Count} instead of the 111 names with keep-7.");
     }
 }

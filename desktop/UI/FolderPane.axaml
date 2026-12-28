@@ -62,6 +62,7 @@
           </Border>
         </StackPanel>
         <StackPanel Name="PaneTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="1" Margin="4,0,0,0"/>
+        <Panel Name="SubfoldersSlot" DockPanel.Dock="Right" Classes="medium"/>
         <TextBox Name="FilterBox" Classes="field medium" DockPanel.Dock="Right" Width="110" Margin="4,0,0,0" PlaceholderText="{ui:Tr 'Filter'}" AutomationProperties.Name="{ui:Tr 'Filter'}"/>
         <Panel>
           <TextBox Name="AddressBox" Classes="field" MinWidth="0" PlaceholderText="{ui:Tr 'Folder path'}" AutomationProperties.Name="{ui:Tr 'Folder path'}"/>
@@ -96,6 +97,7 @@
           <Button Name="SizeHeader" Classes="header" DockPanel.Dock="Right" Width="85" Content="{ui:Tr 'Size'}" Tag="{x:Static ui:FolderPane.BySize}" HorizontalContentAlignment="Right"/>
           <Button Classes="header wide" DockPanel.Dock="Right" Width="105" Content="{ui:Tr 'Type'}" Tag="{x:Static ui:FolderPane.ByType}"/>
           <Button Classes="header medium" DockPanel.Dock="Right" Width="130" Content="{ui:Tr 'Date modified'}" Tag="{x:Static ui:FolderPane.ByDate}"/>
+          <Button Name="FolderHeader" Classes="header" DockPanel.Dock="Right" Width="150" Content="{ui:Tr 'Folder'}" Tag="{x:Static ui:FolderPane.ByFolder}" IsVisible="False"/>
           <Button Name="NameHeader" Classes="header" Margin="22,0,0,0" Content="{ui:Tr 'Name'}" Tag="{x:Static ui:FolderPane.ByName}"/>
         </DockPanel>
       </Border>
@@ -109,6 +111,7 @@
                 <TextBlock Classes="subtle" DockPanel.Dock="Right" Width="85" Padding="0,0,4,0" Text="{Binding FormattedSize}" TextAlignment="Right" VerticalAlignment="Center"/>
                 <TextBlock Classes="subtle wide" DockPanel.Dock="Right" Width="105" Padding="4,0" Text="{Binding TypeLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 <TextBlock Classes="subtle medium date" DockPanel.Dock="Right" Width="130" Padding="4,0" Text="{Binding FormattedDate}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                <TextBlock Classes="subtle within" DockPanel.Dock="Right" Width="150" Padding="4,0" Text="{Binding Within}" IsVisible="{Binding IsFound}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="{DynamicResource BaseFontSize}" FontFamily="{DynamicResource NameFont}"/>
               </DockPanel>
             </DataTemplate>
@@ -126,6 +129,7 @@
               <StackPanel Spacing="4" Background="Transparent" Opacity="{Binding Opacity}">
                 <Image Source="{Binding Icon}" Width="72" Height="72"/>
                 <TextBlock Classes="name" Text="{Binding Name}" FontSize="{DynamicResource SmallFontSize}" FontFamily="{DynamicResource NameFont}" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Classes="subtle within" Text="{Binding Within}" IsVisible="{Binding HasWithin}" FontSize="{DynamicResource SmallFontSize}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>

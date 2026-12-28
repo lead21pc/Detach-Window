@@ -42,7 +42,9 @@ public static class ShellFileOperation
         try
         {
             var flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
-            if (!move && sources.Any(s => PathResolver.Comparer.Equals(Path.GetDirectoryName(s), target.TrimEnd('\\'))))
+            // Into its own folder, or several of the same name, as a search finds them in different folders: none may replace another.
+            if ((!move && sources.Any(s => PathResolver.Comparer.Equals(Path.GetDirectoryName(s), target.TrimEnd('\\')))) ||
+                sources.GroupBy(s => Path.GetFileName(Path.TrimEndingDirectorySeparator(s)), PathResolver.Comparer).Any(g => g.Count() > 1))
                 flags |= FOF_RENAMEONCOLLISION;
             operation.SetOperationFlags(flags);
             if (owner != IntPtr.Zero)

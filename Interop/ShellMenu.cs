@@ -1,3 +1,4 @@
+using FoldCall.Core;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using static FoldCall.Core.Texts;
@@ -285,6 +286,15 @@ public static class ShellMenu
             var children = new IntPtr[paths.Count];
             for (var i = 0; i < paths.Count; i++)
             {
+                // Each item is named by its last part inside the folder: one from elsewhere would name another item there.
+                if (!PathResolver.IsThisPc(folder) &&
+                    !PathResolver.Comparer.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(paths[i])), Path.TrimEndingDirectorySeparator(folder)))
+                {
+                    Marshal.ReleaseComObject(parent);
+                    error = Tr("'{0}' is not in the folder that Windows was asked about.", Path.GetFileName(paths[i]));
+                    return null;
+                }
+
                 if (SHParseDisplayName(paths[i], IntPtr.Zero, out var pidl, 0, out _) < 0)
                 {
                     Marshal.ReleaseComObject(parent);

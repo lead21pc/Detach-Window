@@ -11,7 +11,10 @@ public enum SortField
     Name,
     ModifiedUtc,
     Type,
-    Size
+    Size,
+
+    /// <summary>The folder a search found it in.</summary>
+    Folder
 }
 
 /// <summary>What shows through the window background.</summary>
@@ -108,4 +111,6 @@ public sealed record FileEntry(
     string TypeLabel,
     string Extension,
     bool IsHidden = false,
-    string? Note = null);
+    string? Note = null,
+    // Found by a search: the folder it is in, from the one searched; empty right in that one.
+    string? Within = null);

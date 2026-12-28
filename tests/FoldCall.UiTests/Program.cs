@@ -28,6 +28,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies),
     ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
     ("Alt+Enter shows the properties of Windows", PropertiesOpen),
+    ("Windows is asked about the folder a found item is in, and only of one folder", PropertiesOfFoundItems),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
@@ -495,6 +496,42 @@ static void PropertiesOpen(AppSession app)
             string.Join(" | ", Native.TopLevelWindows(_ => true, app.ProcessId).Select(h => $"'{Native.Title(h)}'")));
     Native.CloseWindow(sheet);
     Wait.Until(() => Native.TopLevelWindows(_ => true, app.ProcessId).All(h => h != sheet), "the properties to close");
+}
+
+static void PropertiesOfFoundItems(AppSession app)
+{
+    var root = app.Folder("found");
+    foreach (var (folder, name) in new[] { ("Khach A", "deep-report.txt"), ("Khach B", "other-report.txt") })
+    {
+        Directory.CreateDirectory(Path.Combine(root, folder));
+        File.WriteAllText(Path.Combine(root, folder, name), name);
+    }
+
+    var window = app.OpenFolder(root);
+    var filter = window.Find("FilterBox");
+    filter.SetFocus();
+    ((ValuePattern)filter.GetCurrentPattern(ValuePattern.Pattern)).SetValue("report");
+    window.Click("SubfoldersButton");
+    Wait.For(() => window.ItemNames.Count, n => n == 2, "the two found files", describe: () => $"Status: '{window.Status}', items: {string.Join(", ", window.ItemNames)}");
+
+    // One of them: Windows gets its own folder, not the one open.
+    window.Select("deep-report.txt");
+    window.Press(Native.VK_MENU, Native.VK_RETURN);
+    var sheet = Wait.For(
+        () => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h).StartsWith("deep-report", StringComparison.Ordinal) && Native.Title(h).EndsWith("Properties", StringComparison.Ordinal)),
+        h => h != IntPtr.Zero, "the properties of the found file", timeoutMs: 15000,
+        describe: () => $"Status: '{window.Status}', error: '{window.ErrorBarText}', windows of the app: " +
+            string.Join(" | ", Native.TopLevelWindows(_ => true, app.ProcessId).Select(h => $"'{Native.Title(h)}'")));
+    Native.CloseWindow(sheet);
+    Wait.Until(() => Native.TopLevelWindows(_ => true, app.ProcessId).All(h => h != sheet), "the properties to close");
+    Check(window.ErrorBarText.Length == 0, $"Unexpected error: {window.ErrorBarText}");
+
+    // Two folders: told, rather than asked about the wrong one.
+    window.Select("deep-report.txt", "other-report.txt");
+    window.Press(Native.VK_MENU, Native.VK_RETURN);
+    Wait.For(() => window.ErrorBarText, t => t.Contains("one folder", StringComparison.Ordinal), "the answer that Windows takes one folder",
+        describe: () => $"error: '{window.ErrorBarText}'");
+    Check(!Native.TopLevelWindows(_ => true, app.ProcessId).Any(h => Native.Title(h).EndsWith("Properties", StringComparison.Ordinal)), "Properties opened for items of two folders.");
 }
 
 static void CopyAsksAboutTakenName(AppSession app)

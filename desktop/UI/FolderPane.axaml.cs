@@ -24,6 +24,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     public const SortField ByDate = SortField.ModifiedUtc;
     public const SortField ByType = SortField.Type;
     public const SortField BySize = SortField.Size;
+    public const SortField ByFolder = SortField.Folder;
 
     private const double DragThreshold = 5;
 
@@ -41,6 +42,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details and icons"), Icons.Details);
     private readonly Button _detachButton = Icons.Button("DetachPaneButton", Tr("Detach: this folder returns to its place"), Icons.Detach);
     private readonly Button _closeButton = Icons.Button("ClosePaneButton", Tr("Close this folder"), Icons.Close);
+    private readonly Button _subfoldersButton = Icons.Button("SubfoldersButton", Tr("Search subfolders too"), Icons.Subfolders);
+    private readonly PaneSearch _search = new(action => Dispatcher.UIThread.Post(action));
+
+    /// <summary>The button is on: what is typed in the filter is looked for in the subfolders as well.</summary>
+    private bool _subfolders;
 
     private GlassWindow? _window;
     private int? _slot;
@@ -90,7 +96,18 @@ public sealed partial class FolderPane : UserControl, IDisposable
         SuggestionList.KeyDown += OnSuggestionKeyDown;
         SuggestionList.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((path, _) => new TextBlock { Text = PathResolver.NameOf(path ?? "") });
         AddHandler(PointerPressedEvent, OnMouseSideButton, RoutingStrategies.Tunnel);
-        FilterBox.TextChanged += (_, _) => ApplyFilterAndSort();
+        FilterBox.TextChanged += (_, _) =>
+        {
+            if (_subfolders)
+                RestartSearch();
+            else
+                ApplyFilterAndSort();
+        };
+        _search.Changed += () =>
+        {
+            if (!_disposed)
+                ApplyFilterAndSort();
+        };
         CloseErrorButton.Click += (_, _) => ErrorBar.IsVisible = false;
         // Before the list, which takes Left, Right and Enter for itself even with Alt held.
         AddHandler(KeyDownEvent, OnPaneKeyDown, RoutingStrategies.Tunnel);
@@ -122,6 +139,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _closeButton.Click += (_, _) => _host.ClosePane(WindowId);
         NavTools.Children.AddRange([_backButton, _forwardButton, _upButton]);
         PaneTools.Children.AddRange([_viewButton, _detachButton, _closeButton]);
+        _subfoldersButton.Click += (_, _) => ToggleSubfolders();
+        SubfoldersSlot.Children.Add(_subfoldersButton);
     }
 
     private void SetUpList(ListBox list)
@@ -461,7 +480,16 @@ public sealed partial class FolderPane : UserControl, IDisposable
             _ = LoadAsync(preserveFilter: true, keepOperationStatus: true);
     }
 
-    private Task RefreshAsync() => LoadAsync(preserveFilter: true);
+    /// <summary>
+    /// F5, and after FoldCall itself changed files. A search is made again too, because only the open folder is watched:
+    /// a change that another program makes in a subfolder shows after this.
+    /// </summary>
+    private async Task RefreshAsync()
+    {
+        await LoadAsync(preserveFilter: true);
+        if (_search.IsOn)
+            RestartSearch();
+    }
 
     private async Task LoadAsync(bool preserveFilter, bool keepOperationStatus = false)
     {
@@ -479,7 +507,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!preserveFilter || !AddressBox.IsKeyboardFocusWithin)
             ShowAddress();
         if (!preserveFilter)
+        {
+            // Another folder: the search was of the one before.
+            _subfolders = false;
+            _search.Stop();
             FilterBox.Text = string.Empty;
+        }
+
+        UpdateSubfoldersButton();
         UpdateNavButtons();
 
         try
@@ -519,21 +554,82 @@ public sealed partial class FolderPane : UserControl, IDisposable
         }
     }
 
-    public void ApplyFilterAndSort() => ApplyFilterAndSort(keepOperationStatus: false);
+    /// <summary>Hidden items are shown or not, now.</summary>
+    public void OnShowHiddenChanged()
+    {
+        if (_search.IsOn)
+            RestartSearch();
+        else
+            ApplyFilterAndSort();
+    }
+
+    private void ApplyFilterAndSort() => ApplyFilterAndSort(keepOperationStatus: false);
 
     private void ApplyFilterAndSort(bool keepOperationStatus)
     {
+        // What a search found already matches; the filter is for the open folder.
+        var found = _search.IsOn;
         var sorted = FileOperationService.FilterAndSort(
-            _allEntries, FilterBox.Text, _state.SortField, _state.SortAscending, _coordinator.ShowHiddenFiles);
+            found ? _search.Found : _allEntries, found ? null : FilterBox.Text, _state.SortField, _state.SortAscending, _coordinator.ShowHiddenFiles);
+        FolderHeader.IsVisible = found;
         UpdateVisibleItems(sorted);
         if (_visibleItems.Count > 0)
             EmptyText.IsVisible = false;
+        else if (found)
+            ShowEmptyText(_search.IsSearching ? Tr("Searching...") : Tr("No matching items."));
         else
             ShowEmptyText(string.IsNullOrWhiteSpace(FilterBox.Text) ? Tr("This folder is empty.") : Tr("No matching items."));
 
         if (!(keepOperationStatus && _statusShowsOperation))
             ReportSelection();
         ReloadIcons();
+    }
+
+    // Search in the subfolders
+
+    private void ToggleSubfolders()
+    {
+        if (InThisPc())
+            return;
+        _subfolders = !_subfolders;
+        UpdateSubfoldersButton();
+        if (_subfolders || _search.IsOn)
+            RestartSearch();
+    }
+
+    private void RestartSearch() => _search.Restart(_state.Directory, FilterBox.Text, _coordinator.ShowHiddenFiles, _subfolders);
+
+    private void UpdateSubfoldersButton()
+    {
+        _subfoldersButton.Classes.Set("on", _subfolders);
+        _subfoldersButton.IsEnabled = !InThisPc();
+        ToolTip.SetTip(_subfoldersButton, InThisPc()
+            ? Tr("Open a folder to search in it and its subfolders.")
+            : _subfolders ? Tr("Searching subfolders too: click to search only this folder") : Tr("Search subfolders too"));
+    }
+
+    /// <summary>What the search has found so far, or how it went.</summary>
+    private string SearchStatus()
+    {
+        var count = _search.Found.Count;
+        if (_search.Summary is not { } summary)
+            return Tr("Searching... {0} found", count);
+
+        var text = summary.Truncated
+            ? Tr("Stopped at {0} results; type more to narrow it down.", count)
+            : Tr("{0} found in {1} folders", count, summary.FoldersSearched);
+        if (summary.Unreadable > 0)
+            text += " " + Tr("{0} folders could not be read, such as {1}.", summary.Unreadable, summary.FirstUnreadable ?? "");
+        return text;
+    }
+
+    /// <summary>Goes to the folder that a found item is in, with the item selected.</summary>
+    private async Task LocateAsync()
+    {
+        if (Selected is not [{ IsFound: true } found] || Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(found.FullPath)) is not { } folder)
+            return;
+        await NavigateAsync(folder, HistoryStep.New);
+        Select(found.FullPath);
     }
 
     private void ShowEmptyText(string text)
@@ -719,7 +815,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
     /// <summary>The keys of the table in the settings (<see cref="KeyTable"/>), and Alt with a number.</summary>
     private void OnPaneKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Source is TextBox || KeyBox.ShortcutOf(e) is not { } key)
+        if (e.Handled || KeyBox.ShortcutOf(e) is not { } key)
+            return;
+        // Typing goes into the box; only searching the subfolders may be switched from the filter.
+        if (e.Source is TextBox box && !(box == FilterBox && _host.Keys.ActionAt(key) == KeyTable.Subfolders))
             return;
         if (SendToPaneKey(key))
         {
@@ -746,6 +845,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
                 FilterBox.Focus();
                 FilterBox.SelectAll();
             }),
+            KeyTable.Subfolders => Now(ToggleSubfolders),
+            KeyTable.Locate => LocateAsync,
             KeyTable.Back => Now(GoBack),
             KeyTable.Forward => Now(GoForward),
             KeyTable.Up => Now(GoUp),
@@ -802,8 +903,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
 
         var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (MenuFolder(paths) is not { } folder)
+            return;
         Action? rename = paths.Count == 1 ? () => Run(RenameSelectedAsync) : null;
-        if (!ShellMenu.Show(_window.Handle, paths, _state.Directory, _menuPoint.X, _menuPoint.Y, extended, rename, out var error) || error is not null)
+        if (!ShellMenu.Show(_window.Handle, paths, folder, _menuPoint.X, _menuPoint.Y, extended, rename, out var error) || error is not null)
             ReportError(error ?? Tr("Windows has no menu for this."));
     }
 
@@ -812,11 +915,28 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!OperatingSystem.IsWindows() || _window is null)
             return Task.CompletedTask;
         var paths = Selected.Select(vm => vm.FullPath).ToList();
-        if (ShellMenu.Properties(_window.Handle, paths, _state.Directory, out var error))
+        if (MenuFolder(paths) is not { } folder)
+            return Task.CompletedTask;
+        if (ShellMenu.Properties(_window.Handle, paths, folder, out var error))
             ReportStatus(Tr("Properties of {0}.", (paths.Count == 1 ? PathResolver.NameOf(paths[0]) : paths.Count == 0 ? PathResolver.NameOf(_state.Directory) : UndoHistory.Items(paths.Count))));
         else
             ReportError(error ?? Tr("Windows cannot show the properties."));
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The folder that Windows is asked about: the one the items are in. Found items can be in several, and Windows' menu
+    /// takes the items of one folder only, so it is refused rather than given the wrong one.
+    /// </summary>
+    private string? MenuFolder(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0 || InThisPc())
+            return _state.Directory;
+        var folders = paths.Select(p => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(p)) ?? p).Distinct(PathResolver.Comparer).ToList();
+        if (folders is [var folder])
+            return folder;
+        ReportError(Tr("Windows' menu works on items of one folder. Select items that are in the same folder."));
+        return null;
     }
 
     private MenuFlyout BuildMenu()
@@ -844,6 +964,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
             });
         }
 
+        if (selected is [{ IsFound: true }])
+            Add(Tr("Open the folder it is in"), $"{command}+Enter", LocateAsync);
         Add(Tr("Open in {0}", manager), null, ShowInFileManagerAsync);
         menu.Items.Add(new Separator());
         if (selected.Count > 0)
@@ -1150,7 +1272,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private void ReportSelection()
     {
         var selected = ActiveList.SelectedItems!.Count;
-        SetStatus(Tr("{0} item(s)", _visibleItems.Count) + (selected > 0 ? Tr(" | {0} selected", selected) : ""), isOperation: false);
+        if (_search.IsOn)
+            SetStatus(Selected is [var one] ? one.FullPath : SearchStatus() + (selected > 0 ? Tr(" | {0} selected", selected) : ""), isOperation: false);
+        else
+            SetStatus(Tr("{0} item(s)", _visibleItems.Count) + (selected > 0 ? Tr(" | {0} selected", selected) : ""), isOperation: false);
     }
 
     private void ReportStatus(string message) => SetStatus(message, isOperation: true);
