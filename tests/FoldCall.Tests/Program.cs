@@ -70,7 +70,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Search stops soon after a cancel and hands nothing over after it", Sync(TestFolderSearchCancels)),
     ("A rename refused because the item is in use names the programs that hold it, also on Ctrl+Z", TestRenameNamesUsersAsync),
     ("ItemUsers finds who holds a file and who stands in a folder, and nothing once they let go", Sync(TestItemUsers)),
-    ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync)
+    ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync),
+    ("The status adds up the size of the chosen files and names the folders it leaves out", Sync(TestSelectionSize)),
+    ("Comparing two folders finds what one side lacks and what differs in size or date, and never calls two files the same", Sync(TestFolderComparison)),
+    ("A preset's Open and Save dialogs go to the chosen folder, which is saved, and else to its first", Sync(TestDialogFolder))
 };
 
 var passed = 0;
@@ -2249,6 +2252,93 @@ static void TestItemUsers() => WithTempDirectory(root =>
 
     var after = ItemUsers.Find(folder, ItemUsers.DefaultBudget);
     AssertTrue(!after.Any(u => u.ProcessId == Environment.ProcessId || u.ProcessId == standing.Id), $"Nothing once they let go: {Describe(after)}");
+});
+
+static FileEntry Listed(string name, long size = 0, bool folder = false, DateTime? modified = null) =>
+    new(Path.Combine(@"C:\Here", name), name, folder, size, modified ?? new DateTime(2026, 3, 1, 8, 0, 0, DateTimeKind.Utc), "", Path.GetExtension(name));
+
+static void TestSelectionSize()
+{
+    const long mb = 1024 * 1024;
+    // Written as the user's own numbers are, as in the Size column.
+    var ten = FileOperationService.FormatSize(10 * mb);
+    AssertTrue(ten is "10.0 MB" or "10,0 MB", "Ten megabytes: " + ten);
+    AssertEqual("", FileOperationService.DescribeSelection([]), "Nothing chosen");
+    AssertEqual($" | 2 selected, {ten}", FileOperationService.DescribeSelection([Listed("A.pdf", 4 * mb), Listed("B.pdf", 6 * mb)]), "Two files");
+    AssertEqual($" | 3 selected, {ten} in 2 file(s); folders not counted",
+        FileOperationService.DescribeSelection([Listed("A.pdf", 4 * mb), Listed("Scans", folder: true), Listed("B.pdf", 6 * mb)]), "Files and a folder");
+    AssertEqual(" | 1 selected", FileOperationService.DescribeSelection([Listed("Scans", folder: true)]), "Only a folder");
+    AssertEqual(" | 1 selected, 0 B", FileOperationService.DescribeSelection([Listed("empty.txt")]), "An empty file");
+}
+
+static void TestFolderComparison()
+{
+    var day = new DateTime(2026, 3, 1, 8, 0, 0, DateTimeKind.Utc);
+    var approved = new[]
+    {
+        Listed("01.pdf", 100, modified: day), Listed("02.pdf", 200, modified: day), Listed("03.pdf", 300, modified: day),
+        Listed("04.pdf", 400, modified: day), Listed("05.pdf", 500, modified: day), Listed("Scans", folder: true, modified: day),
+        Listed("notes", 7, modified: day)
+    };
+    var toSend = new[]
+    {
+        // The same file on a FAT stick: its time is rounded to two seconds, and on Windows its name may be in capitals.
+        Listed(OperatingSystem.IsWindows() ? "01.PDF" : "01.pdf", 100, modified: day.AddSeconds(1)),
+        Listed("03.pdf", 300, modified: day),
+        Listed("04.pdf", 401, modified: day),
+        Listed("05.pdf", 500, modified: day.AddMinutes(5)),
+        // A folder's size and date say nothing about what is in it.
+        Listed("Scans", 99, folder: true, modified: day.AddDays(3)),
+        Listed("notes", folder: true, modified: day),
+        Listed("extra.pdf", 9, modified: day)
+    };
+
+    var result = FolderComparison.Of(approved, toSend);
+    AssertEqual("02.pdf", string.Join(",", result.OnlyHere.Select(e => e.Name)), "Only on the left");
+    AssertEqual("extra.pdf", string.Join(",", result.OnlyThere.Select(e => e.Name)), "Only on the right");
+    AssertEqual("04.pdf,05.pdf,notes", string.Join(",", result.Different.Select(e => e.Name)), "Another size, another date, a file against a folder");
+    AssertEqual(3, result.Alike, "Alike in name, size and date");
+
+    var text = result.Describe(2, "To send");
+    AssertTrue(text.Contains("pane 2 (To send): 1 only here, 1 only there, 3 with another size or date, 3 with the same name, size and date", StringComparison.Ordinal), text);
+    AssertTrue(text.Contains("Not alike: 04.pdf, 05.pdf, notes.", StringComparison.Ordinal), text);
+    AssertTrue(!text.Contains("identical", StringComparison.OrdinalIgnoreCase) && !text.Contains(" same file", StringComparison.OrdinalIgnoreCase), "Never says two files are the same: " + text);
+
+    var many = FolderComparison.Of(Enumerable.Range(1, 5).Select(i => Listed($"{i}.txt", i)), Enumerable.Range(1, 5).Select(i => Listed($"{i}.txt", i + 1)));
+    AssertTrue(many.Describe(2, "B").Contains("Not alike: 1.txt, 2.txt, 3.txt, +2.", StringComparison.Ordinal), "Only three names are given: " + many.Describe(2, "B"));
+
+    var same = FolderComparison.Of([Listed("a.txt", 1)], [Listed("a.txt", 1)]);
+    AssertTrue(!same.Describe(2, "B").Contains("selected", StringComparison.Ordinal), "Nothing to select is not said to be selected: " + same.Describe(2, "B"));
+}
+
+static void TestDialogFolder() => WithTempDirectory(root =>
+{
+    var (source, editing, export) = (Path.Combine(root, "Report", "Source"), Path.Combine(root, "Report", "Editing"), Path.Combine(root, "Report", "Export"));
+    var preset = new Preset { Name = "Report", Items = [new PresetItem { Directories = [source, editing, export] }] };
+    AssertEqual(source, preset.DialogTarget(), "Without a choice, the first folder");
+    if (OperatingSystem.IsWindows())
+    {
+        // Windows does not tell capitals from small letters in a path.
+        preset.DialogFolder = export.ToLowerInvariant();
+        AssertEqual(export.ToLowerInvariant(), preset.DialogTarget(), "The chosen folder, in any case");
+    }
+
+    preset.DialogFolder = export;
+    AssertEqual(export, preset.DialogTarget(), "The chosen folder");
+
+    var path = Path.Combine(root, "state.json");
+    var state = new WorkspacePersistedState { Presets = [preset] };
+    WorkspaceStorage.Save(state, path);
+    var json = File.ReadAllText(path);
+    AssertTrue(json.Contains("\"DialogFolder\"", StringComparison.Ordinal) && !json.Contains("DialogTarget", StringComparison.Ordinal), "Only the choice is saved: " + json);
+    var loaded = WorkspaceStorage.Load(path).Presets.Single();
+    AssertEqual(export, loaded.DialogTarget(), "The choice survives a restart");
+
+    loaded.Items = [new PresetItem { Directories = [source, editing] }];
+    AssertEqual(source, loaded.DialogTarget(), "A folder the preset no longer has gives the first again");
+
+    File.WriteAllText(path, json.Replace("\"DialogFolder\"", "\"Unused\"", StringComparison.Ordinal));
+    AssertEqual(source, WorkspaceStorage.Load(path).Presets.Single().DialogTarget(), "A preset saved before 0.6 goes to its first folder");
 });
 
 sealed class TestShell(string bin) : IFileShell

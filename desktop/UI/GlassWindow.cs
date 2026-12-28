@@ -118,7 +118,12 @@ public abstract class GlassWindow : Window
         set => _body.Content = value;
     }
 
-    public void SetStatus(string message) => _status.Text = message;
+    public void SetStatus(string message)
+    {
+        _status.Text = message;
+        // A long line is cut at the edge; all of it shows under the mouse.
+        ToolTip.SetTip(_status, message.Length > 0 ? message : null);
+    }
 
     public void ShowSettings() => _settingsFlyout.ShowAt(_tools.Children.First(t => t.Name == "SettingsButton"));
 

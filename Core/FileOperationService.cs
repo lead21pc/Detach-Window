@@ -481,12 +481,27 @@ public static class FileOperationService
         return string.Join(Environment.NewLine, lines);
     }
 
-    public static string FormatSize(FileEntry entry)
-    {
-        if (entry.IsDirectory)
-            return string.Empty;
+    public static string FormatSize(FileEntry entry) => entry.IsDirectory ? string.Empty : FormatSize(entry.SizeBytes);
 
-        var bytes = entry.SizeBytes;
+    /// <summary>
+    /// What the status line adds for the chosen items: how many, and how much their files hold together. The size of a
+    /// folder is not known without going through it, so chosen folders are named apart and left out of the total.
+    /// </summary>
+    public static string DescribeSelection(IReadOnlyCollection<FileEntry> selected)
+    {
+        if (selected.Count == 0)
+            return string.Empty;
+        var files = selected.Where(e => !e.IsDirectory).ToList();
+        if (files.Count == 0)
+            return Tr(" | {0} selected", selected.Count);
+        var total = FormatSize(files.Sum(e => e.SizeBytes));
+        return files.Count == selected.Count
+            ? Tr(" | {0} selected, {1}", selected.Count, total)
+            : Tr(" | {0} selected, {1} in {2} file(s); folders not counted", selected.Count, total, files.Count);
+    }
+
+    public static string FormatSize(long bytes)
+    {
         if (bytes < 1024)
             return $"{bytes} B";
         if (bytes < 1024 * 1024)

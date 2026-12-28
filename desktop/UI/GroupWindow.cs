@@ -14,6 +14,13 @@ public sealed class GroupWindow : GlassWindow
 
     private readonly Panel _panes = new() { Name = "Panes" };
     private string _shownShape = "";
+    private List<Guid> _shownMembers = new();
+
+    /// <summary>
+    /// The pane that fills the window for a while. Only the view changes: the shape of the group, its sizes and every
+    /// other pane stay as they are, and a change of the group shows all panes again.
+    /// </summary>
+    private Guid? _zoomed;
 
     public GroupWindow(Guid groupId, WorkspaceCoordinator coordinator, WindowHost host) : base(groupId, coordinator, host)
     {
@@ -35,7 +42,9 @@ public sealed class GroupWindow : GlassWindow
     private static IEnumerable<FolderPane> PanesIn(Panel panel) =>
         panel.Children.SelectMany(child => child is FolderPane pane ? [pane] : child is Panel inner ? PanesIn(inner) : []);
 
-    public bool Shows(FolderGroupState group) => _shownShape == group.Shape.ToString() && Panes.Select(p => p.WindowId).SequenceEqual(group.MemberIds);
+    public bool Shows(FolderGroupState group) => _shownShape == group.Shape.ToString() && _shownMembers.SequenceEqual(group.MemberIds);
+
+    public Guid? Zoomed => _zoomed;
 
     /// <summary>Gives every pane up, so the windows that take over can show them.</summary>
     public void ReleasePanes()
@@ -45,7 +54,23 @@ public sealed class GroupWindow : GlassWindow
         _panes.Children.Clear();
     }
 
+    /// <summary>Shows the group as it is now, with all its panes.</summary>
     public void Rebuild()
+    {
+        _zoomed = null;
+        ShowPanes();
+    }
+
+    /// <summary>Lets this pane fill the window, or, when it does already, shows all panes again.</summary>
+    public void Zoom(Guid windowId)
+    {
+        if (Coordinator.FindGroup(Id) is not { } group || !group.MemberIds.Contains(windowId))
+            return;
+        _zoomed = _zoomed == windowId ? null : windowId;
+        ShowPanes();
+    }
+
+    private void ShowPanes()
     {
         if (Coordinator.FindGroup(Id) is not { } group)
             return;
@@ -53,8 +78,18 @@ public sealed class GroupWindow : GlassWindow
         UpdateTitle();
         ReleasePanes();
         var next = 0;
-        _panes.Children.Add(Build(group.Shape));
         _shownShape = group.Shape.ToString();
+        _shownMembers = group.MemberIds.ToList();
+        if (_zoomed is { } zoomed)
+        {
+            // The others keep their number and go on watching their folders; they are only not on screen.
+            for (var i = 0; i < group.MemberIds.Count; i++)
+                Host.PaneFor(group.MemberIds[i]).SetHost(this, slot: i + 1, zoomed: group.MemberIds[i] == zoomed ? group.MemberIds.Count : null);
+            _panes.Children.Add(Host.PaneFor(zoomed));
+            return;
+        }
+
+        _panes.Children.Add(Build(group.Shape));
 
         Control Build(PaneLayout part)
         {

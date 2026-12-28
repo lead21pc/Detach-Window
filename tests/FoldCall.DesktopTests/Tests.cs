@@ -63,7 +63,10 @@ internal static class Tests
         ("Only the latest search reaches the list, whatever arrives late", SearchRounds),
         ("Searching the subfolders finds names deep down, shows their folder and goes there", SearchSubfolders),
         ("Found items of the same name are renamed, deleted and copied as the ones chosen", SearchSameNames),
-        ("The pane keeps working during a long search, and a new search shows only its own results", SearchStaysResponsive)
+        ("The pane keeps working during a long search, and a new search shows only its own results", SearchStaysResponsive),
+        ("The status adds up the size of the chosen files and leaves the folders out", SelectionSize),
+        ("Comparing two panes selects what each lacks, and Alt with Shift copies it over", ComparePanes),
+        ("F11 lets one pane fill the window and shows all again, with the shape and the others as they were", ZoomPane)
     ];
 
     private static void Check(bool condition, string message)
@@ -929,6 +932,17 @@ internal static class Tests
         await WaitAsync(() => app.Group is { IsVisible: true } g && g.WindowState != WindowState.Minimized && !app.Folders.Any(), "the preset to show its folders");
         panel = await OpenSettingsAsync(app.Group!);
         await app.ScreenshotAsync("settings-preset");
+        if (app.Host.SupportsFileDialogs)
+        {
+            // Which folder an Open or Save dialog goes to on the preset's key; the first one until the user chooses.
+            var target = Find<ComboBox>(panel, "DialogFolderBox");
+            Check(target.SelectedItem as string == app.Host.Presets[0].Directories.First() && app.Host.Presets[0].DialogFolder is null, $"The dialog goes to {target.SelectedItem}.");
+            target.SelectedIndex = 1;
+            await WaitAsync(() => app.Host.Presets[0].DialogTarget() == app.Host.Presets[0].Directories.ElementAt(1), "the dialog to go to the second folder");
+            target.SelectedIndex = 0;
+            await WaitAsync(() => app.Host.Presets[0].DialogFolder is null, "the first folder to be the default again");
+        }
+
         await Input.ClickAsync(CenterOf(Find<Button>(panel, "DeletePresetButton")));
         await WaitAsync(() => app.Host.Presets.Count == 0, "the preset to be deleted");
         await Input.ClickAsync(CenterOf(Find<CheckBox>(panel, "ShowRecordButton")));
@@ -1475,6 +1489,86 @@ internal static class Tests
         await Input.PressAsync(Key.Z, Command);
         await WaitAsync(() => File.Exists(Path.Combine(root, "Khach B", "hoadon.pdf")), "the file to come back from the bin");
         Untouched("Undoing the delete");
+    }
+
+    private static async Task SelectionSize(Session app)
+    {
+        var dir = app.Folder("size");
+        File.WriteAllBytes(Path.Combine(dir, "A.pdf"), new byte[4096]);
+        File.WriteAllBytes(Path.Combine(dir, "B.pdf"), new byte[6144]);
+        Directory.CreateDirectory(Path.Combine(dir, "Scans"));
+        var window = await app.OpenAsync(dir, 60, 60);
+        var ten = FileOperationService.FormatSize(10240);
+
+        await ClickRowAsync(window.Pane, "A.pdf");
+        await Input.PressAsync(Key.Down, KeyModifiers.Shift);
+        await WaitAsync(() => Selected(window.Pane) is ["A.pdf", "B.pdf"], $"both files, not {string.Join(",", Selected(window.Pane))}");
+        await WaitAsync(() => StatusOf(window).EndsWith($"2 selected, {ten}", StringComparison.Ordinal), $"the size of two files, not '{StatusOf(window)}'");
+
+        await Input.PressAsync(Key.A, Command);
+        await WaitAsync(() => StatusOf(window).EndsWith($"3 selected, {ten} in 2 file(s); folders not counted", StringComparison.Ordinal), $"the folder left out, not '{StatusOf(window)}'");
+    }
+
+    private static async Task ComparePanes(Session app)
+    {
+        var (approved, toSend) = (app.Folder("compare/approved", "01.pdf", "02.pdf", "03.pdf"), app.Folder("compare/to send", "01.pdf", "03.pdf", "extra.pdf"));
+        var group = await app.GatherAsync(PaneLayout.Columns(2), approved, toSend);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (panes.Single(p => DirectoryOf(p) == approved), panes.Single(p => DirectoryOf(p) == toSend));
+
+        await ClickRowAsync(left, "01.pdf");
+        await Input.PressAsync(Key.D, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Selected(left) is ["02.pdf"] && Selected(right) is ["extra.pdf"], $"what each side lacks to be selected, not {string.Join(",", Selected(left))} | {string.Join(",", Selected(right))}");
+        Check(StatusOf(group).Contains("pane 2 (to send): 1 only here, 1 only there, 0 with another size or date, 2 with the same name, size and date", StringComparison.Ordinal), StatusOf(group));
+
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => File.Exists(Path.Combine(toSend, "02.pdf")) && File.Exists(Path.Combine(approved, "02.pdf")), "the copy of what was missing");
+        await WaitAsync(() => Names(right).Contains("02.pdf"), "the copy in the list");
+
+        File.WriteAllText(Path.Combine(toSend, "03.pdf"), "another version");
+        await WaitAsync(() => right.VisibleItems.Single(i => i.Name == "03.pdf").Entry.SizeBytes > 6, "the changed file in the list");
+        await ClickRowAsync(left, "01.pdf");
+        await Input.PressAsync(Key.D, Command | KeyModifiers.Shift);
+        await WaitAsync(() => StatusOf(group).Contains("0 only here, 1 only there, 1 with another size or date", StringComparison.Ordinal), $"the changed file, not '{StatusOf(group)}'");
+        Check(StatusOf(group).Contains("Not alike: 03.pdf.", StringComparison.Ordinal) && Selected(left).Count == 0, StatusOf(group));
+    }
+
+    private static async Task ZoomPane(Session app)
+    {
+        var (a, b) = (app.Folder("zoom/a", "one.txt", "two.txt"), app.Folder("zoom/b", "x.txt"));
+        var group = await app.GatherAsync(PaneLayout.Columns(2), a, b);
+        await SettleAsync();
+        var state = app.Host.Workspace.FindGroup(group.Id)!;
+        var shape = state.Shape.ToString();
+        List<FolderPane> Shown() => group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (Shown().Single(p => DirectoryOf(p) == a), Shown().Single(p => DirectoryOf(p) == b));
+
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.F11);
+        await WaitAsync(() => Shown() is [var only] && only == left, "only the first pane on screen");
+        Check(Find<TextBlock>(left, "SlotText").Text == "1/2", $"The badge says {Find<TextBlock>(left, "SlotText").Text}.");
+        await SettleAsync();
+        Check(left.Bounds.Width > group.Bounds.Width * 0.9, $"The pane is {left.Bounds.Width} wide in a window of {group.Bounds.Width}.");
+
+        // The keyboard stays with the pane, and the hidden one goes on watching its folder.
+        await Input.PressAsync(Key.Down);
+        await WaitAsync(() => Selected(left) is ["two.txt"], $"Down to move in the list, not {string.Join(",", Selected(left))}");
+        File.WriteAllText(Path.Combine(b, "new.txt"), "");
+        await WaitAsync(() => Names(right).Contains("new.txt"), "the hidden pane to see the new file");
+
+        await Input.PressAsync(Key.F11);
+        await WaitAsync(() => Shown().Count == 2, "both panes again");
+        Check(app.Host.Workspace.FindGroup(group.Id)!.Shape.ToString() == shape, $"The shape became {app.Host.Workspace.FindGroup(group.Id)!.Shape} instead of {shape}.");
+        Check(Find<TextBlock>(left, "SlotText").Text == "1" && Selected(left) is ["two.txt"], "The pane is as it was.");
+
+        // A change of the group shows every pane, whatever was zoomed.
+        await Input.PressAsync(Key.F11);
+        await WaitAsync(() => Shown().Count == 1, "one pane again");
+        app.Host.SummonDirectory(app.Folder("zoom/c"));
+        await SettleAsync();
+        await BindAsync(app, app.Folders.Single(f => DirectoryOf(f.Pane).EndsWith("c", StringComparison.Ordinal)), group);
+        await WaitAsync(() => app.Group is { } bigger && bigger.GetVisualDescendants().OfType<FolderPane>().Count() == 3, "all three panes after binding");
     }
 
     private static async Task SearchStaysResponsive(Session app)

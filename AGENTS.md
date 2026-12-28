@@ -57,6 +57,7 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
   - Folder and group windows minimised before the call are minimised again (`SentHome.Minimise`). Sending home never opens a window; `WindowOpened` and `WindowClosed` let tests see that.
   - Calls saved before 0.4.2 (`OldCall`) cannot be sent home exactly; they are let go once, with a note (`LetGo`), and nothing moves.
 - Pressed while its folders are in use, a preset sends them home and the focus returns to the program used before (Windows only). While they are covered, it only brings them to the front as they are. The first press after recording sends home what was recorded; a preset saved from a window has that window as its home, so pressing it there only steps aside.
+- On an Open or Save dialog, a preset's key and its button on the strip go to `Preset.DialogTarget()`: the folder chosen in the settings (`DialogFolder`) while the preset has it, else its first.
 - `Shortcut.Judge` decides whether a key is fine, doubtful (the user must insist) or impossible. Windows refuses only keys that another program has registered, never those that programs use by themselves, such as Ctrl+C.
 - Settings of versions before 0.3 are converted by `OldSettings`, once.
 
@@ -93,6 +94,9 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - Searching the subfolders (`Core/FolderSearch.cs`, `desktop/UI/PaneSearch.cs`) looks only below the open folder, never This PC: no index, no service in the background, no search inside files. It skips hidden items unless they are shown, does not go into links or junctions, and counts and names the folders it cannot read instead of passing over them (`IgnoreInaccessible` stays off). The filter and the search read words, `*` and `?` the same way (`SearchQuery`).
 - Every search has its number in `PaneSearch`; what an older one finds or reports after a newer one started is dropped. Cancelling only saves work: never rely on it for what is shown.
 - Found items live in other folders than the open one. Work on them goes by each item's `FullPath`, and Windows' menu and Properties get the folder the items are really in: items of several folders are refused there with a message, never passed with the open folder. `ShellMenu` checks this too.
+- Comparing two panes (`Core/FolderComparison.cs`) reads only what both list, by name, size and date (two seconds apart is the same date; a folder goes by its name only). It selects in each pane what the other lacks and never copies, and it never says that two files are the same: that would take reading them.
+- A pane may fill its group window for a while (`GroupWindow.Zoom`). Only the view changes: the shape, the sizes and the other panes stay, and any change of the group shows all panes again. It is never saved.
+- The status adds up the size of the chosen files (`FileOperationService.DescribeSelection`) from what the list already knows; chosen folders are named apart and never gone through.
 - `PathResolver.ThisPc` lists the drives. It is above every drive on Windows, and nothing can be pasted or dropped there.
 
 ## Generated files

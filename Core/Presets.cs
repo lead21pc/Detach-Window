@@ -13,7 +13,17 @@ public sealed class Preset
     public Shortcut? Key { get; set; }
     public bool OnTitleBar { get; set; } = true;
 
+    /// <summary>The folder an Open or Save dialog goes to on this preset's key or button; null for the first one.</summary>
+    public string? DialogFolder { get; set; }
+
     public IEnumerable<string> Directories => Items.SelectMany(i => i.Directories);
+
+    /// <summary>
+    /// Where an Open or Save dialog goes for this preset: the chosen folder while the preset still has it, else its first.
+    /// A method, so it is not saved with the preset.
+    /// </summary>
+    public string? DialogTarget() =>
+        DialogFolder is { } chosen && Directories.Contains(chosen, PathResolver.Comparer) ? chosen : Directories.FirstOrDefault();
 
     public static string SuggestName(IEnumerable<string> directories)
     {

@@ -50,6 +50,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private GlassWindow? _window;
     private int? _slot;
+    private bool _zoomed;
     private List<FileEntry> _allEntries = new();
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource _iconCts = new();
@@ -166,13 +167,18 @@ public sealed partial class FolderPane : UserControl, IDisposable
         list.AddHandler(PointerReleasedEvent, OnListReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
-    /// <summary>Tells the pane which window it is in now, and its number if that is a group.</summary>
-    public void SetHost(GlassWindow window, int? slot)
+    /// <summary>
+    /// Tells the pane which window it is in now, and its number if that is a group. <paramref name="zoomed"/> is the number
+    /// of panes of the group when this one fills the window alone.
+    /// </summary>
+    public void SetHost(GlassWindow window, int? slot, int? zoomed = null)
     {
         _window = window;
         _slot = slot;
+        _zoomed = zoomed is not null;
         SlotBadge.IsVisible = _detachButton.IsVisible = _closeButton.IsVisible = slot is not null;
-        SlotText.Text = $"{slot}";
+        SlotText.Text = zoomed is { } count ? $"{slot}/{count}" : $"{slot}";
+        ToolTip.SetTip(SlotBadge, zoomed is { } all ? Tr("Pane {0} of {1} fills the window.", slot, all) : null);
         ReportSelection();
     }
 
@@ -850,6 +856,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
             KeyTable.Back => Now(GoBack),
             KeyTable.Forward => Now(GoForward),
             KeyTable.Up => Now(GoUp),
+            KeyTable.Compare => Now(Compare),
+            KeyTable.Zoom => Now(ToggleZoom),
             _ => null
         };
         if (action is null)
@@ -988,6 +996,16 @@ public sealed partial class FolderPane : UserControl, IDisposable
             Add(Tr("Copy Path"), null, CopyPathsAsync);
         }
 
+        if (_slot is not null)
+        {
+            menu.Items.Add(new Separator());
+            var others = OtherPanes();
+            var compareKey = others.Count == 1 ? KeyText(KeyTable.Compare) : null;
+            foreach (var (number, folder) in others)
+                Add(Tr("Compare with pane {0} ({1})", number, PathResolver.NameOf(folder)), compareKey, Now(() => CompareWith(number)));
+            Add(_zoomed ? Tr("Show all panes") : Tr("Fill the window with this pane"), KeyText(KeyTable.Zoom), Now(ToggleZoom));
+        }
+
         menu.Items.Add(new Separator());
         if (!InThisPc())
             Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
@@ -1006,6 +1024,123 @@ public sealed partial class FolderPane : UserControl, IDisposable
         }
 
         return menu;
+
+        static Func<Task> Now(Action act) => () =>
+        {
+            act();
+            return Task.CompletedTask;
+        };
+    }
+
+    /// <summary>The first key the user has for this, as the menu shows it.</summary>
+    private string? KeyText(string action) => _host.Keys.KeysOf(action) is [var key, ..] ? key.ToString() : null;
+
+    // The panes of a group together
+
+    /// <summary>The number and folder of every other pane of the group this pane is in.</summary>
+    private List<(int Number, string Folder)> OtherPanes()
+    {
+        if (_state.GroupId is not { } id || _coordinator.FindGroup(id) is not { } group)
+            return [];
+        return group.MemberIds
+            .Select((member, i) => (Number: i + 1, Id: member))
+            .Where(m => m.Id != WindowId && _coordinator.FindWindow(m.Id) is not null)
+            .Select(m => (m.Number, _coordinator.FindWindow(m.Id)!.Directory))
+            .ToList();
+    }
+
+    private void ToggleZoom()
+    {
+        if (!_host.ToggleZoom(WindowId))
+        {
+            ReportStatus(Tr("Only a pane of a group can fill the window."));
+            return;
+        }
+
+        // The pane was taken out of the window and put back, which takes the keyboard away from it.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed)
+                return;
+            ActiveList.UpdateLayout();
+            (Selected is [var first, ..] && ActiveList.ContainerFromItem(first) is { } row ? row : (Control)ActiveList).Focus();
+        }, DispatcherPriority.Background);
+        if (!_zoomed)
+            ReportStatus(Tr("All panes are shown again."));
+        else if (KeyText(KeyTable.Zoom) is { } key)
+            ReportStatus(Tr("Pane {0} fills the window; {1} shows all panes again.", _slot, key));
+        else
+            ReportStatus(Tr("Pane {0} fills the window; its menu shows all panes again.", _slot));
+    }
+
+    /// <summary>Compares with the other pane, or lets the user choose one when the group has more.</summary>
+    private void Compare()
+    {
+        var others = OtherPanes();
+        if (others is [])
+        {
+            ReportStatus(Tr("Bind another folder here to compare with it."));
+            return;
+        }
+
+        if (others is [var only])
+        {
+            CompareWith(only.Number);
+            return;
+        }
+
+        var menu = new MenuFlyout();
+        foreach (var (number, folder) in others)
+        {
+            var item = new MenuItem { Header = Tr("Compare with pane {0} ({1})", number, PathResolver.NameOf(folder)) };
+            item.Click += (_, _) => CompareWith(number);
+            menu.Items.Add(item);
+        }
+
+        menu.ShowAt((ActiveList.SelectedItem is { } selected ? ActiveList.ContainerFromItem(selected) : null) ?? (Control)ActiveList);
+    }
+
+    /// <summary>
+    /// Compares what this pane and pane <paramref name="number"/> list, and selects in each what the other lacks, so
+    /// that Alt with Shift and the number can copy it over.
+    /// </summary>
+    private void CompareWith(int number)
+    {
+        if (_state.GroupId is not { } id || _coordinator.FindGroup(id) is not { } group || number < 1 || number > group.MemberIds.Count)
+            return;
+        var other = _host.PaneFor(group.MemberIds[number - 1]);
+        if (other == this)
+            return;
+        if (_search.IsOn || other._search.IsOn || InThisPc() || other.InThisPc())
+        {
+            ReportStatus(Tr("Compare works on the open folders, not on search results or This PC."));
+            return;
+        }
+
+        if (_isLoading || other._isLoading)
+        {
+            ReportStatus(Tr("Wait until both folders are listed, then compare again."));
+            return;
+        }
+
+        var result = FolderComparison.Of(_visibleItems.Select(vm => vm.Entry), other._visibleItems.Select(vm => vm.Entry));
+        other.SelectOnly(result.OnlyThere);
+        SelectOnly(result.OnlyHere);
+        var text = result.Describe(number, PathResolver.NameOf(other._state.Directory));
+        if (!string.IsNullOrWhiteSpace(FilterBox.Text) || !string.IsNullOrWhiteSpace(other.FilterBox.Text))
+            text += " " + Tr("Only what the filters let through was compared.");
+        ReportStatus(text);
+    }
+
+    private void SelectOnly(IReadOnlyList<FileEntry> entries)
+    {
+        var paths = entries.Select(e => e.FullPath).ToHashSet(PathResolver.Comparer);
+        var list = ActiveList;
+        list.SelectedItems!.Clear();
+        foreach (var vm in _visibleItems.Where(vm => paths.Contains(vm.FullPath)))
+            list.SelectedItems.Add(vm);
+        if (list.SelectedItems.Count > 0)
+            list.ScrollIntoView(list.SelectedItems[0]!);
     }
 
     // File operations
@@ -1271,11 +1406,13 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private void ReportSelection()
     {
-        var selected = ActiveList.SelectedItems!.Count;
+        var selected = Selected;
+        var chosen = FileOperationService.DescribeSelection(selected.Select(vm => vm.Entry).ToList());
         if (_search.IsOn)
-            SetStatus(Selected is [var one] ? one.FullPath : SearchStatus() + (selected > 0 ? Tr(" | {0} selected", selected) : ""), isOperation: false);
+            // One found item: where it is says the most, and its size is in its row.
+            SetStatus(selected is [var one] ? one.FullPath : SearchStatus() + chosen, isOperation: false);
         else
-            SetStatus(Tr("{0} item(s)", _visibleItems.Count) + (selected > 0 ? Tr(" | {0} selected", selected) : ""), isOperation: false);
+            SetStatus(Tr("{0} item(s)", _visibleItems.Count) + chosen, isOperation: false);
     }
 
     private void ReportStatus(string message) => SetStatus(message, isOperation: true);
