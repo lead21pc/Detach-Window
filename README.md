@@ -17,7 +17,7 @@
   <a href="https://github.com/lead21pc/FoldCall/releases">Changelog</a>
 </p>
 
-<img src="docs/images/story.gif" width="100%" alt="Ctrl+Alt+F brings the folders Footage and Music together. Pointing at the window Export adds it. Ctrl+Alt+F again: Footage and Music leave, and Export goes back to where it was.">
+<img src="docs/images/story.gif" width="100%" alt="Ctrl+Alt+F brings the folders Footage and Music of a film side by side. Ctrl+Alt+F again: they go home, and the windows Road trip and Export stay where they were.">
 
 FoldCall does one thing. It is for people who work in the same few folders, job after job: the footage and the music of a film, the source and the build of a program, the scans and the invoices of a month.
 
