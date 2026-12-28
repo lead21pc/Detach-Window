@@ -300,10 +300,18 @@ public static class FileOperationService
         }, ct);
     }
 
-    public static bool RenameItem(string fullPath, string newName, out string? newFullPath, out string? error)
+    public static bool RenameItem(string fullPath, string newName, out string? newFullPath, out string? error) =>
+        RenameItem(fullPath, newName, out newFullPath, out error, out _);
+
+    /// <param name="mayBeInUse">
+    /// It failed as Windows fails when a program holds the item, or for a folder anything inside it: a file in use, a
+    /// locked part, or for a folder the same "access denied" that a missing right gives.
+    /// </param>
+    public static bool RenameItem(string fullPath, string newName, out string? newFullPath, out string? error, out bool mayBeInUse)
     {
         newFullPath = null;
         error = null;
+        mayBeInUse = false;
 
         var trimmed = newName.Trim();
         if (string.IsNullOrEmpty(trimmed) || trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -374,9 +382,12 @@ public static class FileOperationService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             error = ex.Message;
+            mayBeInUse = ex.HResult is HrSharingViolation or HrLockViolation || (ex.HResult == HrAccessDenied && Directory.Exists(fullPath));
             return false;
         }
     }
+
+    private const int HrSharingViolation = unchecked((int)0x80070020), HrLockViolation = unchecked((int)0x80070021), HrAccessDenied = unchecked((int)0x80070005);
 
     public static bool CreateNewFolder(string parentDirectory, string baseName, out string? createdPath, out string? error)
     {

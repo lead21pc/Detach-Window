@@ -82,6 +82,7 @@ It looks only where you are, each time, so there is no index to build and nothin
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
 - **Three styles, light or dark.** *Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour.
 - **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives.
+- **Who holds it.** When Windows will not rename a file or folder because a program has it open, FoldCall says which program, and for a folder what it holds inside, such as a terminal standing in a subfolder. It only looks; closing is up to you. Programs of another user or running as administrator cannot be seen.
 - **English or Vietnamese.** It speaks the language of Windows when it knows it, and you can choose another in the settings. A translation is one small file you can change, or copy to add a language.
 - **Where you are.** A folder you call comes to the virtual desktop and the screen you work on.
 - **Out of the way.** Close the last window and it waits in the tray.

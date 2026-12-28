@@ -29,6 +29,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
     ("Alt+Enter shows the properties of Windows", PropertiesOpen),
     ("Windows is asked about the folder a found item is in, and only of one folder", PropertiesOfFoundItems),
+    ("A folder that cannot be renamed because a program stands in it names that program", RenameNamesProgramInFolder),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
@@ -532,6 +533,43 @@ static void PropertiesOfFoundItems(AppSession app)
     Wait.For(() => window.ErrorBarText, t => t.Contains("one folder", StringComparison.Ordinal), "the answer that Windows takes one folder",
         describe: () => $"error: '{window.ErrorBarText}'");
     Check(!Native.TopLevelWindows(_ => true, app.ProcessId).Any(h => Native.Title(h).EndsWith("Properties", StringComparison.Ordinal)), "Properties opened for items of two folders.");
+}
+
+static void RenameNamesProgramInFolder(AppSession app)
+{
+    var root = app.Folder("in use");
+    var inside = Directory.CreateDirectory(Path.Combine(root, "Ho so thang 12", "thang")).FullName;
+
+    // A program standing in a folder below, as a terminal after cd: Windows refuses the rename with "access denied".
+    using var standing = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 120 127.0.0.1 >nul")
+    {
+        WorkingDirectory = inside,
+        UseShellExecute = false,
+        CreateNoWindow = true
+    })!;
+    try
+    {
+        var window = app.OpenFolder(root);
+        window.Select("Ho so thang 12");
+        window.Press(Native.VK_F2);
+        var box = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Rename"),
+            h => h != IntPtr.Zero, "the rename box");
+        var name = Wait.For(() => AutomationElement.FromHandle(box).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)), e => e is not null, "the name box");
+        name.SetFocus();
+        ((ValuePattern)name.GetCurrentPattern(ValuePattern.Pattern)).SetValue("Ho so moi");
+        Native.Press(Native.VK_RETURN);
+
+        var error = Wait.For(() => window.ErrorBarText, t => t.Contains("Used by", StringComparison.Ordinal), "the refused rename to name the program",
+            timeoutMs: 20000, describe: () => $"error: '{window.ErrorBarText}', status: '{window.Status}'");
+        Check(error.Contains($"cmd.exe ({standing.Id}): thang", StringComparison.OrdinalIgnoreCase), $"The program standing in the folder is not named: {error}");
+        Check(Directory.Exists(Path.Combine(root, "Ho so thang 12")), "The folder was renamed after all.");
+    }
+    finally
+    {
+        standing.Kill(entireProcessTree: true);
+        standing.WaitForExit();
+    }
 }
 
 static void CopyAsksAboutTakenName(AppSession app)

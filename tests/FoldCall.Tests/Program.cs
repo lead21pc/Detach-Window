@@ -68,6 +68,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Search reads words, *.pdf and ? as Everything does, also in the filter of the open folder", Sync(TestSearchQuery)),
     ("Search finds names in subfolders, leaves out hidden ones, does not go round links and tells what it could not read", Sync(TestFolderSearch)),
     ("Search stops soon after a cancel and hands nothing over after it", Sync(TestFolderSearchCancels)),
+    ("A rename refused because the item is in use names the programs that hold it, also on Ctrl+Z", TestRenameNamesUsersAsync),
+    ("ItemUsers finds who holds a file and who stands in a folder, and nothing once they let go", Sync(TestItemUsers)),
     ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync)
 };
 
@@ -2129,8 +2131,138 @@ static void TestFolderSearchCancels() => WithTempDirectory(root =>
     AssertTrue(nothing.Cancelled || nothing.FoldersSearched == 901, "and either stops on the cancel or has searched everything");
 });
 
+static async Task TestRenameNamesUsersAsync()
+{
+    var root = Directory.CreateTempSubdirectory("fw_test_").FullName;
+    try
+    {
+        var shell = new TestShell(Path.Combine(root, "bin"));
+        var files = new FileActions(new UndoHistory(), shell);
+        var folder = Path.Combine(root, "Ho so");
+        var inside = Directory.CreateDirectory(Path.Combine(folder, "thang")).FullName;
+        var file = Path.Combine(inside, "bang.txt");
+        File.WriteAllText(file, "x");
+        File.WriteAllText(Path.Combine(root, "taken.txt"), "");
+
+        // How the programs are told, from the item on.
+        var users = new List<ItemUser>
+        {
+            new(1592, "pwsh.exe", [Path.Combine(inside, "bang.txt"), Path.Combine(inside, "a.txt"), Path.Combine(inside, "b.txt")]),
+            new(8, "cmd.exe", [inside]),
+            new(9, "x.exe", [folder]),
+            new(10, "y.exe", [folder]),
+        };
+        AssertEqual($"pwsh.exe (1592): {Path.Combine("thang", "bang.txt")}, {Path.Combine("thang", "a.txt")}, +1; cmd.exe (8): thang; x.exe (9); +1",
+            FileActions.DescribeUsers(users, folder), "Programs, what they hold inside, and what is left counted");
+
+        // Refused for another reason: nobody is asked.
+        shell.Users = users;
+        var taken = await files.RenameAsync(Path.Combine(root, "Ho so"), "taken.txt");
+        AssertTrue(taken.Error is { } t && !t.Contains("Used by", StringComparison.Ordinal), $"A taken name is not about programs: {taken.Error}");
+        AssertEqual(0, shell.AskedWhoUses, "Nobody is asked about a taken name");
+
+        // Elsewhere a file in use can still be renamed.
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            shell.Users = [new(1592, "pwsh.exe", [file])];
+            var report = await files.RenameAsync(file, "bang2.txt");
+            AssertTrue(report.Error is { } e && e.Contains("\nUsed by pwsh.exe (1592).", StringComparison.Ordinal), $"The file's program is named: {report.Error}");
+
+            // A folder with something open inside gets "access denied", as for a missing right.
+            shell.Users = [new(1592, "pwsh.exe", [file])];
+            report = await files.RenameAsync(folder, "Ho so moi");
+            AssertTrue(report.Error is { } f && f.EndsWith($"\nUsed by pwsh.exe (1592): {Path.Combine("thang", "bang.txt")}.", StringComparison.Ordinal),
+                $"The folder names what is open inside: {report.Error}");
+
+            // Nobody found: the message of Windows stays as it was.
+            shell.Users = [];
+            report = await files.RenameAsync(file, "bang2.txt");
+            AssertTrue(report.Error is { } n && !n.Contains("Used by", StringComparison.Ordinal), $"Nothing is added when nobody is found: {report.Error}");
+            AssertEqual(3, shell.AskedWhoUses, "Asked once for each refusal of that kind");
+        }
+
+        // Ctrl+Z of a rename that is refused now names the program too.
+        var renamed = await files.RenameAsync(file, "bang2.txt");
+        AssertEqual(null, renamed.Error, "Renamed once the file is free");
+        using (new FileStream(Path.Combine(inside, "bang2.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            shell.Users = [new(7, "notepad.exe", [Path.Combine(inside, "bang2.txt")])];
+            var undo = await files.UndoAsync(0);
+            AssertTrue(undo.Error is { } u && u.Contains("\nUsed by notepad.exe (7).", StringComparison.Ordinal), $"Ctrl+Z names the program: {undo.Error}");
+        }
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestItemUsers() => WithTempDirectory(root =>
+{
+    if (!OperatingSystem.IsWindows())
+        return;
+
+    var folder = Path.Combine(root, "Ho so thang 12");
+    var inside = Directory.CreateDirectory(Path.Combine(folder, "thang")).FullName;
+    var file = Path.Combine(inside, "bang.txt");
+    File.WriteAllText(file, "x");
+    string Describe(IReadOnlyList<ItemUser> users) => FileActions.DescribeUsers(users, folder);
+
+    // A file this test holds open, found from the folder and from the file.
+    using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        var users = ItemUsers.Find(folder, ItemUsers.DefaultBudget);
+        var me = users.SingleOrDefault(u => u.ProcessId == Environment.ProcessId);
+        AssertTrue(me is not null && me.Paths.Contains(file, StringComparer.OrdinalIgnoreCase), $"This test holds the file: {Describe(users)}");
+        AssertTrue(ItemUsers.Find(file, ItemUsers.DefaultBudget).Any(u => u.ProcessId == Environment.ProcessId), "Asked about the file itself");
+    }
+
+    // A program that stands in a folder, as a terminal after cd, holds no file but the folder.
+    var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
+    {
+        WorkingDirectory = inside,
+        UseShellExecute = false,
+        CreateNoWindow = true
+    };
+    using var standing = System.Diagnostics.Process.Start(start)!;
+    try
+    {
+        IReadOnlyList<ItemUser> found = [];
+        for (var i = 0; i < 20 && !found.Any(u => u.ProcessId == standing.Id); i++)
+        {
+            Thread.Sleep(100);
+            found = ItemUsers.Find(folder, ItemUsers.DefaultBudget);
+        }
+
+        var cmd = found.SingleOrDefault(u => u.ProcessId == standing.Id);
+        AssertTrue(cmd is not null && cmd.Program.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase) && cmd.Paths.Contains(inside, StringComparer.OrdinalIgnoreCase),
+            $"The program standing in the folder is found: {Describe(found)}");
+    }
+    finally
+    {
+        standing.Kill(entireProcessTree: true);
+        standing.WaitForExit();
+    }
+
+    var after = ItemUsers.Find(folder, ItemUsers.DefaultBudget);
+    AssertTrue(!after.Any(u => u.ProcessId == Environment.ProcessId || u.ProcessId == standing.Id), $"Nothing once they let go: {Describe(after)}");
+});
+
 sealed class TestShell(string bin) : IFileShell
 {
+    /// <summary>What WhoUsesAsync answers, and how often it was asked.</summary>
+    public IReadOnlyList<ItemUser> Users { get; set; } = [];
+    public int AskedWhoUses { get; private set; }
+
+    public Task<IReadOnlyList<ItemUser>> WhoUsesAsync(string path)
+    {
+        AskedWhoUses++;
+        return Task.FromResult(Users);
+    }
+
     private readonly PlainFileShell _plain = new(paths =>
     {
         foreach (var path in paths)
