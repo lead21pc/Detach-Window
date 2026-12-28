@@ -825,7 +825,9 @@ static void WithTempDirectory(Action<string> body)
     }
     finally
     {
-        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        // Links are not entered: on Windows a link back up would make it go round until the path is too long.
+        var everyFile = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        foreach (var file in Directory.EnumerateFiles(root, "*", everyFile))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(root, recursive: true);
     }
