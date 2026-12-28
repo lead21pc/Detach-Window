@@ -1,17 +1,16 @@
-**FoldCall v0.5.0.** Find a file in the subfolders, right where you are.
+**FoldCall v0.5.1.** When Windows will not rename something because it is in use, FoldCall says who has it.
 
 ## New
 
-- **Search the subfolders.** Type in the filter box of a folder, then press the button beside it, or `Ctrl+Shift+F`. FoldCall looks in that folder and every folder under it, and the list fills while it looks.
-- **Where each one is.** A *Folder* column, or a line under the name in tiles, says which folder each result is in, so two files of the same name are never mixed up. `Ctrl+Enter` goes to that folder with the file selected, and `Alt+←` comes back.
-- **Words and wildcards.** Every word you type must be in the name, in any order and any case. `*` and `?` stand for any text and one letter, so `*.pdf` finds PDFs only. The filter of the open folder reads them the same way.
-- **Work with what it found.** Open, copy, rename or delete the results as in any folder. The right-click menu of Windows and *Properties* get the folder each item really is in.
+- **Who holds it.** When a file or folder cannot be renamed because a program has it open, the error names that program and its process number, such as `cmd.exe (1592): thang`. For a folder it also says what the program holds inside, so a terminal standing in a subfolder or a document open deep down is found too, although Windows itself only says *access denied*.
+- **Also on Ctrl+Z.** Taking back a rename that is now refused names the program in the same way.
 
 ## Good to know
 
-- Hidden items are left out unless you show them. Folders it cannot read are counted and named in the status line, and the search goes on.
-- It stops at 10,000 results: type more to narrow it down.
-- It looks only where you are, each time, so there is no index to build and nothing runs in the background. It reads names, not what is inside the files.
+- It only looks. Nothing is closed or stopped: save your work in that program, close it, and rename again.
+- Programs of another user, or running as administrator, cannot be seen and are left out. A program that is named is where to look first, not always the only cause.
+- When nobody is found, for example when the folder really is protected, the message of Windows stays as it was.
+- The way it reads which program holds what comes from File Locksmith of Microsoft PowerToys, under its MIT licence. PowerToys does not need to be installed.
 
 ## Install
 
