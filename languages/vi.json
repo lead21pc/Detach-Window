@@ -340,6 +340,16 @@
     "Bind another folder here to compare with it.": "Hãy ghép thêm một thư mục vào đây để đối chiếu.",
     "Compare works on the open folders, not on search results or This PC.": "Đối chiếu chỉ so các thư mục đang mở, không so kết quả tìm kiếm hay This PC.",
     "Wait until both folders are listed, then compare again.": "Hãy đợi cả hai thư mục hiện xong rồi đối chiếu lại.",
-    "Only what the filters let through was compared.": "Chỉ so những mục bộ lọc đang cho hiện."
+    "Only what the filters let through was compared.": "Chỉ so những mục bộ lọc đang cho hiện.",
+    "Go together with another pane, or go alone again": "Cho đi cùng một ô khác, hoặc thôi đi cùng",
+    "Goes together with pane {0}, from {1} here and {2} there.": "Đang đi cùng ô {0}, tính từ {1} ở đây và {2} ở đó.",
+    "Pane {0} stays: {1} is outside the linked folders.": "Ô {0} đứng yên: {1} nằm ngoài các thư mục đi cùng.",
+    "Pane {0} stays: {1} is not there.": "Ô {0} đứng yên: không có {1}.",
+    "Stop going together with pane {0}": "Thôi đi cùng ô {0}",
+    "Go together with pane {0} ({1})": "Đi cùng ô {0} ({1})",
+    "Pane {0} and pane {1} no longer go together.": "Ô {0} và ô {1} đã thôi đi cùng.",
+    "Bind another folder here to go together with it.": "Hãy ghép thêm một thư mục vào đây để cho hai ô đi cùng.",
+    "Open a folder in both panes to let them go together.": "Hãy mở một thư mục ở cả hai ô rồi mới cho chúng đi cùng.",
+    "Pane {0} and pane {1} go together now, from {2} and {3}.": "Ô {0} và ô {1} giờ đi cùng nhau, tính từ {2} và {3}."
   }
 }

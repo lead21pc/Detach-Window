@@ -66,7 +66,8 @@ internal static class Tests
         ("The pane keeps working during a long search, and a new search shows only its own results", SearchStaysResponsive),
         ("The status adds up the size of the chosen files and leaves the folders out", SelectionSize),
         ("Comparing two panes selects what each lacks, and Alt with Shift copies it over", ComparePanes),
-        ("F11 lets one pane fill the window and shows all again, with the shape and the others as they were", ZoomPane)
+        ("F11 lets one pane fill the window and shows all again, with the shape and the others as they were", ZoomPane),
+        ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes)
     ];
 
     private static void Check(bool condition, string message)
@@ -1569,6 +1570,69 @@ internal static class Tests
         await SettleAsync();
         await BindAsync(app, app.Folders.Single(f => DirectoryOf(f.Pane).EndsWith("c", StringComparison.Ordinal)), group);
         await WaitAsync(() => app.Group is { } bigger && bigger.GetVisualDescendants().OfType<FolderPane>().Count() == 3, "all three panes after binding");
+    }
+
+    private static async Task LinkedPanes(Session app)
+    {
+        var (originals, submitted) = (app.Folder("linked/Originals"), app.Folder("linked/Submitted"));
+        foreach (var month in new[] { 1, 2, 3 })
+            Directory.CreateDirectory(Path.Combine(originals, $"Month {month}"));
+        foreach (var month in new[] { 1, 3 })
+            Directory.CreateDirectory(Path.Combine(submitted, $"Month {month}"));
+        static string Month(string root, int month) => Path.Combine(root, $"Month {month}");
+        var group = await app.GatherAsync(PaneLayout.Columns(2), originals, submitted);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (panes.Single(p => DirectoryOf(p) == originals), panes.Single(p => DirectoryOf(p) == submitted));
+        string Where() => $"left {DirectoryOf(left)}, right {DirectoryOf(right)}, status '{StatusOf(group)}'";
+
+        await group.ActivateAsync();
+        await WaitAsync(() => group.IsActive, "the group window");
+        await ClickRowAsync(left, "Month 1");
+        await Input.PressAsync(Key.L, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Find<TextBlock>(left, "SlotText").Text == "1 ↔ 2" && Find<TextBlock>(right, "SlotText").Text == "2 ↔ 1", "the badges of the linked panes");
+
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 1) && DirectoryOf(right) == Month(submitted, 1), $"both in month 1, not {Where()}");
+
+        // The right lacks month 2: it stays, and says which folder is missing, without an error.
+        left.NavigateTo(Month(originals, 2));
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 2) && StatusOf(group).Contains($"Pane 2 stays: {Month(submitted, 2)} is not there.", StringComparison.Ordinal), $"the note on month 2, not {Where()}");
+        Check(DirectoryOf(right) == Month(submitted, 1) && !Find<UserControl>(right, "ErrorBar").IsVisible, $"The right moved or failed: {Where()}");
+
+        left.NavigateTo(Month(originals, 3));
+        await WaitAsync(() => DirectoryOf(right) == Month(submitted, 3), $"both in month 3, not {Where()}");
+
+        // Back and Forward go by where the left is, not by the history of the right.
+        await Input.PressAsync(Key.Left, KeyModifiers.Alt);
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 2) && StatusOf(group).Contains("Pane 2 stays", StringComparison.Ordinal), $"back in month 2, not {Where()}");
+        Check(DirectoryOf(right) == Month(submitted, 3), $"Back moved the right: {Where()}");
+        await Input.PressAsync(Key.Right, KeyModifiers.Alt);
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 3) && DirectoryOf(right) == Month(submitted, 3), $"forward in month 3, not {Where()}");
+
+        // Up to the anchors together; above them the right stays at its own.
+        await Input.PressAsync(Key.Back);
+        await WaitAsync(() => DirectoryOf(left) == originals && DirectoryOf(right) == submitted, $"both at their anchors, not {Where()}");
+        await Input.PressAsync(Key.Back);
+        await WaitAsync(() => DirectoryOf(left) == Path.GetDirectoryName(originals) && StatusOf(group).Contains("outside the linked folders", StringComparison.Ordinal), $"the note outside the anchors, not {Where()}");
+        Check(DirectoryOf(right) == submitted, $"The right left its anchor: {Where()}");
+
+        // Either side leads.
+        right.NavigateTo(Month(submitted, 1));
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 1), $"the left to follow the right, not {Where()}");
+
+        await Input.PressAsync(Key.L, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Find<TextBlock>(left, "SlotText").Text == "1" && Find<TextBlock>(right, "SlotText").Text == "2", "the badges without the link");
+        left.NavigateTo(originals);
+        await WaitAsync(() => DirectoryOf(left) == originals, "the left alone");
+        await SettleAsync();
+        Check(DirectoryOf(right) == Month(submitted, 1), $"The right still followed: {Where()}");
+
+        // A link ends with the group.
+        Check(app.Host.Link(left.WindowId, right.WindowId), "Linking again was refused.");
+        app.Host.DetachMember(right.WindowId);
+        await WaitAsync(() => app.Group is null, "the group to dissolve");
+        Check(app.Host.LinkOf(left.WindowId) is null, "The link outlived the group.");
     }
 
     private static async Task SearchStaysResponsive(Session app)

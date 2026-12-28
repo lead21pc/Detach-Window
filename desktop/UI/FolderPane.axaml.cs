@@ -51,6 +51,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private GlassWindow? _window;
     private int? _slot;
     private bool _zoomed;
+    private int? _paneCount;
+    private int _followId;
     private List<FileEntry> _allEntries = new();
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource _iconCts = new();
@@ -176,10 +178,27 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _window = window;
         _slot = slot;
         _zoomed = zoomed is not null;
+        _paneCount = zoomed;
         SlotBadge.IsVisible = _detachButton.IsVisible = _closeButton.IsVisible = slot is not null;
-        SlotText.Text = zoomed is { } count ? $"{slot}/{count}" : $"{slot}";
-        ToolTip.SetTip(SlotBadge, zoomed is { } all ? Tr("Pane {0} of {1} fills the window.", slot, all) : null);
+        UpdateBadge();
         ReportSelection();
+    }
+
+    /// <summary>
+    /// The number of the pane, with the number of all of them while it fills the window, and an arrow to the pane it goes
+    /// together with, such as "1/2" or "1 ↔ 2".
+    /// </summary>
+    internal void UpdateBadge()
+    {
+        var partner = _slot is null ? null : _host.PartnerSlot(WindowId);
+        SlotText.Text = $"{_slot}" + (_paneCount is { } count ? $"/{count}" : "") + (partner is { } other ? $" ↔ {other}" : "");
+        var tips = new List<string>();
+        if (_paneCount is { } all)
+            tips.Add(Tr("Pane {0} of {1} fills the window.", _slot, all));
+        if (partner is { } with && _host.LinkOf(WindowId) is { } link)
+            tips.Add(Tr("Goes together with pane {0}, from {1} here and {2} there.", with,
+                link.First == WindowId ? link.FirstAnchor : link.SecondAnchor, link.First == WindowId ? link.SecondAnchor : link.FirstAnchor));
+        ToolTip.SetTip(SlotBadge, tips.Count > 0 ? string.Join("\n", tips) : null);
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
@@ -222,7 +241,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private void NavigateTo(string directory, HistoryStep step) => Run(() => NavigateAsync(directory, step));
 
-    private async Task NavigateAsync(string directory, HistoryStep step)
+    /// <summary>
+    /// Goes to <paramref name="directory"/>. A pane linked to this one goes along when the user did this, not when this
+    /// pane is only following, so the two never send each other back and forth.
+    /// </summary>
+    private async Task NavigateAsync(string directory, HistoryStep step, bool byUser = true)
     {
         if (string.IsNullOrWhiteSpace(directory))
             return;
@@ -259,10 +282,34 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var hadFocus = ActiveList.IsKeyboardFocusWithin || AddressBox.IsKeyboardFocusWithin;
         _coordinator.NavigateWindow(WindowId, normalized);
         _host.OnNavigated(WindowId);
+        // Back and Forward go along too: the other pane goes to where this one is now, not back in its own history,
+        // which may hold other steps after a folder that it lacked.
+        var follow = byUser ? _host.FollowAsync(WindowId, normalized) : null;
         await LoadAsync(preserveFilter: false);
         // The focused row is gone; without this the keyboard would stop working in the list.
         if (hadFocus && !_disposed)
             ActiveList.Focus();
+        // Last, so that the listing of either pane does not write over it.
+        if (follow is not null && await follow is { } note && navigation == _navigationId && !_disposed)
+            ReportStatus(note);
+    }
+
+    /// <summary>
+    /// Goes where the linked pane leads, when that folder is there. What to tell when it is not, or null. A later lead
+    /// wins over one whose folder is still being looked for.
+    /// </summary>
+    internal async Task<string?> FollowAsync(string target)
+    {
+        var id = ++_followId;
+        if (WorkspaceCoordinator.PathsEqual(_state.Directory, target))
+            return null;
+        var exists = await Task.Run(() => Directory.Exists(target));
+        if (id != _followId || _disposed)
+            return null;
+        if (!exists)
+            return Tr("Pane {0} stays: {1} is not there.", _slot, target);
+        await NavigateAsync(target, HistoryStep.New, byUser: false);
+        return null;
     }
 
     private void RecordHistory(string current, string next, HistoryStep step)
@@ -858,6 +905,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             KeyTable.Up => Now(GoUp),
             KeyTable.Compare => Now(Compare),
             KeyTable.Zoom => Now(ToggleZoom),
+            KeyTable.Link => Now(ToggleLink),
             _ => null
         };
         if (action is null)
@@ -1004,6 +1052,16 @@ public sealed partial class FolderPane : UserControl, IDisposable
             foreach (var (number, folder) in others)
                 Add(Tr("Compare with pane {0} ({1})", number, PathResolver.NameOf(folder)), compareKey, Now(() => CompareWith(number)));
             Add(_zoomed ? Tr("Show all panes") : Tr("Fill the window with this pane"), KeyText(KeyTable.Zoom), Now(ToggleZoom));
+            if (_host.PartnerSlot(WindowId) is { } partner)
+            {
+                Add(Tr("Stop going together with pane {0}", partner), KeyText(KeyTable.Link), Now(ToggleLink));
+            }
+            else
+            {
+                var linkKey = others.Count == 1 ? KeyText(KeyTable.Link) : null;
+                foreach (var (number, folder) in others)
+                    Add(Tr("Go together with pane {0} ({1})", number, PathResolver.NameOf(folder)), linkKey, Now(() => LinkWith(number)));
+            }
         }
 
         menu.Items.Add(new Separator());
@@ -1074,30 +1132,62 @@ public sealed partial class FolderPane : UserControl, IDisposable
     }
 
     /// <summary>Compares with the other pane, or lets the user choose one when the group has more.</summary>
-    private void Compare()
+    private void Compare() => WithOtherPane(
+        Tr("Bind another folder here to compare with it."), (number, folder) => Tr("Compare with pane {0} ({1})", number, folder), CompareWith);
+
+    /// <summary>Does this with the other pane of the group, or lets the user choose one when the group has more.</summary>
+    private void WithOtherPane(string none, Func<int, string, string> label, Action<int> act)
     {
         var others = OtherPanes();
         if (others is [])
         {
-            ReportStatus(Tr("Bind another folder here to compare with it."));
+            ReportStatus(none);
             return;
         }
 
         if (others is [var only])
         {
-            CompareWith(only.Number);
+            act(only.Number);
             return;
         }
 
         var menu = new MenuFlyout();
         foreach (var (number, folder) in others)
         {
-            var item = new MenuItem { Header = Tr("Compare with pane {0} ({1})", number, PathResolver.NameOf(folder)) };
-            item.Click += (_, _) => CompareWith(number);
+            var item = new MenuItem { Header = label(number, PathResolver.NameOf(folder)) };
+            item.Click += (_, _) => act(number);
             menu.Items.Add(item);
         }
 
         menu.ShowAt((ActiveList.SelectedItem is { } selected ? ActiveList.ContainerFromItem(selected) : null) ?? (Control)ActiveList);
+    }
+
+    /// <summary>Links this pane with another of the group, or ends the link it has.</summary>
+    private void ToggleLink()
+    {
+        if (_host.PartnerSlot(WindowId) is { } partner)
+        {
+            _host.Unlink(WindowId);
+            ReportStatus(Tr("Pane {0} and pane {1} no longer go together.", _slot, partner));
+            return;
+        }
+
+        WithOtherPane(Tr("Bind another folder here to go together with it."), (number, folder) => Tr("Go together with pane {0} ({1})", number, folder), LinkWith);
+    }
+
+    private void LinkWith(int number)
+    {
+        if (_state.GroupId is not { } id || _coordinator.FindGroup(id) is not { } group || number < 1 || number > group.MemberIds.Count)
+            return;
+        var otherId = group.MemberIds[number - 1];
+        var other = _coordinator.FindWindow(otherId)?.Directory ?? "";
+        if (!_host.Link(WindowId, otherId))
+        {
+            ReportStatus(Tr("Open a folder in both panes to let them go together."));
+            return;
+        }
+
+        ReportStatus(Tr("Pane {0} and pane {1} go together now, from {2} and {3}.", _slot, number, PathResolver.NameOf(_state.Directory), PathResolver.NameOf(other)));
     }
 
     /// <summary>

@@ -31,6 +31,7 @@ public sealed class KeyTable
     public const string Properties = "properties";
     public const string Compare = "compare";
     public const string Zoom = "zoom";
+    public const string Link = "link";
 
     private const uint Ctrl = Shortcut.Control;
     private const uint Alt = Shortcut.Alt;
@@ -161,7 +162,8 @@ public sealed class KeyTable
             new(NewFolder, "New folder", [K(Ctrl | Shift, 'N')]),
             new(Reopen, "Reopen a closed folder", [K(Ctrl | Shift, 'T')]),
             new(Compare, "Compare with another pane", [K(Ctrl | Shift, 'D')]),
-            new(Zoom, "Fill the window with this pane, or show all again", [K(0, 0x7A)])
+            new(Zoom, "Fill the window with this pane, or show all again", [K(0, 0x7A)]),
+            new(Link, "Go together with another pane, or go alone again", [K(Ctrl | Shift, 'L')])
         ];
         if (OperatingSystem.IsWindows())
             actions.Add(new(Properties, "Properties", [K(Alt, 0x0D)]));

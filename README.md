@@ -66,6 +66,7 @@ Nothing to pick from a list, no layout to choose first: you build the shape by p
 **In a group,** `Alt+2` moves what you chose to pane 2 and `Alt+Shift+2` copies it there.
 
 - **Compare two folders.** `Ctrl+Shift+D`, or the right-click menu, compares a pane with another: what only one side has is selected there, so `Alt+Shift+2` copies it over, and the status line names the files of the same name with another size or date. It goes by name, size and date: two files it does not name may still differ inside. Only what is listed is compared, so a filter such as `*.pdf` narrows it down.
+- **Two panes that go together.** `Ctrl+Shift+L`, or the right-click menu, links a pane with another, from the folders they show now. Open `Month 2` on one side and the other goes to its own `Month 2`; where it has none, it stays and says which folder is missing, and the two line up again at the next month. Back, Forward and Up go along too. The number of each pane shows the link, such as `1 ↔ 2`, and the link ends when you press the key again or the group comes apart.
 - **One pane for a moment.** `F11` lets a pane fill the window, and `F11` again shows them all as they were. The other folders stay open and up to date meanwhile.
 
 ## Find it in the subfolders
@@ -156,6 +157,7 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | `Alt+1` … `Alt+9` | In a group: move the selection to that pane (`Alt+Shift` copies) |
 | `Ctrl+Shift+D` | In a group: compare with another pane |
 | `F11` | In a group: let this pane fill the window, or show all again |
+| `Ctrl+Shift+L` | In a group: let this pane and another go together, or alone again |
 | `Ctrl+Z` | Undo the latest copy, move, rename, new folder or delete |
 | `Alt+Enter` | Properties |
 | `Shift` + right click | The right-click menu of Windows, with what other programs add |

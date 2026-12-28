@@ -26,6 +26,22 @@ public static class PathResolver
         return OperatingSystem.IsWindows() && Path.IsPathFullyQualified(directory) && !directory.StartsWith(@"\\", StringComparison.Ordinal) ? ThisPc : null;
     }
 
+    /// <summary>
+    /// The way from <paramref name="root"/> down to <paramref name="path"/>: empty for the root itself, null when the path
+    /// is not inside it. "Reports2" is not inside "Reports".
+    /// </summary>
+    public static string? RelativeWithin(string root, string path)
+    {
+        if (IsThisPc(root) || IsThisPc(path))
+            return null;
+        root = Path.TrimEndingDirectorySeparator(root);
+        path = Path.TrimEndingDirectorySeparator(path);
+        if (string.Equals(root, path, Comparison))
+            return string.Empty;
+        var start = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        return path.StartsWith(start, Comparison) ? path[start.Length..] : null;
+    }
+
     /// <summary>The last part of the path, or the whole path for a root such as "C:\" or "/".</summary>
     public static string NameOf(string path) =>
         IsThisPc(path) ? ThisPcName : Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
