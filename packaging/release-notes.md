@@ -1,16 +1,17 @@
-**FoldCall v0.5.1.** When Windows will not rename something because it is in use, FoldCall says who has it.
+**FoldCall v0.6.0.** Check two folders against each other before you send them, see how much you chose, and give one pane the whole window for a moment.
 
 ## New
 
-- **Who holds it.** When a file or folder cannot be renamed because a program has it open, the error names that program and its process number, such as `cmd.exe (1592): thang`. For a folder it also says what the program holds inside, so a terminal standing in a subfolder or a document open deep down is found too, although Windows itself only says *access denied*.
-- **Also on Ctrl+Z.** Taking back a rename that is now refused names the program in the same way.
+- **Compare two folders.** In a group, `Ctrl+Shift+D` or the right-click menu compares a pane with another. What only one side has is selected on that side, so `Alt+Shift+2` copies it over. Files of the same name with another size or date are named in the status line.
+- **How much you chose.** The status line adds up the size of the chosen files, such as *2 selected, 10.0 MB*. Chosen folders are not counted, and the status says so.
+- **One pane for a moment.** `F11` lets a pane fill its group window, and `F11` again shows all panes as they were. The other folders stay open and up to date meanwhile.
+- **Where a preset's dialogs go.** For a preset of several folders, the settings let you choose which one an Open or Save dialog goes to on its key or its button under the dialog, such as *Export*. Until you choose, it is the first folder, as before.
 
 ## Good to know
 
-- It only looks. Nothing is closed or stopped: save your work in that program, close it, and rename again.
-- Programs of another user, or running as administrator, cannot be seen and are left out. A program that is named is where to look first, not always the only cause.
-- When nobody is found, for example when the folder really is protected, the message of Windows stays as it was.
-- The way it reads which program holds what comes from File Locksmith of Microsoft PowerToys, under its MIT licence. PowerToys does not need to be installed.
+- Comparing goes by name, size and date, and two seconds apart counts as the same date. Two files it does not name may still differ inside: it never reads them, and it never copies anything by itself.
+- It compares what the panes list, so a filter such as `*.pdf` narrows it down. Search results and This PC cannot be compared.
+- `Ctrl+Shift+D` and `F11` can be changed in **Settings → Change keys...**.
 
 ## Install
 
