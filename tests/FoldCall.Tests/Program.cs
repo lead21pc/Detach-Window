@@ -65,6 +65,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Calls and their homes survive a restart", Sync(TestCallsSurviveARestart)),
     ("Calls of older versions are let go, and the user is told", Sync(TestOldCallsAreLetGo)),
     ("Sending home what was arranged by hand changes nothing", Sync(TestSendingHomeWithoutACall)),
+    ("Search reads words, *.pdf and ? as Everything does, also in the filter of the open folder", Sync(TestSearchQuery)),
+    ("Search finds names in subfolders, leaves out hidden ones, does not go round links and tells what it could not read", Sync(TestFolderSearch)),
+    ("Search stops soon after a cancel and hands nothing over after it", Sync(TestFolderSearchCancels)),
     ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync)
 };
 
@@ -822,7 +825,9 @@ static void WithTempDirectory(Action<string> body)
     }
     finally
     {
-        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        // Links are not entered: on Windows a link back up would make it go round until the path is too long.
+        var everyFile = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        foreach (var file in Directory.EnumerateFiles(root, "*", everyFile))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(root, recursive: true);
     }
@@ -1973,6 +1978,156 @@ static void TestSendingHomeWithoutACall()
     AssertEqual(look, Look(c), "With nothing called there is nowhere to go: nothing is taken apart");
     AssertTrue(!home.Changed, "and it says so");
 }
+
+static void TestSearchQuery()
+{
+    static bool M(string query, string name) => SearchQuery.Parse(query).Matches(name);
+    AssertTrue(M("hoadon", "2026-HoaDon-03.pdf"), "Part of a name, in any case");
+    AssertTrue(M("hoadon pdf", "hoadon-03.pdf") && !M("hoadon xlsx", "hoadon-03.pdf"), "Every word must be there");
+    AssertTrue(M("*.pdf", "a.PDF") && !M("*.pdf", "a.pdf.txt") && !M("*.pdf", "pdf"), "A pattern matches the whole name");
+    AssertTrue(M("hoadon *.pdf", "hoadon-03.pdf") && !M("hoadon *.pdf", "hoadon-03.xlsx"), "Words and patterns together");
+    AssertTrue(M("a?.txt", "ab.txt") && !M("a?.txt", "abc.txt"), "? is one character");
+    AssertTrue(M("(1)", "report (1).docx") && M("[a]*", "[a] b.txt") && !M("[a]*", "a b.txt") && M("a+b.*", "a+b.c"), "Signs of patterns are only letters");
+    AssertTrue(M("hóa đơn", "Hóa Đơn tháng 3.pdf"), "Vietnamese");
+    AssertTrue(M("hóa", "Ho\u0301a.pdf"), "Accents kept apart in the name still match");
+    AssertTrue(M("", "anything") && M("   ", "anything") && SearchQuery.Parse(" ").IsEmpty, "Nothing typed matches everything");
+    AssertTrue(!M("x", "") , "An empty name has no x");
+
+    var listed = FileOperationService.FilterAndSort(
+        [Entry("a.pdf"), Entry("b.pdf.txt"), Entry("hoadon.pdf"), Entry("hoadon.xlsx")], "*.pdf", SortField.Name, true);
+    AssertEqual("a.pdf hoadon.pdf", string.Join(" ", listed.Select(e => e.Name)), "The filter of the open folder reads the same");
+    static FileEntry Entry(string name) => new(name, name, false, 0, DateTime.MinValue, "", Path.GetExtension(name));
+}
+
+static void TestFolderSearch() => WithTempDirectory(root =>
+{
+    string Write(string relative)
+    {
+        var path = Path.Combine(root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, relative);
+        return path;
+    }
+
+    Write("hoadon-root.pdf");
+    Write(Path.Combine("Khach A", "2026", "Q1", "hoadon-03.pdf"));
+    Write(Path.Combine("Khach A", "2026", "hopdong.docx"));
+    Write(Path.Combine("Khach B", "hoadon-07.PDF"));
+    var hiddenFile = Write(Path.Combine("Khach B", ".hoadon-an.pdf"));
+    var hiddenFolder = Path.Combine(root, ".luu");
+    Write(Path.Combine(".luu", "hoadon-cu.pdf"));
+    if (OperatingSystem.IsWindows())
+    {
+        File.SetAttributes(hiddenFile, File.GetAttributes(hiddenFile) | FileAttributes.Hidden);
+        File.SetAttributes(hiddenFolder, File.GetAttributes(hiddenFolder) | FileAttributes.Hidden);
+        var system = Write(Path.Combine("Khach B", "hoadon-he-thong.pdf"));
+        File.SetAttributes(system, FileAttributes.System);
+    }
+
+    // A link back up must not make it go round.
+    var linked = false;
+    try
+    {
+        Directory.CreateSymbolicLink(Path.Combine(root, "Khach A", "vong"), root);
+        linked = true;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+    }
+
+    List<FileEntry> Find(string query, bool hidden, out SearchSummary summary, int limit = FolderSearch.DefaultLimit)
+    {
+        var found = new List<FileEntry>();
+        summary = FolderSearch.Run(root, SearchQuery.Parse(query), hidden, found.AddRange, CancellationToken.None, limit);
+        return found;
+    }
+
+    var shown = Find("hoadon *.pdf", false, out var summary);
+    var names = shown.Select(e => e.Name).Order(StringComparer.Ordinal).ToList();
+    var expected = new List<string> { "hoadon-03.pdf", "hoadon-07.PDF", "hoadon-root.pdf" };
+    if (OperatingSystem.IsWindows())
+        expected.Add("hoadon-he-thong.pdf");
+    AssertEqual(string.Join(" ", expected.Order(StringComparer.Ordinal)), string.Join(" ", names), "Found deep down, hidden ones left out, system ones kept as the list keeps them");
+    AssertEqual(Path.Combine("Khach A", "2026", "Q1"), shown.Single(e => e.Name == "hoadon-03.pdf").Within, "The folder it is in, from the one searched");
+    AssertEqual("", shown.Single(e => e.Name == "hoadon-root.pdf").Within, "Right in the searched folder");
+    AssertTrue(!summary.Truncated && !summary.Cancelled && summary.Unreadable == 0, "Searched everything");
+    AssertEqual(linked ? 1 : 0, Find("vong", false, out _).Count, "The link is found");
+
+    var all = Find("hoadon *.pdf", true, out _).Select(e => e.Name).ToList();
+    AssertTrue(all.Contains(".hoadon-an.pdf") && all.Contains("hoadon-cu.pdf"), "With hidden items shown, hidden files and what is in hidden folders are found");
+
+    AssertEqual(2, Find("hoadon", false, out var limited, limit: 2).Count, "Stops at the limit");
+    AssertTrue(limited.Truncated, "and says so");
+
+    var threw = false;
+    try
+    {
+        FolderSearch.Run(PathResolver.ThisPc, SearchQuery.Parse("x"), true, _ => { }, CancellationToken.None);
+    }
+    catch (ArgumentException)
+    {
+        threw = true;
+    }
+
+    AssertTrue(threw, "This PC is not searched: that would be every drive");
+
+    // A folder that cannot be read is told, and the others are still searched.
+    if (OperatingSystem.IsWindows())
+        return;
+    var locked = Path.Combine(root, "Khach C");
+    Write(Path.Combine("Khach C", "hoadon-khoa.pdf"));
+    Write(Path.Combine("Khach D", "sau", "hoadon-sau.pdf"));
+    File.SetUnixFileMode(locked, UnixFileMode.None);
+    try
+    {
+        if (Directory.EnumerateFileSystemEntries(locked).Any())
+        {
+            Console.WriteLine("       (a locked folder is still readable for this user, as for root: not tried)");
+            return;
+        }
+    }
+    catch (UnauthorizedAccessException)
+    {
+    }
+
+    try
+    {
+        var found = Find("hoadon", false, out var partly).Select(e => e.Name).ToList();
+        AssertTrue(partly.Unreadable == 1 && partly.FirstUnreadable == locked, $"The locked folder is told: {partly.Unreadable}, {partly.FirstUnreadable}");
+        AssertTrue(found.Contains("hoadon-sau.pdf") && found.Contains("hoadon-07.PDF") && !found.Contains("hoadon-khoa.pdf"), "The others are still searched");
+    }
+    finally
+    {
+        File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+});
+
+static void TestFolderSearchCancels() => WithTempDirectory(root =>
+{
+    for (var i = 0; i < 300; i++)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, $"k{i}", "a", "b")).FullName;
+        for (var j = 0; j < 20; j++)
+            File.WriteAllText(Path.Combine(folder, $"f{j}.txt"), "");
+    }
+
+    using var cancel = new CancellationTokenSource();
+    var calledAfter = false;
+    var summary = FolderSearch.Run(root, SearchQuery.Parse("f"), true, _ =>
+    {
+        if (cancel.IsCancellationRequested)
+            calledAfter = true;
+        cancel.Cancel();
+    }, cancel.Token);
+    AssertTrue(summary.Cancelled && summary.FoldersSearched < 900, $"Stops soon after a cancel: {summary.FoldersSearched} folders");
+    AssertTrue(!calledAfter, "Nothing is handed over after the cancel");
+
+    using var early = new CancellationTokenSource();
+    early.CancelAfter(20);
+    var nothing = FolderSearch.Run(root, SearchQuery.Parse("no such name"), true, _ => calledAfter = true, early.Token);
+    AssertTrue(!calledAfter, "Looking for a name that is nowhere hands nothing over");
+    AssertTrue(nothing.Cancelled || nothing.FoldersSearched == 901, "and either stops on the cancel or has searched everything");
+});
 
 sealed class TestShell(string bin) : IFileShell
 {

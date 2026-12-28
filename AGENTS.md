@@ -74,7 +74,7 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 ### User interface
 
 - `WindowHost.Sync()` makes the open windows match the coordinator. A `FolderPane` belongs to a folder and moves between windows, so history, selection and scroll position survive binding.
-- Everything the user needs is on the title bar. Do not add function buttons inside the window.
+- Everything the user needs is on the title bar. Do not add function buttons inside the window. The one exception, by the owner's choice, is the button beside the filter that searches the subfolders.
 - One click binds: after the bind button, a click on another folder window puts the folders there. Escape stops.
 - Keyboard focus must follow the selected row when the list refreshes.
 - Drops are copied or moved by the app itself, which always answers "copied" to the source, so no other program deletes a file that failed to arrive.
@@ -89,6 +89,9 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - Ctrl+Shift+T reopens folders closed by the user in this run, latest first, at their place. Closing by a preset going home does not count.
 - A file named `portable` next to the app moves all data to `data` beside it (`WorkspaceStorage.PortableDirectory`).
 - The look comes from a style, Glass, Paper or Ink (`LookStyle`, `Looks`): colours, corners, sizes and fonts are resources filled from `styles/<name>.json`, which the user may edit; what a file leaves out comes from the defaults, and a broken file gives the defaults and is reported, never rewritten. Write colours, corners and font sizes in new UI as `DynamicResource` from the style, not as fixed values. What is drawn differently per style goes in `App.axaml` under `Window.paper` or `Window.ink`. Only Glass is see-through.
+- Searching the subfolders (`Core/FolderSearch.cs`, `desktop/UI/PaneSearch.cs`) looks only below the open folder, never This PC: no index, no service in the background, no search inside files. It skips hidden items unless they are shown, does not go into links or junctions, and counts and names the folders it cannot read instead of passing over them (`IgnoreInaccessible` stays off). The filter and the search read words, `*` and `?` the same way (`SearchQuery`).
+- Every search has its number in `PaneSearch`; what an older one finds or reports after a newer one started is dropped. Cancelling only saves work: never rely on it for what is shown.
+- Found items live in other folders than the open one. Work on them goes by each item's `FullPath`, and Windows' menu and Properties get the folder the items are really in: items of several folders are refused there with a message, never passed with the open folder. `ShellMenu` checks this too.
 - `PathResolver.ThisPc` lists the drives. It is above every drive on Windows, and nothing can be pasted or dropped there.
 
 ## Generated files
@@ -113,3 +116,4 @@ Expected ignored paths include:
 4. `SummonDirectory` and `Call` reuse open windows, and `TakeBack` follows the layers of the presets that share folders and restores every place and group.
 5. `PaneLayout` without holes, and atomic JSON state persistence/recovery including the conversion of old settings.
 6. Async directory enumeration, filtering/sorting, copy/move/rename/new-folder/cycle-guard, and debounced watching.
+7. Search in the subfolders: what it finds and leaves out, unreadable folders, that only the latest search is shown, and that found items of the same name in different folders are never mixed up.
