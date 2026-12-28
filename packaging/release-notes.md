@@ -1,17 +1,19 @@
-**FoldCall v0.7.0.** Let two panes of a group go through their folders together, such as the originals and the copies you sent.
+**FoldCall v0.8.0.** Rename many files at once, and see every new name before anything changes.
 
 ## New
 
-- **Two panes that go together.** In a group, `Ctrl+Shift+L` or the right-click menu links a pane with another. The folders they show then are where both start. When you open `Month 1` on one side, the other side opens its own `Month 1`. Back, Forward and Up go along too, and either pane can lead.
-- **A folder one side lacks.** If the other side has no folder of that name, that pane stays where it is and the status line names the folder it did not find. When you open a folder both have, they line up again.
-- **The sign of a link.** A linked pane shows *1 ↔ 2* beside its number, and its tooltip names the two folders it started from.
+- **Rename several files at once.** Select two or more files and press `F2`, or choose *Rename* in the right-click menu of FoldCall or in Windows' own menu (`Shift` + right click). A preview shows each file with the name it will get.
+- **Number them.** Write a pattern such as `HD##`: the files become HD01, HD02 and on, in the order the list shows them, as one sequence even across the folders of a search. Each `#` is a digit, and a number that needs more gets them, as HD100.
+- **Find and replace.** Replace a piece of text in the names, exactly as written: capitals count, so `hd` can become `HD`.
+- **The extension stays.** Only the name before it changes.
+- **Nothing is put over another file.** The preview stops names that Windows would refuse or change, two files that would end with one name in one folder, and names that other items keep. Files that swap names, or pass them along, are renamed in a safe order.
+- **When a file is in use.** The files that depend on it are put back as they were, the others are renamed all the same, and the message names the program that holds the file.
+- **One `Ctrl+Z`** takes the whole batch back.
 
 ## Good to know
 
-- Going above the folder a pane started from leaves the other pane where it is, and the status says so.
-- A link lasts until you press `Ctrl+Shift+L` again, a pane leaves the group or closes, or the group comes apart. It is not kept for the next start.
-- With more than two panes in a group, you choose which pane to go with.
-- `Ctrl+Shift+L` can be changed in **Settings → Change keys...**.
+- Folders are not renamed in a batch. With a folder in the selection, FoldCall says so; `F2` on one folder or one file works as before.
+- Fixed: a rename that only changes capitals no longer leaves the item under a temporary name when it fails half way.
 
 ## Install
 
