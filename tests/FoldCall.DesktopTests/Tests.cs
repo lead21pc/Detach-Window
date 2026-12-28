@@ -68,7 +68,8 @@ internal static class Tests
         ("The status adds up the size of the chosen files and leaves the folders out", SelectionSize),
         ("Comparing two panes selects what each lacks, and Alt with Shift copies it over", ComparePanes),
         ("F11 lets one pane fill the window and shows all again, with the shape and the others as they were", ZoomPane),
-        ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes)
+        ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes),
+        ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes)
     ];
 
     private static void Check(bool condition, string message)
@@ -1671,6 +1672,76 @@ internal static class Tests
         app.Host.DetachMember(right.WindowId);
         await WaitAsync(() => app.Group is null, "the group to dissolve");
         Check(app.Host.LinkOf(left.WindowId) is null, "The link outlived the group.");
+    }
+
+    private static async Task ThreePanes(Session app)
+    {
+        var a = app.Folder("three/a", "01.pdf", "02.pdf", "03.pdf");
+        var b = app.Folder("three/b", "01.pdf", "b-only.pdf");
+        var c = app.Folder("three/c", "01.pdf", "c-only.pdf");
+        foreach (var root in new[] { a, b, c })
+            Directory.CreateDirectory(Path.Combine(root, "Month 1"));
+        var group = await app.GatherAsync(PaneLayout.Columns(3), a, b, c);
+        await SettleAsync();
+        List<FolderPane> Shown() => group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var panes = Shown();
+        var (first, second, third) = (panes.Single(p => DirectoryOf(p) == a), panes.Single(p => DirectoryOf(p) == b), panes.Single(p => DirectoryOf(p) == c));
+        string Badges() => $"{Find<TextBlock>(first, "SlotText").Text} | {Find<TextBlock>(second, "SlotText").Text} | {Find<TextBlock>(third, "SlotText").Text}";
+        string Where() => $"{DirectoryOf(first)} | {DirectoryOf(second)} | {DirectoryOf(third)}, badges {Badges()}, status '{StatusOf(group)}'";
+        await group.ActivateAsync();
+        await WaitAsync(() => group.IsActive, "the group window");
+
+        // Compare asks which pane, and compares with the one chosen.
+        await ClickRowAsync(first, "01.pdf");
+        await Input.PressAsync(Key.D, Command | KeyModifiers.Shift);
+        await ChooseAsync(group, "Compare with pane 3");
+        await WaitAsync(() => Selected(first) is ["02.pdf", "03.pdf"] && Selected(third) is ["c-only.pdf"],
+            $"what pane 1 and pane 3 lack to be selected, not {string.Join(",", Selected(first))} | {string.Join(",", Selected(third))}");
+        Check(Selected(second).Count == 0, "Pane 2 was compared too.");
+        Check(StatusOf(group).Contains("pane 3 (c)", StringComparison.Ordinal), StatusOf(group));
+
+        // Link asks which pane too; only that one follows.
+        await ClickRowAsync(first, "Month 1");
+        await Input.PressAsync(Key.L, Command | KeyModifiers.Shift);
+        await ChooseAsync(group, "Go together with pane 3");
+        await WaitAsync(() => Badges() == "1 ↔ 3 | 2 | 3 ↔ 1", $"the link signs, not {Badges()}");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => DirectoryOf(first) == Path.Combine(a, "Month 1") && DirectoryOf(third) == Path.Combine(c, "Month 1"), $"panes 1 and 3 in month 1, not {Where()}");
+        Check(DirectoryOf(second) == b, $"Pane 2 followed: {Where()}");
+        await Input.PressAsync(Key.Back);
+        await WaitAsync(() => DirectoryOf(first) == a && DirectoryOf(third) == c, $"both back, not {Where()}");
+        await Input.PressAsync(Key.L, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Badges() == "1 | 2 | 3", $"no link, not {Badges()}");
+
+        // Linked while pane 1 fills the window: the hidden pane follows, and the link is there when all are shown again.
+        await ClickRowAsync(first, "Month 1");
+        await Input.PressAsync(Key.F11);
+        await WaitAsync(() => Shown() is [var only] && only == first, "only pane 1 on screen");
+        await Input.PressAsync(Key.L, Command | KeyModifiers.Shift);
+        await ChooseAsync(group, "Go together with pane 3");
+        await WaitAsync(() => Find<TextBlock>(first, "SlotText").Text == "1/3 ↔ 3", $"the link sign while zoomed, not {Badges()}");
+        Check(Shown() is [var still] && still == first, "Linking showed all panes again.");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => DirectoryOf(first) == Path.Combine(a, "Month 1") && DirectoryOf(third) == Path.Combine(c, "Month 1"), $"the hidden pane to follow, not {Where()}");
+        await Input.PressAsync(Key.F11);
+        await WaitAsync(() => Shown().Count == 3, "all three panes again");
+        await WaitAsync(() => Badges() == "1 ↔ 3 | 2 | 3 ↔ 1", $"the link after zooming back, not {Badges()}");
+        await Input.PressAsync(Key.Back);
+        await WaitAsync(() => DirectoryOf(first) == a && DirectoryOf(third) == c, $"both back after zooming, not {Where()}");
+        Check(DirectoryOf(second) == b, $"Pane 2 moved: {Where()}");
+    }
+
+    /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>
+    private static async Task ChooseAsync(GlassWindow window, string startsWith)
+    {
+        // The menu takes the keyboard when it opens: its items are beside the one in focus.
+        MenuItem? item = null;
+        await WaitAsync(() => (item = (window.FocusManager?.GetFocusedElement() as Control)?.GetVisualAncestors().OfType<MenuFlyoutPresenter>().FirstOrDefault()?
+            .GetVisualDescendants().OfType<MenuItem>()
+            .FirstOrDefault(m => (m.Header as string)?.StartsWith(startsWith, StringComparison.Ordinal) == true)) is { IsEffectivelyVisible: true },
+            $"the menu item '{startsWith}'");
+        await SettleAsync();
+        await Input.ClickAsync(CenterOf(item!));
     }
 
     private static async Task SearchStaysResponsive(Session app)

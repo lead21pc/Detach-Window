@@ -31,6 +31,8 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Windows is asked about the folder a found item is in, and only of one folder", PropertiesOfFoundItems),
     ("A folder that cannot be renamed because a program stands in it names that program", RenameNamesProgramInFolder),
     ("A batch rename names the program that holds a file and renames the rest", BatchRenameNamesProgramAndRenamesTheRest),
+    ("Rename in Windows' menu opens the batch rename for several files, and refuses folders", WindowsMenuRenamesSeveral),
+    ("A preset's key on a Save As dialog goes to the folder chosen for dialogs", PresetKeyOnSaveDialogGoesToChosenFolder),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
@@ -613,6 +615,127 @@ static void BatchRenameNamesProgramAndRenamesTheRest(AppSession app)
     {
         holder.Kill(entireProcessTree: true);
         holder.WaitForExit();
+    }
+}
+
+static void WindowsMenuRenamesSeveral(AppSession app)
+{
+    var root = app.Folder("menu rename", "scan1.txt", "scan2.txt");
+    Directory.CreateDirectory(Path.Combine(root, "kept"));
+    var window = app.OpenFolder(root);
+    Wait.Until(() => window.ItemNames.Count == 3, "the folder and the files");
+
+    void ChooseRename(string under)
+    {
+        Native.Activate(window.Hwnd);
+        var (x, y) = AppWindow.CenterOf(window.Item(under));
+        Native.RightClick(x, y, shift: true);
+        var menu = Wait.For(() => Native.TopLevelWindows("#32768", app.ProcessId).FirstOrDefault(), h => h != IntPtr.Zero, "Windows' menu");
+        var rename = Wait.For(() => AutomationElement.FromHandle(menu).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.NameProperty, "Rename")), e => e is not null, "Rename in Windows' menu",
+            describe: () =>
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(menu), text, 1);
+                return text.ToString();
+            });
+        ((InvokePattern)rename!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+    }
+
+    // Two files: the batch rename of FoldCall, not one name box.
+    window.Select("scan1.txt", "scan2.txt");
+    ChooseRename("scan1.txt");
+    var dialog = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Rename 2 files"),
+        h => h != IntPtr.Zero, "the batch rename");
+    var pattern = Wait.For(() => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+        new PropertyCondition(AutomationElement.AutomationIdProperty, "PatternBox")), e => e is not null, "the pattern box");
+    pattern.SetFocus();
+    ((ValuePattern)pattern.GetCurrentPattern(ValuePattern.Pattern)).SetValue("HD##");
+    Thread.Sleep(300);
+    Native.Press(Native.VK_RETURN);
+    Wait.Until(() => File.Exists(Path.Combine(root, "HD01.txt")) && File.Exists(Path.Combine(root, "HD02.txt")), "the numbered files");
+    Check(File.ReadAllText(Path.Combine(root, "HD01.txt")) == "scan1.txt", "The numbers do not follow the order shown.");
+    Wait.Until(() => window.ItemNames.Contains("HD02.txt"), "the new names in the list");
+
+    // A folder in the selection: told, and nothing opens.
+    window.Select("kept", "HD01.txt");
+    ChooseRename("HD01.txt");
+    Wait.For(() => window.ErrorBarText, t => t.Contains("only when all of them are files", StringComparison.Ordinal), "the message about folders",
+        describe: () => $"error: '{window.ErrorBarText}'");
+    Check(!Native.TopLevelWindows(_ => true, app.ProcessId).Any(h => Native.Title(h).StartsWith("Rename", StringComparison.Ordinal)), "A rename opened with a folder selected.");
+    Check(Directory.Exists(Path.Combine(root, "kept")) && File.Exists(Path.Combine(root, "HD01.txt")), "Something was renamed.");
+}
+
+static void PresetKeyOnSaveDialogGoesToChosenFolder(AppSession app)
+{
+    var notepadPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+    if (!File.Exists(notepadPath))
+        throw new TestSkipped("There is no Notepad here to open a dialog with.");
+    var (first, second) = (app.Folder("report source"), app.Folder("report export", "picked.txt"));
+    File.WriteAllText(app.StatePath, JsonSerializer.Serialize(new
+    {
+        Presets = new[]
+        {
+            new
+            {
+                Id = Guid.NewGuid(),
+                Name = "Report",
+                Items = new[] { new { Directories = new[] { first, second } } },
+                Key = new { Modifiers = TestModifiers, VirtualKey = (uint)Native.VK_F8 },
+                OnTitleBar = true,
+                DialogFolder = second
+            }
+        }
+    }));
+    app.OpenFolder(app.Folder("elsewhere"));
+
+    using var notepad = Process.Start(notepadPath)!;
+    try
+    {
+        var main = Wait.For(() => { notepad.Refresh(); return notepad.MainWindowHandle; }, h => h != IntPtr.Zero, "Notepad", timeoutMs: 15000);
+        Native.Activate(main);
+        Thread.Sleep(500);
+        // A new file is saved as a new one: Ctrl+S asks where.
+        Native.Press(Native.VK_CONTROL, 'S');
+        var dialog = Wait.For(() => Native.TopLevelWindows("#32770").FirstOrDefault(h => Native.Title(h) == "Save As"), h => h != IntPtr.Zero, "the Save As dialog", timeoutMs: 15000);
+        Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "FoldCall dialog strip"), h => h != IntPtr.Zero, "the strip under the dialog");
+        var nameBox = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+            new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.NameProperty, "File name:")));
+        if (nameBox?.GetCurrentPattern(ValuePattern.Pattern) is ValuePattern value)
+            value.SetValue("keep this name");
+        Native.Activate(dialog);
+        Thread.Sleep(300);
+
+        Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F8);
+        Wait.For(() => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, $"Address: {second}")),
+            e => e is not null, "the dialog to show the second folder", timeoutMs: 10000,
+            describe: () =>
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(dialog), text, 1);
+                return text.ToString();
+            });
+        Check(AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, $"Address: {first}")) is null, "The dialog went to the first folder.");
+        Check(!app.Windows().Any(h => Native.Title(h).StartsWith("report source", StringComparison.Ordinal)), "The key called the preset's windows instead.");
+        if (nameBox is not null)
+            Wait.Until(() => ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).Current.Value == "keep this name", "the name typed before to come back", timeoutMs: 5000);
+        Native.CloseWindow(dialog);
+        Wait.Until(() => Native.TopLevelWindows("#32770").All(h => h != dialog), "the dialog to close");
+    }
+    finally
+    {
+        foreach (var process in Process.GetProcessesByName("notepad"))
+        {
+            try
+            {
+                if (process.StartTime >= notepad.StartTime.AddSeconds(-1))
+                    process.Kill();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Gone already, or not ours to stop.
+            }
+        }
     }
 }
 
