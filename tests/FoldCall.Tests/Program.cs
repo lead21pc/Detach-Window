@@ -73,7 +73,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("WorkspaceStorage saves although another program briefly holds the file", TestSaveWhileFileIsHeldAsync),
     ("The status adds up the size of the chosen files and names the folders it leaves out", Sync(TestSelectionSize)),
     ("Comparing two folders finds what one side lacks and what differs in size or date, and never calls two files the same", Sync(TestFolderComparison)),
-    ("A preset's Open and Save dialogs go to the chosen folder, which is saved, and else to its first", Sync(TestDialogFolder))
+    ("A preset's Open and Save dialogs go to the chosen folder, which is saved, and else to its first", Sync(TestDialogFolder)),
+    ("Linked panes find the same way below their own anchors, and nothing outside them", Sync(TestPaneLink))
 };
 
 var passed = 0;
@@ -2340,6 +2341,35 @@ static void TestDialogFolder() => WithTempDirectory(root =>
     File.WriteAllText(path, json.Replace("\"DialogFolder\"", "\"Unused\"", StringComparison.Ordinal));
     AssertEqual(source, WorkspaceStorage.Load(path).Presets.Single().DialogTarget(), "A preset saved before 0.6 goes to its first folder");
 });
+
+static void TestPaneLink()
+{
+    var top = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "fc-link"));
+    var (originals, submitted) = (Path.Combine(top, "Originals"), Path.Combine(top, "Submitted"));
+    var (left, right) = (Guid.NewGuid(), Guid.NewGuid());
+    var link = new PaneLink(left, originals, right, submitted);
+
+    AssertEqual("", PathResolver.RelativeWithin(originals, originals + Path.DirectorySeparatorChar), "The anchor itself");
+    AssertEqual(Path.Combine("Month 2", "Invoices"), PathResolver.RelativeWithin(originals, Path.Combine(originals, "Month 2", "Invoices")), "Two steps down");
+    AssertEqual<string?>(null, PathResolver.RelativeWithin(originals, originals + "2"), "A folder whose name only starts the same");
+    AssertEqual<string?>(null, PathResolver.RelativeWithin(originals, top), "Above the anchor");
+    AssertEqual<string?>(null, PathResolver.RelativeWithin(originals, PathResolver.ThisPc), "This PC");
+    var drive = Path.GetPathRoot(top)!;
+    AssertEqual(Path.GetRelativePath(drive, top), PathResolver.RelativeWithin(drive, top), "Below the root of a drive");
+
+    AssertEqual(Path.Combine(submitted, "Month 2", "Invoices"), link.TargetFor(left, Path.Combine(originals, "Month 2", "Invoices")), "Left leads");
+    AssertEqual(Path.Combine(originals, "Month 1"), link.TargetFor(right, Path.Combine(submitted, "Month 1")), "Right leads");
+    AssertEqual(submitted, link.TargetFor(left, originals), "Back at the anchor");
+    AssertEqual<string?>(null, link.TargetFor(left, top), "Outside the anchor, the other pane stays");
+    if (!OperatingSystem.IsLinux())
+        AssertEqual(Path.Combine(submitted, "MONTH 3"), link.TargetFor(left, Path.Combine(originals.ToUpperInvariant(), "MONTH 3")), "Capitals or not, on Windows and macOS");
+    AssertTrue(link.Has(left) && link.Has(right) && !link.Has(Guid.NewGuid()) && link.Other(left) == right && link.Other(right) == left, "Each knows the other");
+
+    // Nested anchors: following one way never leads back into the other.
+    var nested = new PaneLink(left, originals, right, Path.Combine(originals, "Copy"));
+    AssertEqual(Path.Combine(originals, "Copy", "Month 1"), nested.TargetFor(left, Path.Combine(originals, "Month 1")), "Into the copy");
+    AssertEqual(Path.Combine(originals, "Month 1"), nested.TargetFor(right, Path.Combine(originals, "Copy", "Month 1")), "Out of the copy");
+}
 
 sealed class TestShell(string bin) : IFileShell
 {

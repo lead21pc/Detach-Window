@@ -571,6 +571,71 @@ public sealed class WindowHost
         SaveState();
     }
 
+    // Panes that go together (see PaneLink). Only while the app runs: they are never saved.
+    private readonly List<PaneLink> _links = new();
+
+    public PaneLink? LinkOf(Guid windowId) => _links.FirstOrDefault(l => l.Has(windowId));
+
+    /// <summary>Links two panes of one group, from the folders they show now. Any other link of either ends.</summary>
+    public bool Link(Guid windowId, Guid otherId)
+    {
+        if (windowId == otherId || _coordinator.FindWindow(windowId) is not { GroupId: { } group } mine ||
+            _coordinator.FindWindow(otherId) is not { } theirs || theirs.GroupId != group ||
+            PathResolver.IsThisPc(mine.Directory) || PathResolver.IsThisPc(theirs.Directory))
+            return false;
+        Unlink(windowId);
+        Unlink(otherId);
+        var link = new PaneLink(windowId, mine.Directory, otherId, theirs.Directory);
+        _links.Add(link);
+        UpdateBadges(link);
+        TraceLog.Line($"link: {mine.Directory} | {theirs.Directory}");
+        return true;
+    }
+
+    public void Unlink(Guid windowId)
+    {
+        foreach (var link in _links.Where(l => l.Has(windowId)).ToList())
+            Forget(link);
+    }
+
+    private void Forget(PaneLink link)
+    {
+        _links.Remove(link);
+        UpdateBadges(link);
+    }
+
+    private bool Together(PaneLink link) =>
+        _coordinator.FindWindow(link.First)?.GroupId is { } group && _coordinator.FindWindow(link.Second)?.GroupId == group;
+
+    private void UpdateBadges(PaneLink link)
+    {
+        foreach (var id in new[] { link.First, link.Second })
+            _panes.GetValueOrDefault(id)?.UpdateBadge();
+    }
+
+    /// <summary>The number of the pane that this one goes together with, in their group, or null.</summary>
+    public int? PartnerSlot(Guid windowId)
+    {
+        if (LinkOf(windowId) is not { } link || _coordinator.FindWindow(link.Other(windowId))?.GroupId is not { } groupId ||
+            _coordinator.FindGroup(groupId) is not { } group)
+            return null;
+        var index = group.MemberIds.IndexOf(link.Other(windowId));
+        return index < 0 ? null : index + 1;
+    }
+
+    /// <summary>
+    /// The user took a linked pane to <paramref name="reached"/>: the other goes to the same place below its own anchor.
+    /// What to tell when it cannot, or null.
+    /// </summary>
+    public async Task<string?> FollowAsync(Guid windowId, string reached)
+    {
+        if (LinkOf(windowId) is not { } link || !_panes.TryGetValue(link.Other(windowId), out var other))
+            return null;
+        if (link.TargetFor(windowId, reached) is not { } target)
+            return Tr("Pane {0} stays: {1} is outside the linked folders.", PartnerSlot(windowId), reached);
+        return await other.FollowAsync(target);
+    }
+
     /// <summary>Lets a pane of a group fill its window, or shows all panes again. False when the folder is in no group.</summary>
     public bool ToggleZoom(Guid windowId)
     {
@@ -598,6 +663,9 @@ public sealed class WindowHost
     private void Sync()
     {
         _fresh.Clear();
+        // Linked panes go together only while both are in one group.
+        foreach (var link in _links.Where(l => !Together(l)).ToList())
+            Forget(link);
         var retired = new List<GlassWindow>();
         var outdated = new List<GroupWindow>();
         foreach (var window in _windows.Values.ToList())
