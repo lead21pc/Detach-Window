@@ -1,21 +1,17 @@
-**FoldCall v0.4.2.** Sending home means one thing, and no preset button gets lost.
-
-## Changed
-
-- **Sending home means one thing.** Each folder goes back to where it was before a preset first used it. Moving, resizing or reshaping a called window meanwhile does not stay: it all goes home.
-- **Presets can share folders.** A folder that two called presets use stays with the one you called last. Send that one home and the folder goes back to the other one; send the other one home and it stays where it is. It goes home, or closes if a preset opened it, only when no called preset needs it any more.
-- **A group comes back whole.** A group that a preset took folders from is bound again exactly as it was, in its order, shape and place, once all of its folders are free.
-- **What you bind or detach is yours.** Bind a called folder to another one, or detach it, and no preset moves or closes it again, nor the rest of the group it was in.
-- **Minimised stays minimised.** A group window that was minimised before you called a preset is minimised again when it goes home, as a folder window already was.
-- **A preset saved from a window lives there.** Pressing it in that window steps aside instead of taking the group apart.
+**FoldCall v0.5.0.** Find a file in the subfolders, right where you are.
 
 ## New
 
-- **More presets.** When the title bar is too narrow for all your preset buttons, the ones that do not fit are behind **»**, in their order.
+- **Search the subfolders.** Type in the filter box of a folder, then press the button beside it, or `Ctrl+Shift+F`. FoldCall looks in that folder and every folder under it, and the list fills while it looks.
+- **Where each one is.** A *Folder* column, or a line under the name in tiles, says which folder each result is in, so two files of the same name are never mixed up. `Ctrl+Enter` goes to that folder with the file selected, and `Alt+←` comes back.
+- **Words and wildcards.** Every word you type must be in the name, in any order and any case. `*` and `?` stand for any text and one letter, so `*.pdf` finds PDFs only. The filter of the open folder reads them the same way.
+- **Work with what it found.** Open, copy, rename or delete the results as in any folder. The right-click menu of Windows and *Properties* get the folder each item really is in.
 
 ## Good to know
 
-- A preset that was called when you updated is no longer called, because older versions did not note enough to send it home exactly. Its folders stay where they are, and the windows tell you which preset it was, once.
+- Hidden items are left out unless you show them. Folders it cannot read are counted and named in the status line, and the search goes on.
+- It stops at 10,000 results: type more to narrow it down.
+- It looks only where you are, each time, so there is no index to build and nothing runs in the background. It reads names, not what is inside the files.
 
 ## Install
 

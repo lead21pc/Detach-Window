@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>FoldCall</RootNamespace>
     <AssemblyName>FoldCall</AssemblyName>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
     <Product>FoldCall</Product>
     <Description>Folder windows that gather into one with a click and return to their exact place.</Description>
     <Authors>lead21pc</Authors>
