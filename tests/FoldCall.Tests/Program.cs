@@ -2282,8 +2282,8 @@ static void TestFolderComparison()
     };
     var toSend = new[]
     {
-        // The same file on a FAT stick: its time is rounded to two seconds.
-        Listed("01.PDF", 100, modified: day.AddSeconds(1)),
+        // The same file on a FAT stick: its time is rounded to two seconds, and on Windows its name may be in capitals.
+        Listed(OperatingSystem.IsWindows() ? "01.PDF" : "01.pdf", 100, modified: day.AddSeconds(1)),
         Listed("03.pdf", 300, modified: day),
         Listed("04.pdf", 401, modified: day),
         Listed("05.pdf", 500, modified: day.AddMinutes(5)),
@@ -2313,10 +2313,18 @@ static void TestFolderComparison()
 
 static void TestDialogFolder() => WithTempDirectory(root =>
 {
-    var preset = new Preset { Name = "Report", Items = [new PresetItem { Directories = [@"C:\Report\Source", @"C:\Report\Editing", @"C:\Report\Export"] }] };
-    AssertEqual(@"C:\Report\Source", preset.DialogTarget(), "Without a choice, the first folder");
-    preset.DialogFolder = @"c:\report\export";
-    AssertEqual(@"c:\report\export", preset.DialogTarget(), "The chosen folder, in any case");
+    var (source, editing, export) = (Path.Combine(root, "Report", "Source"), Path.Combine(root, "Report", "Editing"), Path.Combine(root, "Report", "Export"));
+    var preset = new Preset { Name = "Report", Items = [new PresetItem { Directories = [source, editing, export] }] };
+    AssertEqual(source, preset.DialogTarget(), "Without a choice, the first folder");
+    if (OperatingSystem.IsWindows())
+    {
+        // Windows does not tell capitals from small letters in a path.
+        preset.DialogFolder = export.ToLowerInvariant();
+        AssertEqual(export.ToLowerInvariant(), preset.DialogTarget(), "The chosen folder, in any case");
+    }
+
+    preset.DialogFolder = export;
+    AssertEqual(export, preset.DialogTarget(), "The chosen folder");
 
     var path = Path.Combine(root, "state.json");
     var state = new WorkspacePersistedState { Presets = [preset] };
@@ -2324,13 +2332,13 @@ static void TestDialogFolder() => WithTempDirectory(root =>
     var json = File.ReadAllText(path);
     AssertTrue(json.Contains("\"DialogFolder\"", StringComparison.Ordinal) && !json.Contains("DialogTarget", StringComparison.Ordinal), "Only the choice is saved: " + json);
     var loaded = WorkspaceStorage.Load(path).Presets.Single();
-    AssertEqual(@"c:\report\export", loaded.DialogTarget(), "The choice survives a restart");
+    AssertEqual(export, loaded.DialogTarget(), "The choice survives a restart");
 
-    loaded.Items = [new PresetItem { Directories = [@"C:\Report\Source", @"C:\Report\Editing"] }];
-    AssertEqual(@"C:\Report\Source", loaded.DialogTarget(), "A folder the preset no longer has gives the first again");
+    loaded.Items = [new PresetItem { Directories = [source, editing] }];
+    AssertEqual(source, loaded.DialogTarget(), "A folder the preset no longer has gives the first again");
 
     File.WriteAllText(path, json.Replace("\"DialogFolder\"", "\"Unused\"", StringComparison.Ordinal));
-    AssertEqual(@"C:\Report\Source", WorkspaceStorage.Load(path).Presets.Single().DialogTarget(), "A preset saved before 0.6 goes to its first folder");
+    AssertEqual(source, WorkspaceStorage.Load(path).Presets.Single().DialogTarget(), "A preset saved before 0.6 goes to its first folder");
 });
 
 sealed class TestShell(string bin) : IFileShell
