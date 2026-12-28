@@ -460,6 +460,13 @@ public sealed class WindowHost
         ButtonsChanged?.Invoke();
     }
 
+    /// <summary>Which of the preset's folders an Open or Save dialog goes to; the first one stays the default.</summary>
+    public void SetDialogFolder(Preset preset, string folder)
+    {
+        preset.DialogFolder = PathResolver.Comparer.Equals(folder, preset.Directories.FirstOrDefault()) ? null : folder;
+        SaveState();
+    }
+
     /// <summary>Why the key of a preset does not work now, or null.</summary>
     public string? KeyProblem(Guid presetId) => _hotkeyErrors.GetValueOrDefault(presetId);
 
@@ -562,6 +569,15 @@ public sealed class WindowHost
         }
 
         SaveState();
+    }
+
+    /// <summary>Lets a pane of a group fill its window, or shows all panes again. False when the folder is in no group.</summary>
+    public bool ToggleZoom(Guid windowId)
+    {
+        if (_coordinator.FindWindow(windowId)?.GroupId is not { } groupId || _windows.GetValueOrDefault(groupId) is not GroupWindow group)
+            return false;
+        group.Zoom(windowId);
+        return true;
     }
 
     public FolderPane PaneFor(Guid windowId)
@@ -768,7 +784,7 @@ public sealed class WindowHost
             return;
         // With an Open or Save dialog in front, the key sends the dialog to the preset's folder instead.
         if (OperatingSystem.IsWindows() && _dialogStrip?.Dialog is { } dialog && dialog != IntPtr.Zero && dialog == Foreground.Current &&
-            _coordinator.FindPreset(presetId)?.Directories.FirstOrDefault() is { } folder && _dialogStrip.SendDialogTo(folder))
+            _coordinator.FindPreset(presetId)?.DialogTarget() is { } folder && _dialogStrip.SendDialogTo(folder))
             return;
         Press(presetId, _windows.Values.FirstOrDefault(w => w.IsActive)?.Id);
     }

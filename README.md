@@ -61,9 +61,12 @@ Press 🔗 on a title bar, then point at another folder window. The half under y
 
 Nothing to pick from a list, no layout to choose first: you build the shape by pointing. Or hold `Ctrl` and drag one folder window onto another.
 
-**Saving from another program?** Under its Save or Open dialog a strip lists the folders you have open in FoldCall and your presets. Click one and the dialog is there, with the file name it proposed. The key of a preset does the same while the dialog is in front.
+**Saving from another program?** Under its Save or Open dialog a strip lists the folders you have open in FoldCall and your presets. Click one and the dialog is there, with the file name it proposed. The key of a preset does the same while the dialog is in front. A preset of several folders goes to its first one, or to the one you choose for it in the settings, such as *Export*.
 
 **In a group,** `Alt+2` moves what you chose to pane 2 and `Alt+Shift+2` copies it there.
+
+- **Compare two folders.** `Ctrl+Shift+D`, or the right-click menu, compares a pane with another: what only one side has is selected there, so `Alt+Shift+2` copies it over, and the status line names the files of the same name with another size or date. It goes by name, size and date: two files it does not name may still differ inside. Only what is listed is compared, so a filter such as `*.pdf` narrows it down.
+- **One pane for a moment.** `F11` lets a pane fill the window, and `F11` again shows them all as they were. The other folders stay open and up to date meanwhile.
 
 ## Find it in the subfolders
 
@@ -78,6 +81,7 @@ It looks only where you are, each time, so there is no index to build and nothin
 
 ## Small things that help
 
+- **How much it holds.** The status line adds up the size of the files you choose. The size of a folder is not counted, and the status says so.
 - **It remembers.** Your windows are back the next time you start it. You can switch that off.
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
 - **Three styles, light or dark.** *Glass* is see-through, blurred or clear, with a slider. *Paper* is warm and quiet, with serif names and fine lines. *Ink* is flat and square, with strong lines and one bright colour.
@@ -150,6 +154,8 @@ On a Mac, the system asks once whether you trust the app: go to *System Settings
 | `Ctrl+Shift+N` | Create new folder |
 | `Ctrl+Shift+T` | Open the folder you closed last, where it was |
 | `Alt+1` … `Alt+9` | In a group: move the selection to that pane (`Alt+Shift` copies) |
+| `Ctrl+Shift+D` | In a group: compare with another pane |
+| `F11` | In a group: let this pane fill the window, or show all again |
 | `Ctrl+Z` | Undo the latest copy, move, rename, new folder or delete |
 | `Alt+Enter` | Properties |
 | `Shift` + right click | The right-click menu of Windows, with what other programs add |

@@ -163,8 +163,8 @@ internal sealed class DialogStrip : Window
         _buttons.Children.Clear();
         foreach (var folder in _host.ShownFolders().Take(8))
             _buttons.Children.Add(Button(PathResolver.NameOf(folder), folder, folder));
-        foreach (var preset in _host.Presets.Where(p => p.Directories.FirstOrDefault() is { } first && !_host.ShownFolders().Contains(first, PathResolver.Comparer)).Take(6))
-            _buttons.Children.Add(Button(preset.Key is { } key ? $"{preset.Name}  {key}" : preset.Name, preset.Directories.First(), preset.Directories.First()));
+        foreach (var (preset, target) in _host.Presets.Select(p => (p, p.DialogTarget())).Where(p => p.Item2 is { } target && !_host.ShownFolders().Contains(target, PathResolver.Comparer)).Take(6))
+            _buttons.Children.Add(Button(preset.Key is { } key ? $"{preset.Name}  {key}" : preset.Name, target!, target!));
     }
 
     private Button Button(string text, string folder, string tip)

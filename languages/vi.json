@@ -319,6 +319,27 @@
     "Stopped at {0} results; type more to narrow it down.": "Dừng ở {0} kết quả; gõ thêm để thu hẹp.",
     "Windows' menu works on items of one folder. Select items that are in the same folder.": "Menu của Windows chỉ dùng cho các mục trong cùng một thư mục. Hãy chọn các mục nằm chung một thư mục.",
     "{0} folders could not be read, such as {1}.": "Không đọc được {0} thư mục, chẳng hạn {1}.",
-    "{0} found in {1} folders": "Thấy {0} trong {1} thư mục"
+    "{0} found in {1} folders": "Thấy {0} trong {1} thư mục",
+    " | {0} selected, {1}": " | đã chọn {0}, {1}",
+    " | {0} selected, {1} in {2} file(s); folders not counted": " | đã chọn {0}, {1} trong {2} tệp; không tính thư mục",
+    "Open and Save dialogs go to": "Hộp thoại Mở và Lưu đi tới",
+    "On this preset's key, an Open or Save dialog in front goes to this folder.": "Khi nhấn phím của bộ này, hộp thoại Mở hoặc Lưu đang ở trước sẽ đi tới thư mục này.",
+    "Compared with pane {0} ({1}): {2} only here, {3} only there, {4} with another size or date, {5} with the same name, size and date.": "Đã so với ô {0} ({1}): {2} chỉ có ở đây, {3} chỉ có ở đó, {4} khác kích thước hoặc ngày, {5} trùng tên, kích thước và ngày.",
+    "Not alike: {0}.": "Khác nhau: {0}.",
+    "What only one side has is selected there.": "Mục chỉ có ở một bên đã được chọn sẵn ở bên đó.",
+    "Compare with another pane": "Đối chiếu với ô khác",
+    "Fill the window with this pane, or show all again": "Phóng ô này ra cả cửa sổ, hoặc hiện lại mọi ô",
+    "Pane {0} of {1} fills the window.": "Ô {0} trong {1} ô đang phóng ra cả cửa sổ.",
+    "Compare with pane {0} ({1})": "Đối chiếu với ô {0} ({1})",
+    "Show all panes": "Hiện lại mọi ô",
+    "Fill the window with this pane": "Phóng ô này ra cả cửa sổ",
+    "Only a pane of a group can fill the window.": "Chỉ ô trong một nhóm mới phóng ra cả cửa sổ được.",
+    "All panes are shown again.": "Đã hiện lại mọi ô.",
+    "Pane {0} fills the window; {1} shows all panes again.": "Ô {0} đang phóng ra cả cửa sổ; {1} để hiện lại mọi ô.",
+    "Pane {0} fills the window; its menu shows all panes again.": "Ô {0} đang phóng ra cả cửa sổ; menu chuột phải của ô có lệnh hiện lại mọi ô.",
+    "Bind another folder here to compare with it.": "Hãy ghép thêm một thư mục vào đây để đối chiếu.",
+    "Compare works on the open folders, not on search results or This PC.": "Đối chiếu chỉ so các thư mục đang mở, không so kết quả tìm kiếm hay This PC.",
+    "Wait until both folders are listed, then compare again.": "Hãy đợi cả hai thư mục hiện xong rồi đối chiếu lại.",
+    "Only what the filters let through was compared.": "Chỉ so những mục bộ lọc đang cho hiện."
   }
 }

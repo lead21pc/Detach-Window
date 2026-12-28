@@ -71,9 +71,51 @@ internal sealed class PresetRow : StackPanel
 
         Children.Add(new DockPanel { HorizontalSpacing = 3, Children = { delete, call, _key, name } });
         Children.Add(new DockPanel { Children = { shown, folders } });
+        if (DialogFolderChoice(preset, host) is { } choice)
+            Children.Add(choice);
         Children.Add(_feedback);
         Children.Add(_insist);
         Say(host.KeyProblem(preset.Id) is { } problem ? Tr("{0} does not work now. {1}", preset.Key, problem) : "", isProblem: true);
+    }
+
+    /// <summary>Which folder an Open or Save dialog goes to on the key of a preset of several folders.</summary>
+    private static Control? DialogFolderChoice(Preset preset, WindowHost host)
+    {
+        var folders = preset.Directories.Distinct(PathResolver.Comparer).ToList();
+        if (!host.SupportsFileDialogs || folders.Count < 2)
+            return null;
+
+        var box = new ComboBox
+        {
+            Name = "DialogFolderBox",
+            FontSize = 12,
+            MinHeight = 24,
+            ItemsSource = folders,
+            SelectedItem = folders.FirstOrDefault(f => PathResolver.Comparer.Equals(f, preset.DialogTarget())),
+            // Two folders of a preset may have the same name; the whole path tells them apart.
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((path, _) =>
+            {
+                var name = new TextBlock { Text = PathResolver.NameOf(path ?? "") };
+                ToolTip.SetTip(name, path);
+                return name;
+            })
+        };
+        Avalonia.Automation.AutomationProperties.SetName(box, Tr("Open and Save dialogs go to"));
+        ToolTip.SetTip(box, Tr("On this preset's key, an Open or Save dialog in front goes to this folder."));
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is string folder)
+                host.SetDialogFolder(preset, folder);
+        };
+        var label = new TextBlock
+        {
+            Text = Tr("Open and Save dialogs go to"),
+            Classes = { "subtle" },
+            FontSize = 12,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Margin = new Avalonia.Thickness(8, 0)
+        };
+        return new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Children = { label, box } };
     }
 
     public static string Describe(Preset preset) => string.Join("\n", preset.Directories) + (preset.Key is { } key ? $"\nKey: {key}" : "");
