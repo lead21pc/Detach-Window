@@ -25,7 +25,13 @@ public interface IFileShell
 
     /// <summary>Brings items back from the bin that went there at <paramref name="atUtc"/>; returns the problems.</summary>
     Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<string> paths, DateTime atUtc);
+
+    /// <summary>The programs that hold the item, or for a folder anything inside it; none where this cannot be known.</summary>
+    Task<IReadOnlyList<ItemUser>> WhoUsesAsync(string path) => Task.FromResult<IReadOnlyList<ItemUser>>([]);
 }
+
+/// <summary>A program that holds an item open, with what it holds: the item itself, or for a folder what is inside.</summary>
+public sealed record ItemUser(int ProcessId, string Program, IReadOnlyList<string> Paths);
 
 /// <summary>What a file action has to tell: a line for the status, the problems if any, and what to select after.</summary>
 public sealed record FileReport(string Message, string? Error = null, string? Select = null)
@@ -76,10 +82,10 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
 
     public async Task<FileReport> RenameAsync(string path, string newName)
     {
-        var (renamed, error) = await Task.Run(() =>
-            (FileOperationService.RenameItem(path, newName, out var to, out var err) ? to : null, err));
+        var (renamed, error, inUse) = await Task.Run(() =>
+            (FileOperationService.RenameItem(path, newName, out var to, out var err, out var held) ? to : null, err, held));
         if (renamed is null)
-            return FileReport.Failed(error ?? Tr("Rename failed."));
+            return FileReport.Failed(await WithUsersAsync(error ?? Tr("Rename failed."), path, inUse));
 
         var name = PathResolver.NameOf(path);
         History.Push(new RenamedStep(path, renamed, Tr("Rename of '{0}'", name)));
@@ -143,12 +149,15 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                 return moveError ?? (blocked > 0 ? Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(blocked)) : null);
 
             case RenamedStep renamed:
-                return await Task.Run(() =>
+                var (renameError, renameInUse) = await Task.Run<(string? Error, bool InUse)>(() =>
                 {
                     if (!Path.Exists(renamed.To))
-                        return Tr("'{0}' is gone.", PathResolver.NameOf(renamed.To));
-                    return FileOperationService.RenameItem(renamed.To, PathResolver.NameOf(renamed.From), out _, out var renameError) ? null : renameError;
+                        return (Tr("'{0}' is gone.", PathResolver.NameOf(renamed.To)), false);
+                    return FileOperationService.RenameItem(renamed.To, PathResolver.NameOf(renamed.From), out _, out var err, out var held)
+                        ? (null, false)
+                        : (err ?? Tr("Rename failed."), held);
                 });
+                return renameError is null ? null : await WithUsersAsync(renameError, renamed.To, renameInUse);
 
             case DeletedStep deleted when shell.CanRestore:
                 var problems = await shell.RestoreAsync(deleted.Paths, deleted.AtUtc);
@@ -157,6 +166,40 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             default:
                 return Tr("This cannot be taken back here.");
         }
+    }
+
+    /// <summary>
+    /// Adds to a refused rename which programs hold the item, when Windows refused it as it does for an item in use. A
+    /// folder refused for a missing right finds nobody and keeps its message as it was.
+    /// </summary>
+    private async Task<string> WithUsersAsync(string error, string path, bool mayBeInUse)
+    {
+        if (!mayBeInUse)
+            return error;
+        var users = await shell.WhoUsesAsync(path);
+        return users.Count == 0 ? error : $"{error}\n{Tr("Used by {0}.", DescribeUsers(users, path))}";
+    }
+
+    /// <summary>
+    /// The programs with what each holds, from the item on: "pwsh.exe (1592): thang\bang.txt". At most three programs and
+    /// two paths each; the rest is counted.
+    /// </summary>
+    public static string DescribeUsers(IReadOnlyList<ItemUser> users, string path)
+    {
+        string Held(ItemUser user)
+        {
+            var inside = user.Paths
+                .Select(p => Path.GetRelativePath(path, p))
+                .Where(p => p != ".")
+                .ToList();
+            var shown = string.Join(", ", inside.Take(2));
+            if (inside.Count > 2)
+                shown += $", +{inside.Count - 2}";
+            return inside.Count == 0 ? $"{user.Program} ({user.ProcessId})" : $"{user.Program} ({user.ProcessId}): {shown}";
+        }
+
+        var text = string.Join("; ", users.Take(3).Select(Held));
+        return users.Count > 3 ? $"{text}; +{users.Count - 3}" : text;
     }
 }
 

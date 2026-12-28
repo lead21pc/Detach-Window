@@ -37,6 +37,7 @@ public static class Native
 
     [DllImport("user32.dll")]
     private static extern int GetDlgCtrlID(IntPtr window);
+    public const ushort VK_F2 = 0x71;
     public const ushort VK_F4 = 0x73;
 
     /// <summary>Null when Windows cannot say, such as on a server without virtual desktops.</summary>

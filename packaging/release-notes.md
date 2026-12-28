@@ -1,21 +1,16 @@
-**FoldCall v0.4.2.** Sending home means one thing, and no preset button gets lost.
-
-## Changed
-
-- **Sending home means one thing.** Each folder goes back to where it was before a preset first used it. Moving, resizing or reshaping a called window meanwhile does not stay: it all goes home.
-- **Presets can share folders.** A folder that two called presets use stays with the one you called last. Send that one home and the folder goes back to the other one; send the other one home and it stays where it is. It goes home, or closes if a preset opened it, only when no called preset needs it any more.
-- **A group comes back whole.** A group that a preset took folders from is bound again exactly as it was, in its order, shape and place, once all of its folders are free.
-- **What you bind or detach is yours.** Bind a called folder to another one, or detach it, and no preset moves or closes it again, nor the rest of the group it was in.
-- **Minimised stays minimised.** A group window that was minimised before you called a preset is minimised again when it goes home, as a folder window already was.
-- **A preset saved from a window lives there.** Pressing it in that window steps aside instead of taking the group apart.
+**FoldCall v0.5.1.** When Windows will not rename something because it is in use, FoldCall says who has it.
 
 ## New
 
-- **More presets.** When the title bar is too narrow for all your preset buttons, the ones that do not fit are behind **»**, in their order.
+- **Who holds it.** When a file or folder cannot be renamed because a program has it open, the error names that program and its process number, such as `cmd.exe (1592): thang`. For a folder it also says what the program holds inside, so a terminal standing in a subfolder or a document open deep down is found too, although Windows itself only says *access denied*.
+- **Also on Ctrl+Z.** Taking back a rename that is now refused names the program in the same way.
 
 ## Good to know
 
-- A preset that was called when you updated is no longer called, because older versions did not note enough to send it home exactly. Its folders stay where they are, and the windows tell you which preset it was, once.
+- It only looks. Nothing is closed or stopped: save your work in that program, close it, and rename again.
+- Programs of another user, or running as administrator, cannot be seen and are left out. A program that is named is where to look first, not always the only cause.
+- When nobody is found, for example when the folder really is protected, the message of Windows stays as it was.
+- The way it reads which program holds what comes from File Locksmith of Microsoft PowerToys, under its MIT licence. PowerToys does not need to be installed.
 
 ## Install
 

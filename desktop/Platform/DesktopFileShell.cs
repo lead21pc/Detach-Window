@@ -35,6 +35,9 @@ public static class DesktopFileShell
 
         public Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<string> paths, DateTime atUtc) => OnStaThread(() =>
             OperatingSystem.IsWindows() ? (IReadOnlyList<string>)RecycleBin.Restore(paths, atUtc, RecycleBin.FolderFor) : []);
+
+        public Task<IReadOnlyList<ItemUser>> WhoUsesAsync(string path) => Task.Run(() =>
+            OperatingSystem.IsWindows() ? ItemUsers.Find(path, ItemUsers.DefaultBudget) : []);
     }
 
     /// <summary>Windows' file operations and their dialogs want a thread of their own that is ready for COM.</summary>

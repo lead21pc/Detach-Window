@@ -179,6 +179,7 @@
     "Open a drive first, then paste or drop there.": "Hãy mở một ổ đĩa trước, rồi dán hoặc thả vào đó.",
     "{0}, with {1} problem(s)": "{0}, có {1} lỗi",
     "Rename failed.": "Đổi tên không được.",
+    "Used by {0}.": "Đang được dùng bởi {0}.",
     "Rename of '{0}'": "Đổi tên '{0}'",
     "Could not create folder.": "Không tạo được thư mục.",
     "New folder '{0}'": "Thư mục mới '{0}'",
