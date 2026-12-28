@@ -6,6 +6,8 @@ FoldCall is under the MIT License, see LICENSE. It contains these works of other
   SkiaSharp and Skia    Copyright (c) Microsoft Corporation, Google Inc.   MIT and BSD, see skiasharp-*.txt
   HarfBuzzSharp         Copyright (c) Microsoft Corporation                MIT, see harfbuzzsharp-*.txt
   MicroCom              Copyright 2021 (c) Nikita Tsukanov                 MIT, text below
+  File Locksmith        Copyright (c) Microsoft Corporation                MIT, text below
+    (PowerToys; how FoldCall finds the programs that hold a file, ported in Interop/ItemUsers.cs)
   Tmds.DBus (Linux)     Copyright (c) Tom Deseyn                           MIT, text below
 
 MIT License
