@@ -1427,6 +1427,9 @@ internal static class Tests
         async Task ChooseAsync(params string[] within)
         {
             await WaitAsync(() => within.All(w => pane.VisibleItems.Any(i => i.Within == w)), "the found items");
+            // The keys go to the window in front, and the paste brought the other one there.
+            await window.ActivateAsync();
+            await WaitAsync(() => window.IsActive, "the window of the search");
             List(pane).SelectedItems!.Clear();
             foreach (var w in within)
                 List(pane).SelectedItems!.Add(Of(w));
