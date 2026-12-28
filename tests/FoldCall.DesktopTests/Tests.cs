@@ -37,6 +37,7 @@ internal static class Tests
         ("An error can be read by a screen reader", ErrorIsAccessible),
         ("Double click, Enter and Backspace walk through folders", WalkFolders),
         ("Enter in the rename box renames and does not open the folder", RenameWithEnter),
+        ("F2 on several files numbers them after a preview, and Ctrl+Z takes the batch back", RenameSeveral),
         ("Copy, cut and paste with the keyboard", CopyCutPaste),
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
         ("Ctrl+Z takes back a paste, a move, a new folder and a delete", UndoFileWork),
@@ -442,6 +443,43 @@ internal static class Tests
         await Task.Delay(500);
         Check(PathResolver.NameOf(DirectoryOf(window.Pane)) == "rename", "Enter also opened the folder.");
         Check(Selected(window.Pane) is [var selected] && selected == typed, "The renamed folder is not selected.");
+    }
+
+    private static async Task RenameSeveral(Session app)
+    {
+        var dir = app.Folder("batch", "scan1.pdf", "scan2.pdf");
+        app.Folder("batch/kept");
+        var window = await app.OpenAsync(dir, 60, 60);
+
+        // A folder in the selection: nothing opens, and the user is told to leave it out.
+        await ClickRowAsync(window.Pane, "kept");
+        await Input.PressAsync(Key.Down, KeyModifiers.Shift);
+        await WaitAsync(() => Selected(window.Pane).Count == 2, "a folder and a file to be selected");
+        await Input.PressAsync(Key.F2);
+        await WaitAsync(() => Find<Control>(window.Pane, "ErrorBar").IsVisible, "the message about folders");
+        Check(window.OwnedWindows.Count == 0, "The batch rename opened with a folder selected.");
+        Check(Find<TextBlock>(window.Pane, "ErrorMessage").Text?.Contains("files", StringComparison.Ordinal) == true, "The message does not say why.");
+
+        // Two files: numbered in the order shown.
+        await ClickRowAsync(window.Pane, "scan1.pdf");
+        await Input.PressAsync(Key.Down, KeyModifiers.Shift);
+        await WaitAsync(() => Selected(window.Pane) is ["scan1.pdf", "scan2.pdf"] or ["scan2.pdf", "scan1.pdf"], "both files to be selected");
+        await Input.PressAsync(Key.F2);
+        await WaitAsync(() => window.OwnedWindows.Count == 1, "the batch rename");
+        var dialog = window.OwnedWindows[0];
+        await SettleAsync();
+        Check(!Find<Button>(dialog, "AcceptButton").IsEnabled, "Rename is possible without a pattern.");
+        await Input.TypeAsync("HD##");
+        await WaitAsync(() => Find<TextBox>(dialog, "PatternBox").Text == "HD##", "the pattern");
+        await WaitAsync(() => Find<Button>(dialog, "AcceptButton").IsEnabled, "Rename to be possible");
+        await app.ScreenshotAsync("rename-several");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(window.Pane) is ["kept", "HD01.pdf", "HD02.pdf"], "the numbered files");
+        Check(File.ReadAllText(Path.Combine(dir, "HD01.pdf")) == "scan1.pdf" && File.ReadAllText(Path.Combine(dir, "HD02.pdf")) == "scan2.pdf", "The numbers do not follow the order shown.");
+
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(window.Pane) is ["kept", "scan1.pdf", "scan2.pdf"], "the old names after Ctrl+Z");
+        Check(File.ReadAllText(Path.Combine(dir, "scan1.pdf")) == "scan1.pdf", "Ctrl+Z mixed up the files.");
     }
 
     private static async Task CopyCutPaste(Session app)

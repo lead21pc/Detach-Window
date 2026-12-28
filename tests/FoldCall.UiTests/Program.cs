@@ -30,6 +30,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Alt+Enter shows the properties of Windows", PropertiesOpen),
     ("Windows is asked about the folder a found item is in, and only of one folder", PropertiesOfFoundItems),
     ("A folder that cannot be renamed because a program stands in it names that program", RenameNamesProgramInFolder),
+    ("A batch rename names the program that holds a file and renames the rest", BatchRenameNamesProgramAndRenamesTheRest),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
@@ -569,6 +570,49 @@ static void RenameNamesProgramInFolder(AppSession app)
     {
         standing.Kill(entireProcessTree: true);
         standing.WaitForExit();
+    }
+}
+
+static void BatchRenameNamesProgramAndRenamesTheRest(AppSession app)
+{
+    var root = app.Folder("batch in use", "a.txt", "b.txt", "c.txt");
+    var held = Path.Combine(root, "b.txt");
+
+    // Another program holds b.txt open without letting it be renamed.
+    using var holder = Process.Start(new ProcessStartInfo("powershell.exe",
+        $"-NoProfile -Command \"$f = [IO.File]::Open('{held}', 'Open', 'ReadWrite', 'None'); 'held'; Start-Sleep 120\"")
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = true
+    })!;
+    try
+    {
+        Check(holder.StandardOutput.ReadLine() == "held", "The other program did not open the file.");
+        var window = app.OpenFolder(root);
+        window.Select("a.txt", "b.txt", "c.txt");
+        window.Press(Native.VK_F2);
+        var dialog = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Rename 3 files"),
+            h => h != IntPtr.Zero, "the batch rename");
+        var pattern = Wait.For(() => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "PatternBox")), e => e is not null, "the pattern box");
+        pattern.SetFocus();
+        ((ValuePattern)pattern.GetCurrentPattern(ValuePattern.Pattern)).SetValue("HD##");
+        Thread.Sleep(300);
+        Native.Press(Native.VK_RETURN);
+
+        var error = Wait.For(() => window.ErrorBarText, t => t.Contains("Used by", StringComparison.Ordinal), "the refused rename to name the program",
+            timeoutMs: 20000, describe: () => $"error: '{window.ErrorBarText}', status: '{window.Status}'");
+        Check(error.Contains($"b.txt: ", StringComparison.Ordinal) && error.Contains($"powershell.exe ({holder.Id})", StringComparison.OrdinalIgnoreCase),
+            $"The file and the program holding it are not named: {error}");
+        Check(File.Exists(Path.Combine(root, "HD01.txt")) && File.Exists(Path.Combine(root, "HD03.txt")), "The other files were not renamed.");
+        Check(File.Exists(held) && !File.Exists(Path.Combine(root, "HD02.txt")), "The file in use was renamed after all.");
+        Check(!Directory.EnumerateFiles(root, ".rename_*").Any(), "A temporary name was left.");
+    }
+    finally
+    {
+        holder.Kill(entireProcessTree: true);
+        holder.WaitForExit();
     }
 }
 

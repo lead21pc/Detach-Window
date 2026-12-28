@@ -28,6 +28,9 @@ public interface IFileShell
 
     /// <summary>The programs that hold the item, or for a folder anything inside it; none where this cannot be known.</summary>
     Task<IReadOnlyList<ItemUser>> WhoUsesAsync(string path) => Task.FromResult<IReadOnlyList<ItemUser>>([]);
+
+    /// <summary>Gives a file another name or place. Throws, and replaces nothing, when an item has that name already.</summary>
+    void MoveFile(string from, string to) => File.Move(from, to, overwrite: false);
 }
 
 /// <summary>A program that holds an item open, with what it holds: the item itself, or for a folder what is inside.</summary>
@@ -90,6 +93,117 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         var name = PathResolver.NameOf(path);
         History.Push(new RenamedStep(path, renamed, Tr("Rename of '{0}'", name)));
         return new FileReport(Tr("Renamed '{0}' to '{1}'.", name, PathResolver.NameOf(renamed)), Select: renamed);
+    }
+
+    /// <summary>
+    /// Renames files exactly as the preview showed them: each of <paramref name="paths"/> gets its name from
+    /// <paramref name="newNames"/>, whatever a list shows meanwhile. Files that depend on each other are renamed together
+    /// or not at all, and the others go on when one fails. Nothing is ever put over another item.
+    /// </summary>
+    public async Task<FileReport> RenameManyAsync(IReadOnlyList<string> paths, IReadOnlyList<string> newNames)
+    {
+        var rows = BatchRename.Preview(paths, newNames, _ => false);
+        if (rows.FirstOrDefault(r => r.Problem is not null) is { } wrong)
+            return FileReport.Failed($"{wrong.OldName}: {wrong.Problem}", Tr("Nothing was renamed"));
+        var renames = rows.Where(r => !r.Unchanged).Select(r => new MovedItem(r.Path, r.Target)).ToList();
+        if (renames.Count == 0)
+            return new FileReport(Tr("Every name stays as it is."));
+
+        var outcome = await RenameGroupsAsync(BatchRename.Plan(renames), (names, reason) => $"{names}: {reason}");
+        var done = renames.Count(r => string.Equals(outcome.Now[r.From], r.To, StringComparison.Ordinal));
+        History.Push(outcome.Moved.Count == 0 ? null : new RenamedManyStep(outcome.Moved, Tr("Rename of {0}", UndoHistory.Items(outcome.Moved.Count))));
+        return outcome.Errors.Count == 0
+            ? new FileReport(Tr("Renamed {0} file(s).", done))
+            : FileReport.Failed(FileOperationService.SummarizeErrors(outcome.Errors), Tr("Renamed {0} of {1} file(s)", done, renames.Count));
+    }
+
+    /// <summary>Where each file of a batch is now, by the path it had; what moved; and what went wrong, one text per group.</summary>
+    private sealed record BatchOutcome(IReadOnlyDictionary<string, string> Now, IReadOnlyList<MovedItem> Moved, IReadOnlyList<string> Errors);
+
+    private sealed record GroupFailure(string Names, string Reason, string FailedAt, bool MayBeInUse, IReadOnlyList<string> Stranded);
+
+    /// <summary>
+    /// Does the groups of a batch rename, or of its undo, off the UI thread. <paramref name="describe"/> turns the files
+    /// of a group that failed and the reason into its line.
+    /// </summary>
+    private async Task<BatchOutcome> RenameGroupsAsync(IReadOnlyList<RenameGroup> groups, Func<string, string, string> describe)
+    {
+        var all = groups.SelectMany(g => g.Renames).ToList();
+        var several = all.Select(r => Path.GetDirectoryName(r.From)).Distinct(PathResolver.Comparer).Count() > 1;
+        var (now, failures) = await Task.Run(() =>
+        {
+            var now = all.ToDictionary(r => r.From, r => r.From, PathResolver.Comparer);
+            var failures = new List<GroupFailure>();
+            foreach (var group in groups)
+            {
+                if (RenameGroup(group, now, several) is { } failure)
+                    failures.Add(failure);
+            }
+
+            return (now, failures);
+        });
+
+        var errors = new List<string>();
+        foreach (var failure in failures)
+        {
+            var reason = await WithUsersAsync(failure.Reason, failure.FailedAt, failure.MayBeInUse);
+            errors.Add(string.Join("\n", [describe(failure.Names, reason), .. failure.Stranded]));
+        }
+
+        var moved = all.Where(r => !string.Equals(now[r.From], r.From, StringComparison.Ordinal)).Select(r => new MovedItem(r.From, now[r.From])).ToList();
+        return new BatchOutcome(now, moved, errors);
+    }
+
+    /// <summary>
+    /// Renames one group in full, or puts back what it did, the latest first. A name that another item has stops the group
+    /// before it starts, and the system refuses any step onto a name that came up since. <paramref name="now"/> follows
+    /// where each file is.
+    /// </summary>
+    private GroupFailure? RenameGroup(RenameGroup group, Dictionary<string, string> now, bool several)
+    {
+        var names = string.Join(", ", group.Renames.Select(r => several ? $"{PathResolver.NameOf(r.From)} ({Path.GetDirectoryName(r.From)})" : PathResolver.NameOf(r.From)));
+        var leaving = group.Renames.Select(r => r.From).ToHashSet(PathResolver.Comparer);
+        foreach (var rename in group.Renames)
+        {
+            if (!File.Exists(rename.From))
+                return new GroupFailure(names, Tr("'{0}' is gone.", PathResolver.NameOf(rename.From)), rename.From, false, []);
+            if (!leaving.Contains(rename.To) && Path.Exists(rename.To))
+                return new GroupFailure(names, Tr("An item named '{0}' already exists.", PathResolver.NameOf(rename.To)), rename.To, false, []);
+        }
+
+        var done = new List<RenameMove>();
+        foreach (var move in group.Moves)
+        {
+            try
+            {
+                shell.MoveFile(move.From, move.To);
+                now[move.Original] = move.To;
+                done.Add(move);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                for (var i = done.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        shell.MoveFile(done[i].To, done[i].From);
+                        now[done[i].Original] = done[i].From;
+                    }
+                    catch (Exception back) when (back is IOException or UnauthorizedAccessException)
+                    {
+                        // Told below by where the file is now.
+                    }
+                }
+
+                var stranded = group.Renames
+                    .Where(r => !string.Equals(now[r.From], r.From, StringComparison.Ordinal))
+                    .Select(r => Tr("'{0}' is now at {1}.", PathResolver.NameOf(r.From), now[r.From]))
+                    .ToList();
+                return new GroupFailure(names, ex.Message, move.From, FileOperationService.MayBeInUse(ex, move.From), stranded);
+            }
+        }
+
+        return null;
     }
 
     public async Task<FileReport?> CreateFolderAsync(string parent)
@@ -158,6 +272,11 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                         : (err ?? Tr("Rename failed."), held);
                 });
                 return renameError is null ? null : await WithUsersAsync(renameError, renamed.To, renameInUse);
+
+            case RenamedManyStep many:
+                var outcome = await RenameGroupsAsync(BatchRename.Plan(many.Items.Select(i => new MovedItem(i.To, i.From)).ToList()),
+                    (names, reason) => Tr("{0} could not go back: {1}", names, reason));
+                return outcome.Errors.Count == 0 ? null : FileOperationService.SummarizeErrors(outcome.Errors);
 
             case DeletedStep deleted when shell.CanRestore:
                 var problems = await shell.RestoreAsync(deleted.Paths, deleted.AtUtc);

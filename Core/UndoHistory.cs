@@ -17,6 +17,12 @@ public sealed record TransferredItem(string From, string To);
 
 public sealed record RenamedStep(string From, string To, string Description) : UndoStep(Description);
 
+/// <summary>
+/// The files that a batch rename really moved, each from its old path to where it is now. Taking it back renames them
+/// all again, in groups as the batch did.
+/// </summary>
+public sealed record RenamedManyStep(IReadOnlyList<MovedItem> Items, string Description) : UndoStep(Description);
+
 /// <summary>Items sent to the Recycle Bin at a time. Taking it back restores them from there.</summary>
 public sealed record DeletedStep(IReadOnlyList<string> Paths, DateTime AtUtc, string Description) : UndoStep(Description);
 
