@@ -307,8 +307,19 @@ public static class FileOperationService
     /// It failed as Windows fails when a program holds the item, or for a folder anything inside it: a file in use, a
     /// locked part, or for a folder the same "access denied" that a missing right gives.
     /// </param>
-    public static bool RenameItem(string fullPath, string newName, out string? newFullPath, out string? error, out bool mayBeInUse)
+    public static bool RenameItem(string fullPath, string newName, out string? newFullPath, out string? error, out bool mayBeInUse) =>
+        RenameItem(fullPath, newName, out newFullPath, out error, out mayBeInUse, move: null);
+
+    /// <param name="move">Moves one item, a folder when the last is true, without replacing; tests make it fail.</param>
+    internal static bool RenameItem(string fullPath, string newName, out string? newFullPath, out string? error, out bool mayBeInUse, Action<string, string, bool>? move)
     {
+        move ??= (from, to, isDirectory) =>
+        {
+            if (isDirectory)
+                Directory.Move(from, to);
+            else
+                File.Move(from, to);
+        };
         newFullPath = null;
         error = null;
         mayBeInUse = false;
@@ -342,50 +353,63 @@ public static class FileOperationService
             return false;
         }
 
+        string? strandedAt = null;
         try
         {
-            if (File.Exists(fullPath))
-            {
-                if (caseOnly)
-                {
-                    var tmp = Path.Combine(parent, $".rename_{Guid.NewGuid():N}");
-                    File.Move(fullPath, tmp);
-                    File.Move(tmp, candidate);
-                }
-                else
-                {
-                    File.Move(fullPath, candidate);
-                }
-            }
-            else if (Directory.Exists(fullPath))
-            {
-                if (caseOnly)
-                {
-                    var tmp = Path.Combine(parent, $".rename_{Guid.NewGuid():N}");
-                    Directory.Move(fullPath, tmp);
-                    Directory.Move(tmp, candidate);
-                }
-                else
-                {
-                    Directory.Move(fullPath, candidate);
-                }
-            }
-            else
+            var isDirectory = Directory.Exists(fullPath);
+            if (!isDirectory && !File.Exists(fullPath))
             {
                 error = Tr("Item no longer exists.");
                 return false;
             }
 
+            if (caseOnly)
+            {
+                var tmp = Path.Combine(parent, $".rename_{Guid.NewGuid():N}");
+                move(fullPath, tmp, isDirectory);
+                try
+                {
+                    move(tmp, candidate, isDirectory);
+                }
+                catch (Exception ex) when (IsMoveFailure(ex))
+                {
+                    // Back under its own name, so that no temporary name is left behind.
+                    try
+                    {
+                        move(tmp, fullPath, isDirectory);
+                    }
+                    catch (Exception back) when (IsMoveFailure(back))
+                    {
+                        strandedAt = tmp;
+                    }
+
+                    throw;
+                }
+            }
+            else
+            {
+                move(fullPath, candidate, isDirectory);
+            }
+
             newFullPath = candidate;
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (IsMoveFailure(ex))
         {
-            error = ex.Message;
-            mayBeInUse = ex.HResult is HrSharingViolation or HrLockViolation || (ex.HResult == HrAccessDenied && Directory.Exists(fullPath));
+            error = strandedAt is null ? ex.Message : $"{ex.Message}\n{Tr("'{0}' is now at {1}.", PathResolver.NameOf(fullPath), strandedAt)}";
+            mayBeInUse = MayBeInUse(ex, fullPath);
             return false;
         }
     }
+
+    private static bool IsMoveFailure(Exception ex) => ex is IOException or UnauthorizedAccessException or ArgumentException;
+
+    /// <summary>
+    /// A move failed as Windows fails when a program holds the item, or for a folder anything inside it: a file in use, a
+    /// locked part, or for a folder the same "access denied" that a missing right gives.
+    /// </summary>
+    internal static bool MayBeInUse(Exception ex, string path) =>
+        ex.HResult is HrSharingViolation or HrLockViolation || (ex.HResult == HrAccessDenied && Directory.Exists(path));
 
     private const int HrSharingViolation = unchecked((int)0x80070020), HrLockViolation = unchecked((int)0x80070021), HrAccessDenied = unchecked((int)0x80070005);
 

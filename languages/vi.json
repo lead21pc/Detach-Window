@@ -350,6 +350,7 @@
     "Pane {0} and pane {1} no longer go together.": "Ô {0} và ô {1} đã thôi đi cùng.",
     "Bind another folder here to go together with it.": "Hãy ghép thêm một thư mục vào đây để cho hai ô đi cùng.",
     "Open a folder in both panes to let them go together.": "Hãy mở một thư mục ở cả hai ô rồi mới cho chúng đi cùng.",
-    "Pane {0} and pane {1} go together now, from {2} and {3}.": "Ô {0} và ô {1} giờ đi cùng nhau, tính từ {2} và {3}."
+    "Pane {0} and pane {1} go together now, from {2} and {3}.": "Ô {0} và ô {1} giờ đi cùng nhau, tính từ {2} và {3}.",
+    "'{0}' is now at {1}.": "'{0}' hiện nằm ở {1}."
   }
 }

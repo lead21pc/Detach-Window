@@ -74,7 +74,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("The status adds up the size of the chosen files and names the folders it leaves out", Sync(TestSelectionSize)),
     ("Comparing two folders finds what one side lacks and what differs in size or date, and never calls two files the same", Sync(TestFolderComparison)),
     ("A preset's Open and Save dialogs go to the chosen folder, which is saved, and else to its first", Sync(TestDialogFolder)),
-    ("Linked panes find the same way below their own anchors, and nothing outside them", Sync(TestPaneLink))
+    ("Linked panes find the same way below their own anchors, and nothing outside them", Sync(TestPaneLink)),
+    ("A rename of capitals alone that fails half way puts the item back under its own name", Sync(TestCaseOnlyRenameFailsBack))
 };
 
 var passed = 0;
@@ -2370,6 +2371,35 @@ static void TestPaneLink()
     AssertEqual(Path.Combine(originals, "Copy", "Month 1"), nested.TargetFor(left, Path.Combine(originals, "Month 1")), "Into the copy");
     AssertEqual(Path.Combine(originals, "Month 1"), nested.TargetFor(right, Path.Combine(originals, "Copy", "Month 1")), "Out of the copy");
 }
+
+static void TestCaseOnlyRenameFailsBack() => WithTempDirectory(root =>
+{
+    if (!PathResolver.Comparer.Equals("a", "A"))
+        return;
+
+    var file = Path.Combine(root, "report.txt");
+    File.WriteAllText(file, "r");
+    void Move(string from, string to, bool folder) => File.Move(from, to);
+    bool Refused(string from, string to, bool folder, bool alsoBack)
+    {
+        if (Path.GetFileName(from).StartsWith(".rename_", StringComparison.Ordinal) && (alsoBack || Path.GetFileName(to) == "REPORT.txt"))
+            throw new IOException("Refused for the test.");
+        Move(from, to, folder);
+        return true;
+    }
+
+    var ok = FileOperationService.RenameItem(file, "REPORT.txt", out _, out var error, out _, (f, t, d) => Refused(f, t, d, alsoBack: false));
+    AssertTrue(!ok && error is not null, "The rename failed");
+    AssertEqual("report.txt", Directory.GetFiles(root).Select(Path.GetFileName).Single(), "Back under its own name, no temporary name left");
+
+    ok = FileOperationService.RenameItem(file, "REPORT.txt", out _, out error, out _, (f, t, d) => Refused(f, t, d, alsoBack: true));
+    var now = Directory.GetFiles(root).Single();
+    AssertTrue(!ok && error!.Contains($"'report.txt' is now at {now}.", StringComparison.Ordinal), "Where it is now is told: " + error);
+    File.Move(now, file);
+
+    AssertTrue(FileOperationService.RenameItem(file, "REPORT.txt", out var renamed, out _), "Without a failure it works");
+    AssertEqual("REPORT.txt", Path.GetFileName(Directory.GetFiles(root).Single()), "The capitals changed");
+});
 
 sealed class TestShell(string bin) : IFileShell
 {
