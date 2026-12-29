@@ -64,7 +64,9 @@ jobs:
           for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$version\") | .id"); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
-          gh release create "$version" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+          # A version such as 1.0.0-rc.1 is a pre-release, to be tried before the release itself.
+          prerelease=$([[ "$version" == *-* ]] && echo --prerelease || true)
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --draft $prerelease --target "$GITHUB_SHA" \
             --title "FoldCall $version" --notes-file packaging/release-notes.md assets/*
 
   others:
