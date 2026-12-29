@@ -1,6 +1,6 @@
-**FoldCall v1.0.0-rc.3.** The next try of 1.0, after v1.0.0-rc.1: everyday file work in fewer steps, a copy that tells what it left undone, a folder tree opened only when asked, and names with numbers in the order of the numbers.
+**FoldCall v1.0.0.** The first full release: everything of v1.0.0-rc.1, everyday file work in fewer steps, a copy or move that tells what it left undone, a folder tree opened only when asked, names with numbers in the order of the numbers, and a `Ctrl+Z` that takes back only what is still as it was made.
 
-This is a pre-release. Please use it for a while and tell what goes wrong; 1.0.0 follows when nothing new of weight turns up.
+Since v1.0.0-rc.1, which brought the collection (gather files from many folders, then copy them at once) and the question before a whole drive is copied, these are new:
 
 ## New
 
@@ -20,9 +20,15 @@ This is a pre-release. Please use it for a while and tell what goes wrong; 1.0.0
 ## Fixed
 
 - **What Alt and a number choose.** After sending files to another pane, the target chose them by the names they had, so a file that was already there could be chosen as if it had just come. It now chooses only what Windows reported arriving, under the name it got.
+- **A folder merged into one of its name.** Copying a folder into a place that had a folder of that name was told as failed, although everything arrived. It is now told as gone into that folder, and chosen there.
+- **Moves that Windows gave another name.** Files of one name moved from several folders, or onto a name that was taken, were told without their new names, the file that was there could be chosen as if it had just come, and `Ctrl+Z` brought only one of them home. Each moved file is now told and chosen under the name Windows gave it, and `Ctrl+Z` takes each one home to its own folder, never the file that was there.
+- **`Ctrl+Z` of a copy or a new folder.** It sent the whole folder to the Recycle Bin, with whatever had been put in it, changed or replaced since. It now takes only what is still as the copy or the new folder made it, and keeps and tells the rest. A new file from *Paste as a file...* that was written to since stays too.
+- **A skip is not a stop.** Choosing *Skip* in Windows' question no longer adds that the work was stopped before everything was done.
+- **Told once.** A chosen file that is gone before the copy is told once, not twice.
 
 ## Good to know
 
+- `Ctrl+Z` takes back only what the step made and what is still as it was made. A folder merged into one that was there, a file that replaced another, and a move to another drive that stopped half way cannot be taken back in full: the status says so right away, so that `Ctrl+Z` is not pressed for it, which would take back the step before.
 - *Paste as a file...* saves text in UTF-8 and pictures only as PNG.
 - FoldCall keeps no index of its own and does not ask Everything for anything; Everything only starts FoldCall with a path.
 - WinMerge is never required. Without it the entry is not shown, and FoldCall's own comparison by name, size and date stays as it was.
@@ -37,9 +43,9 @@ FoldCall is made for Windows and tried out on Windows 10. A package for Linux is
 
 ## Tiếng Việt
 
-**FoldCall v1.0.0-rc.3.** Bản thử tiếp theo của 1.0, sau v1.0.0-rc.1: việc tệp hằng ngày gọn hơn, việc chép cho biết phần nào chưa xong, cây thư mục chỉ mở khi cần, và tên có số được xếp theo giá trị của số.
+**FoldCall v1.0.0.** Bản phát hành đầy đủ đầu tiên: mọi thứ của v1.0.0-rc.1, việc tệp hằng ngày gọn hơn, việc chép hay chuyển cho biết phần nào chưa xong, cây thư mục chỉ mở khi cần, tên có số được xếp theo giá trị của số, và `Ctrl+Z` chỉ lấy lại những gì vẫn còn như lúc được tạo.
 
-Đây là bản thử trước khi phát hành. Bạn hãy dùng một thời gian và báo những gì không ổn; 1.0.0 sẽ ra khi không còn lỗi đáng kể nào mới.
+Từ v1.0.0-rc.1, bản đã có gom tệp (gom tệp từ nhiều thư mục rồi chép một lần) và câu hỏi trước khi chép cả một ổ đĩa, những điểm sau là mới:
 
 ### Mới
 
@@ -59,9 +65,15 @@ FoldCall is made for Windows and tried out on Windows 10. A package for Linux is
 ### Đã sửa
 
 - **Những gì Alt và số chọn.** Sau khi gửi tệp sang ô khác, ô đích chọn tệp theo tên chúng có ở nguồn, nên một tệp vốn đã có có thể bị chọn như thể vừa tới. Giờ ô đích chỉ chọn những gì Windows báo là đã tới, theo đúng tên được đặt.
+- **Thư mục được gộp vào thư mục cùng tên.** Chép một thư mục vào nơi đã có thư mục cùng tên bị báo là không thành công, dù mọi thứ đã tới. Giờ FoldCall báo nó đã được gộp vào thư mục đó và chọn sẵn ở đó.
+- **Những tệp được Windows đặt tên khác khi chuyển.** Khi chuyển các tệp cùng tên từ nhiều thư mục, hoặc vào một tên đã có, FoldCall không nêu tên mới, có thể chọn nhầm tệp vốn đã có như thể vừa tới, và `Ctrl+Z` chỉ đưa một tệp về. Giờ mỗi tệp được nêu và chọn theo tên Windows đặt, và `Ctrl+Z` đưa từng tệp về đúng thư mục của nó, không bao giờ đụng tệp vốn đã có.
+- **`Ctrl+Z` của việc chép hay thư mục mới.** Trước đây cả thư mục bị đưa vào Thùng rác, kèm mọi thứ được thêm, sửa hay thay vào đó sau này. Giờ chỉ những gì vẫn còn như lúc chép hay lúc tạo mới bị lấy lại; phần còn lại được giữ và nêu rõ. Tệp mới tạo bằng *Dán thành tệp…* đã được ghi thêm sau đó cũng được giữ.
+- **Bỏ qua không phải là dừng.** Chọn *Skip* trong câu hỏi của Windows không còn bị báo là việc đã dừng trước khi làm xong.
+- **Chỉ báo một lần.** Một tệp đã chọn nhưng không còn nữa trước khi chép chỉ được báo một lần, không phải hai.
 
 ### Cần biết
 
+- `Ctrl+Z` chỉ lấy lại những gì bước đó đã tạo và vẫn còn như lúc được tạo. Thư mục được gộp vào thư mục cùng tên đã có, tệp đã thay một tệp khác, và việc chuyển sang ổ khác dừng giữa chừng không lấy lại được trọn vẹn: thanh trạng thái báo ngay điều đó, để bạn không bấm `Ctrl+Z` cho nó, vì khi ấy `Ctrl+Z` sẽ lấy lại bước trước đó.
 - *Dán thành tệp…* lưu văn bản theo UTF-8 và ảnh chỉ ở dạng PNG.
 - FoldCall không tự lập chỉ mục và không hỏi Everything điều gì; Everything chỉ chạy FoldCall với một đường dẫn.
 - WinMerge không bắt buộc. Không có nó thì mục này không hiện, và phép đối chiếu theo tên, kích thước và ngày của FoldCall vẫn như cũ.
