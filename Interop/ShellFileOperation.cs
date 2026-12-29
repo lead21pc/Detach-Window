@@ -20,6 +20,7 @@ public static class ShellFileOperation
     private const int COPYENGINE_S_USER_IGNORED = 0x00270005;
     private const int COPYENGINE_S_MERGE = 0x00270006;
     private const int COPYENGINE_S_DONT_PROCESS_CHILDREN = 0x00270008;
+    private const int COPYENGINE_S_PENDING = 0x0027000B;
     private const int COPYENGINE_E_USER_CANCELLED = unchecked((int)0x80270000);
     private const int ERROR_CANCELLED = unchecked((int)0x800704C7);
 
@@ -137,8 +138,9 @@ public static class ShellFileOperation
         {
             TraceLog.Line($"file operation: {PathOf(item)} -> {PathOf(created)} ({PathOf(folder)}, {newName}) 0x{hr:X8}");
             // Items inside a folder that is copied are reported too; only what was asked for counts. A folder merged into
-            // one that was there is not new: taking it back would take the old one too.
-            if (hr < 0 || hr is COPYENGINE_S_USER_IGNORED or COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE)
+            // one that was there is not new: taking it back would take the old one too. An item whose name is taken is
+            // reported once as pending, before Windows asks, and again with what the user chose.
+            if (hr < 0 || hr is COPYENGINE_S_USER_IGNORED or COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE or COPYENGINE_S_PENDING)
                 return;
             if (PathOf(item) is not { } from || !_sources.Contains(from))
                 return;
