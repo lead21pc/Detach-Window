@@ -34,12 +34,19 @@ public static class BatchRenameDialog
         var numberMode = new RadioButton { Name = "NumberMode", Content = Tr("Number"), GroupName = "RenameMode", IsChecked = true, Classes = { "segment" } };
         var replaceMode = new RadioButton { Name = "ReplaceMode", Content = Tr("Find and replace"), GroupName = "RenameMode", Classes = { "segment" } };
         var pattern = new TextBox { Name = "PatternBox", PlaceholderText = "HD##", Classes = { "field" } };
+        // From where the numbers of an earlier batch ended; 0 is allowed, for names such as Photo000.
+        var start = new NumericUpDown { Name = "StartBox", Value = 1, Minimum = 0, Maximum = 999_999_999, Increment = 1, FormatString = "0", MinWidth = 120, VerticalAlignment = VerticalAlignment.Center };
+        var startLabel = new TextBlock { Text = Tr("Start at"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 6, 0) };
+        var numberLine = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        Grid.SetColumn(startLabel, 1);
+        Grid.SetColumn(start, 2);
+        numberLine.Children.AddRange([pattern, startLabel, start]);
         var find = new TextBox { Name = "FindBox", PlaceholderText = Tr("Find"), Classes = { "field" } };
         var with = new TextBox { Name = "ReplaceBox", PlaceholderText = Tr("Replace with"), Classes = { "field" } };
         var numberPanel = new StackPanel
         {
             Spacing = 6,
-            Children = { pattern, Hint(Tr("Each # is a digit of the number, counted in the order shown: HD## gives HD01, HD02 and on. The extension stays.")) }
+            Children = { numberLine, Hint(Tr("Each # is a digit of the number, counted in the order shown: HD## gives HD01, HD02 and on. The extension stays.")) }
         };
         var replacePanel = new StackPanel
         {
@@ -92,14 +99,15 @@ public static class BatchRenameDialog
             var numbering = numberMode.IsChecked == true;
             numberPanel.IsVisible = numbering;
             replacePanel.IsVisible = !numbering;
-            names = numbering ? BatchRename.Numbered(oldNames, pattern.Text ?? string.Empty) : BatchRename.Replaced(oldNames, find.Text ?? string.Empty, with.Text ?? string.Empty);
+            var from = start.Value is { } value && value >= 0 && value == decimal.Truncate(value) ? (int)value : -1;
+            names = numbering ? BatchRename.Numbered(oldNames, pattern.Text ?? string.Empty, from) : BatchRename.Replaced(oldNames, find.Text ?? string.Empty, with.Text ?? string.Empty);
             var rows = names is null ? paths.Select(p => new RenameRow(p, PathResolver.NameOf(p))).ToList() : BatchRename.Preview(paths, names, Taken);
             preview.ItemsSource = rows;
 
             var problems = rows.Count(r => r.Problem is not null);
             accept.IsEnabled = names is not null && problems == 0;
             if (names is null)
-                summary.Text = BatchRename.PatternProblem(pattern.Text ?? string.Empty);
+                summary.Text = BatchRename.PatternProblem(pattern.Text ?? string.Empty) ?? Tr("Start at a whole number, 0 or more.");
             else if (problems > 0)
                 summary.Text = Tr("{0} file(s) cannot get the new name. Change the pattern, or the selection.", problems);
             else
@@ -108,6 +116,7 @@ public static class BatchRenameDialog
         }
 
         numberMode.IsCheckedChanged += (_, _) => Update();
+        start.ValueChanged += (_, _) => Update();
         foreach (var box in new[] { pattern, find, with })
             box.TextChanged += (_, _) => Update();
         Update();
@@ -116,7 +125,7 @@ public static class BatchRenameDialog
         cancel.Click += (_, _) => dialog.Close(false);
         // As in the other questions: accepted when Enter comes up again, so the rest of the key press does not reach the list.
         var enterDown = false;
-        foreach (var box in new[] { pattern, find, with })
+        foreach (var box in new Control[] { pattern, find, with, start })
         {
             box.KeyDown += (_, e) => enterDown |= e.Key == Key.Enter;
             box.KeyUp += (_, e) =>

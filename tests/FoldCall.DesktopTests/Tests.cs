@@ -452,9 +452,11 @@ internal static class Tests
 
     private static async Task RenameSeveral(Session app)
     {
-        var dir = app.Folder("batch", "scan1.pdf", "scan2.pdf");
+        // scan2 before scan10: names with numbers go by the number, and the batch numbers them in that order.
+        var dir = app.Folder("batch", "scan10.pdf", "scan2.pdf");
         app.Folder("batch/kept");
         var window = await app.OpenAsync(dir, 60, 60);
+        await WaitAsync(() => Names(window.Pane) is ["kept", "scan2.pdf", "scan10.pdf"], "scan2 before scan10");
 
         // A folder in the selection: nothing opens, and the user is told to leave it out.
         await ClickRowAsync(window.Pane, "kept");
@@ -466,13 +468,18 @@ internal static class Tests
         Check(Find<TextBlock>(window.Pane, "ErrorMessage").Text?.Contains("files", StringComparison.Ordinal) == true, "The message does not say why.");
 
         // Two files: numbered in the order shown.
-        await ClickRowAsync(window.Pane, "scan1.pdf");
-        await Input.PressAsync(Key.Down, KeyModifiers.Shift);
-        await WaitAsync(() => Selected(window.Pane) is ["scan1.pdf", "scan2.pdf"] or ["scan2.pdf", "scan1.pdf"], "both files to be selected");
-        await Input.PressAsync(Key.F2);
-        await WaitAsync(() => window.OwnedWindows.Count == 1, "the batch rename");
-        var dialog = window.OwnedWindows[0];
-        await SettleAsync();
+        async Task<Window> OpenRename()
+        {
+            await ClickRowAsync(window.Pane, "scan2.pdf");
+            await Input.PressAsync(Key.Down, KeyModifiers.Shift);
+            await WaitAsync(() => Selected(window.Pane).Count == 2 && !Selected(window.Pane).Contains("kept"), "both files to be selected");
+            await Input.PressAsync(Key.F2);
+            await WaitAsync(() => window.OwnedWindows.Count == 1, "the batch rename");
+            await SettleAsync();
+            return window.OwnedWindows[0];
+        }
+
+        var dialog = await OpenRename();
         Check(!Find<Button>(dialog, "AcceptButton").IsEnabled, "Rename is possible without a pattern.");
         await Input.TypeAsync("HD##");
         await WaitAsync(() => Find<TextBox>(dialog, "PatternBox").Text == "HD##", "the pattern");
@@ -480,11 +487,21 @@ internal static class Tests
         await app.ScreenshotAsync("rename-several");
         await Input.PressAsync(Key.Enter);
         await WaitAsync(() => Names(window.Pane) is ["kept", "HD01.pdf", "HD02.pdf"], "the numbered files");
-        Check(File.ReadAllText(Path.Combine(dir, "HD01.pdf")) == "scan1.pdf" && File.ReadAllText(Path.Combine(dir, "HD02.pdf")) == "scan2.pdf", "The numbers do not follow the order shown.");
+        Check(File.ReadAllText(Path.Combine(dir, "HD01.pdf")) == "scan2.pdf" && File.ReadAllText(Path.Combine(dir, "HD02.pdf")) == "scan10.pdf", "The numbers do not follow the order shown.");
 
         await Input.PressAsync(Key.Z, Command);
-        await WaitAsync(() => Names(window.Pane) is ["kept", "scan1.pdf", "scan2.pdf"], "the old names after Ctrl+Z");
-        Check(File.ReadAllText(Path.Combine(dir, "scan1.pdf")) == "scan1.pdf", "Ctrl+Z mixed up the files.");
+        await WaitAsync(() => Names(window.Pane) is ["kept", "scan2.pdf", "scan10.pdf"], "the old names after Ctrl+Z");
+        Check(File.ReadAllText(Path.Combine(dir, "scan2.pdf")) == "scan2.pdf", "Ctrl+Z mixed up the files.");
+
+        // Going on from where an earlier batch ended, with a third digit when the numbers need it.
+        dialog = await OpenRename();
+        await Input.TypeAsync("HD##");
+        await WaitAsync(() => Find<TextBox>(dialog, "PatternBox").Text == "HD##", "the pattern");
+        Find<NumericUpDown>(dialog, "StartBox").Value = 99;
+        await WaitAsync(() => Find<TextBlock>(dialog, "RenameSummary").Text?.StartsWith("2 of 2", StringComparison.Ordinal) == true, "the preview from 99");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(window.Pane) is ["kept", "HD99.pdf", "HD100.pdf"], "the files numbered from 99");
+        Check(File.ReadAllText(Path.Combine(dir, "HD99.pdf")) == "scan2.pdf", "The first file did not get the start number.");
     }
 
     private static async Task CopyCutPaste(Session app)

@@ -2628,6 +2628,9 @@ static void TestBatchRenameNames()
     AssertEqual("01 - Report.txt", BatchRename.Numbered(["a.txt"], "## - Report")![0], "The number may stand anywhere");
     AssertEqual("HD1", BatchRename.Numbered(["noext"], "HD#")![0], "A file without an extension");
     AssertEqual("HD01", BatchRename.Numbered([".gitignore"], "HD##")![0], "A name that starts with its only dot has no extension");
+    AssertEqual("HD98.pdf HD99.pdf HD100.pdf", string.Join(" ", BatchRename.Numbered(["a.pdf", "b.pdf", "c.pdf"], "HD##", start: 98)!), "Numbers go on from where an earlier batch ended, with more digits when they need them");
+    AssertEqual("Ảnh000.jpg Ảnh001.jpg", string.Join(" ", BatchRename.Numbered(["x.jpg", "y.jpg"], "Ảnh###", start: 0)!), "0 is a start too");
+    AssertTrue(BatchRename.Numbered(["a.txt"], "HD##", start: -1) is null, "A start below 0 cannot number");
     AssertTrue(BatchRename.Numbered(names, "HD") is null && BatchRename.PatternProblem("HD") is not null, "A pattern without # cannot number");
     AssertTrue(BatchRename.PatternProblem("A##B##") is not null, "Two rows of # are refused");
     AssertEqual<string?>(null, BatchRename.PatternProblem("HD###"), "One row is fine");

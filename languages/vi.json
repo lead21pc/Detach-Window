@@ -411,6 +411,8 @@
     "{0} file(s) will be copied. {1} file(s) are no longer there and stay out.": "Sẽ chép {0} tệp. {1} tệp không còn ở đó nên không chép.",
     "{0} file(s) will be copied.": "Sẽ chép {0} tệp.",
     "Take out of the collection": "Bỏ khỏi danh sách gom",
-    "A file whose name is taken is copied under another name. The files already there stay as they are.": "Tệp trùng tên sẽ được chép dưới tên khác. Tệp có sẵn được giữ nguyên."
+    "A file whose name is taken is copied under another name. The files already there stay as they are.": "Tệp trùng tên sẽ được chép dưới tên khác. Tệp có sẵn được giữ nguyên.",
+    "Start at": "Bắt đầu từ",
+    "Start at a whole number, 0 or more.": "Hãy bắt đầu từ một số nguyên, từ 0 trở lên."
   }
 }
