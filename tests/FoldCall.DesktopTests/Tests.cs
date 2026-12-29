@@ -2057,7 +2057,7 @@ internal static class Tests
 
     private static async Task IntoNewFolder(Session app)
     {
-        var root = app.Folder("into", "a.txt", "b.txt", "c.txt");
+        var root = app.Folder("into new folder", "a.txt", "b.txt", "c.txt");
         var window = await app.OpenAsync(root, 60, 60, 760);
         var pane = window.Pane;
         await WaitAsync(() => Names(pane).Count == 3, "the folder");
