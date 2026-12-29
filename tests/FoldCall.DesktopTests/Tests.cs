@@ -683,6 +683,7 @@ internal static class Tests
         await ClickAsync(window.Pane, "UpButton");
         await WaitAsync(() => (window.Title ?? "").StartsWith("This PC", StringComparison.Ordinal), "This PC above the drive");
         Check(Names(window.Pane).Any(n => n.Contains($"({system.TrimEnd('\\')})", StringComparison.Ordinal)), $"The drive is not listed: {string.Join(", ", Names(window.Pane))}");
+        await WaitAsync(() => Selected(window.Pane) is [var drive] && drive.Contains($"({system.TrimEnd('\\')})", StringComparison.Ordinal), "the drive just left to be chosen");
     }
 
     private static async Task ExplorerKeys(Session app)
@@ -692,8 +693,14 @@ internal static class Tests
         await ClickRowAsync(window.Pane, "x.txt");
         await Input.PressAsync(Key.Up, KeyModifiers.Alt);
         await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "keys2", "Alt+Up");
+        // Up chooses the folder just left, as Explorer does; Back and Forward choose nothing.
+        await WaitAsync(() => Selected(window.Pane) is ["inner"], "the folder just left to be chosen");
         await Input.PressAsync(Key.Left, KeyModifiers.Alt);
         await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "inner", "Alt+Left");
+        await Input.PressAsync(Key.Right, KeyModifiers.Alt);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "keys2", "Alt+Right");
+        await SettleAsync();
+        Check(Selected(window.Pane).Count == 0, $"Forward chose {string.Join(", ", Selected(window.Pane))}.");
         await Input.PressAsync(Key.L, Command);
         await WaitAsync(() => Find<TextBox>(window.Pane, "AddressBox").IsKeyboardFocusWithin, "Ctrl+L");
     }

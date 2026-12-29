@@ -274,10 +274,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         menu.ShowAt(back ? _backButton : _forwardButton);
     }
 
+    /// <summary>One level up, with the folder just left chosen and in view, as in Explorer.</summary>
     private void GoUp()
     {
         if (PathResolver.ParentOf(_state.Directory) is { } parent)
-            NavigateTo(parent);
+        {
+            var left = _state.Directory;
+            Run(() => NavigateAsync(parent, HistoryStep.New, choose: left));
+        }
     }
 
     public void NavigateTo(string directory) => NavigateTo(directory, HistoryStep.New);
@@ -286,9 +290,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     /// <summary>
     /// Goes to <paramref name="directory"/>. A pane linked to this one goes along when the user did this, not when this
-    /// pane is only following, so the two never send each other back and forth.
+    /// pane is only following, so the two never send each other back and forth. <paramref name="choose"/> is chosen once
+    /// the folder is listed, unless the user went somewhere else meanwhile.
     /// </summary>
-    private async Task NavigateAsync(string directory, HistoryStep step, bool byUser = true)
+    private async Task NavigateAsync(string directory, HistoryStep step, bool byUser = true, string? choose = null)
     {
         if (string.IsNullOrWhiteSpace(directory))
             return;
@@ -325,8 +330,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
         // which may hold other steps after a folder that it lacked.
         var follow = byUser ? _host.FollowAsync(WindowId, normalized) : null;
         await LoadAsync(preserveFilter: false);
+        if (choose is not null && navigation == _navigationId && !_disposed &&
+            _visibleItems.FirstOrDefault(vm => WorkspaceCoordinator.PathsEqual(vm.FullPath, choose)) is { } chosen)
+            Select(chosen.FullPath);
         // The focused row is gone; without this the keyboard would stop working in the list.
-        if (hadFocus && !_disposed)
+        else if (hadFocus && !_disposed)
             ActiveList.Focus();
         // Last, so that the listing of either pane does not write over it.
         if (follow is not null && await follow is { } note && navigation == _navigationId && !_disposed)
