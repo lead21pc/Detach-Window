@@ -29,14 +29,16 @@ public static class ShellFileOperation
 
     /// <summary>
     /// Copies or moves every source into <paramref name="target"/>; a copy into the folder it comes from gets a new name,
-    /// like "a - Copy.txt". Returns each item that arrived, with where it arrived, and what went wrong.
+    /// like "a - Copy.txt". Returns each item that arrived, with where it arrived, what went wrong, and each source that
+    /// did not arrive with why.
     /// </summary>
-    public static (IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors) Transfer(
+    public static (IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed) Transfer(
         IReadOnlyList<string> sources, string target, bool move, IntPtr owner)
     {
         var errors = new List<string>();
+        var missed = new List<MissedItem>();
         if (sources.Count == 0)
-            return ([], errors);
+            return ([], errors, missed);
 
         var operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(FileOperationClass, throwOnError: true)!)!;
         var sink = new Sink(sources);
@@ -54,7 +56,7 @@ public static class ShellFileOperation
             if (Item(target) is not { } folder)
             {
                 errors.Add(Tr("Windows does not know this folder."));
-                return ([], errors);
+                return ([], errors, sources.Select(s => new MissedItem(s, MissedReason.Failed)).ToList());
             }
 
             var queued = 0;
@@ -63,18 +65,22 @@ public static class ShellFileOperation
                 if (Item(source) is not { } item)
                 {
                     errors.Add(Tr("Windows does not know '{0}'.", PathResolver.NameOf(source)));
+                    missed.Add(new MissedItem(source, Path.Exists(source) ? MissedReason.Failed : MissedReason.Gone));
                     continue;
                 }
 
                 var hr = move ? operation.MoveItem(item, folder, null, null) : operation.CopyItem(item, folder, null, null);
                 if (hr < 0)
+                {
                     errors.Add(Tr("Windows could not do it (0x{0:X8}).", hr));
+                    missed.Add(new MissedItem(source, MissedReason.Failed, hr));
+                }
                 else
                     queued++;
             }
 
             if (queued == 0)
-                return ([], errors);
+                return ([], errors, missed);
 
             operation.Advise(sink, out var cookie);
             var result = operation.PerformOperations();
@@ -86,6 +92,7 @@ public static class ShellFileOperation
                 // Windows has already shown its own message for most problems.
                 errors.Add(Tr("Windows could not finish it (code {0}).", result));
             var done = sink.Done.ToList();
+            missed.AddRange(sink.Missed.Values);
             if (move)
             {
                 // Windows does not report every move. A source that is gone, with its name new in the target, went
@@ -94,11 +101,19 @@ public static class ShellFileOperation
                 {
                     var to = Path.Combine(target, PathResolver.NameOf(source));
                     if (!Path.Exists(source) && Path.Exists(to))
+                    {
                         done.Add(new TransferredItem(source, to));
+                        missed.RemoveAll(m => PathResolver.Comparer.Equals(m.From, source));
+                    }
                 }
             }
 
-            return (done, errors);
+            // What Windows never came to, because the work was stopped.
+            if (aborted || result is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED)
+                foreach (var source in sources.Where(s => !done.Any(d => PathResolver.Comparer.Equals(d.From, s)) && !missed.Any(m => PathResolver.Comparer.Equals(m.From, s))))
+                    missed.Add(new MissedItem(source, MissedReason.Stopped));
+
+            return (done, errors, missed);
         }
         finally
         {
@@ -134,20 +149,37 @@ public static class ShellFileOperation
 
         internal List<TransferredItem> Done { get; } = [];
 
+        /// <summary>The sources that did not arrive, by path, with the last word Windows had on each.</summary>
+        internal Dictionary<string, MissedItem> Missed { get; } = new(PathResolver.Comparer);
+
         private void Note(IShellItem item, IShellItem folder, string? newName, int hr, IShellItem? created)
         {
             TraceLog.Line($"file operation: {PathOf(item)} -> {PathOf(created)} ({PathOf(folder)}, {newName}) 0x{hr:X8}");
-            // Items inside a folder that is copied are reported too; only what was asked for counts. A folder merged into
-            // one that was there is not new: taking it back would take the old one too. An item whose name is taken is
-            // reported once as pending, before Windows asks, and again with what the user chose.
-            if (hr < 0 || hr is COPYENGINE_S_USER_IGNORED or COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE or COPYENGINE_S_PENDING)
-                return;
+            // Items inside a folder that is copied are reported too; only what was asked for counts.
             if (PathOf(item) is not { } from || !_sources.Contains(from))
+                return;
+            // An item whose name is taken is reported once as pending, before Windows asks, and again with what the user chose.
+            if (hr == COPYENGINE_S_PENDING)
+                return;
+            if (hr < 0 || hr == COPYENGINE_S_USER_IGNORED)
+            {
+                Missed[from] = new MissedItem(
+                    from,
+                    hr == COPYENGINE_S_USER_IGNORED ? MissedReason.Skipped
+                    : hr is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED ? MissedReason.Stopped
+                    : Path.Exists(from) ? MissedReason.Failed : MissedReason.Gone,
+                    hr);
+                return;
+            }
+
+            // A folder merged into one that was there is not new: taking it back would take the old one too.
+            if (hr is COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE)
                 return;
             // Windows does not always hand over the item it made; then it is the folder and the name it was given.
             var to = PathOf(created) ?? (PathOf(folder) is { } there ? Path.Combine(there, newName is { Length: > 0 } ? newName : PathResolver.NameOf(from)) : null);
             if (to is null)
                 return;
+            Missed.Remove(from);
             Done.Add(new TransferredItem(from, to));
         }
 

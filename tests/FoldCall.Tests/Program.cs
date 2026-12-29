@@ -2901,13 +2901,13 @@ sealed class TestShell(string bin) : IFileShell
 
     public bool CanRestore => false;
 
-    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
+    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
     {
         Meanwhile?.Invoke(target);
         if (RenameTo is { } name)
         {
             File.Copy(sources[0], Path.Combine(target, name));
-            return ([new TransferredItem(sources[0], Path.Combine(target, name))], []);
+            return ([new TransferredItem(sources[0], Path.Combine(target, name))], [], []);
         }
 
         return await _plain.TransferAsync(sources, target, move, owner);

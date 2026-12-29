@@ -8,8 +8,11 @@ namespace FoldCall.Core;
 /// </summary>
 public interface IFileShell
 {
-    /// <summary>Copies or moves into a folder; tells each item that arrived and where, as the operation saw it.</summary>
-    Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner);
+    /// <summary>
+    /// Copies or moves into a folder; tells each item that arrived and where, as the operation saw it, and the sources it
+    /// knows did not arrive, with why. A source in neither list is judged by <see cref="FileActions"/>.
+    /// </summary>
+    Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner);
 
     /// <summary>Moves each item from where it went back to where it came from. Returns what went wrong, or null.</summary>
     Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner);
@@ -71,7 +74,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         if (wanted.Count > 0)
         {
             var before = await Task.Run(() => UndoHistory.NamesIn(target));
-            var (transferred, problems) = await shell.TransferAsync(wanted, target, move, owner);
+            var (transferred, problems, _) = await shell.TransferAsync(wanted, target, move, owner);
             errors.AddRange(problems);
             History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move)));
             done = transferred.Count;
@@ -336,12 +339,12 @@ public sealed class PlainFileShell(Func<IReadOnlyList<string>, string?> trash, F
 {
     public bool CanRestore => false;
 
-    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
+    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
     {
         var result = move
             ? await FileOperationService.MoveItemsAsync(sources, target, CancellationToken.None)
             : await FileOperationService.CopyItemsAsync(sources, target, CancellationToken.None);
-        return (result.Transferred, result.Errors);
+        return (result.Transferred, result.Errors, []);
     }
 
     public Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner) => Task.Run(() =>
