@@ -28,12 +28,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private const double DragThreshold = 5;
 
+    /// <summary>The most folders the list of Back or Forward shows.</summary>
+    private const int HistoryShown = 15;
+
     private readonly WorkspaceCoordinator _coordinator;
     private readonly WindowHost _host;
     private readonly FolderWindowState _state;
     private readonly FolderWatcher _watcher = new();
-    private readonly Stack<string> _backStack = new();
-    private readonly Stack<string> _forwardStack = new();
+    private readonly PaneHistory _history;
     private readonly ObservableCollection<FileEntryViewModel> _visibleItems = new();
 
     private readonly Button _backButton = Icons.Button("BackButton", Tr("Back"), Icons.Back);
@@ -73,6 +75,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _coordinator = coordinator;
         _host = host;
         _state = coordinator.FindWindow(windowId) ?? throw new ArgumentException("Unknown folder window.", nameof(windowId));
+        _history = new PaneHistory(_state.Directory);
 
         BuildTools();
         foreach (var list in new[] { DetailsListView, IconsListView })
@@ -136,6 +139,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
     {
         _backButton.Click += (_, _) => GoBack();
         _forwardButton.Click += (_, _) => GoForward();
+        _backButton.ContextRequested += (_, e) => ShowHistory(e, back: true);
+        _forwardButton.ContextRequested += (_, e) => ShowHistory(e, back: false);
         _upButton.Click += (_, _) => GoUp();
         _viewButton.Click += (_, _) => ToggleView();
         _detachButton.Click += (_, _) => _host.DetachMember(WindowId);
@@ -219,16 +224,47 @@ public sealed partial class FolderPane : UserControl, IDisposable
         Forward
     }
 
-    private void GoBack()
+    private void GoBack() => GoBy(-1);
+
+    private void GoForward() => GoBy(1);
+
+    /// <summary>
+    /// Goes <paramref name="by"/> folders back or forward in the history. The place in it moves now, so a second press
+    /// while the first folder is still being read goes one further.
+    /// </summary>
+    private void GoBy(int by)
     {
-        if (_backStack.TryPeek(out var previous))
-            NavigateTo(previous, HistoryStep.Back);
+        if (_history.Step(by) is not { } folder)
+            return;
+        UpdateNavButtons();
+        NavigateTo(folder, by < 0 ? HistoryStep.Back : HistoryStep.Forward);
     }
 
-    private void GoForward()
+    /// <summary>A right click on Back or Forward lists the folders that way, the nearest first, to go straight to one.</summary>
+    private void ShowHistory(ContextRequestedEventArgs e, bool back)
     {
-        if (_forwardStack.TryPeek(out var next))
-            NavigateTo(next, HistoryStep.Forward);
+        e.Handled = true;
+        var folders = (back ? _history.Behind : _history.Ahead).Take(HistoryShown).ToList();
+        if (folders.Count == 0)
+            return;
+
+        // Two folders of one name in the history are told apart by their whole path, in both lists alike.
+        var all = _history.Behind.Concat(_history.Ahead).Append(_state.Directory).ToList();
+        var menu = new MenuFlyout();
+        for (var i = 0; i < folders.Count; i++)
+        {
+            var folder = folders[i];
+            var name = PathResolver.NameOf(folder);
+            var same = all.Any(f => !WorkspaceCoordinator.PathsEqual(f, folder) && string.Equals(PathResolver.NameOf(f), name, PathResolver.Comparison));
+            // "_" would underline the next letter instead of showing.
+            var item = new MenuItem { Name = "HistoryItem", Header = (same ? folder : name).Replace("_", "__") };
+            ToolTip.SetTip(item, folder);
+            var by = back ? -(i + 1) : i + 1;
+            item.Click += (_, _) => GoBy(by);
+            menu.Items.Add(item);
+        }
+
+        menu.ShowAt(back ? _backButton : _forwardButton);
     }
 
     private void GoUp()
@@ -266,18 +302,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!exists)
         {
             // Drop the dead entry, otherwise Back and Forward would stay stuck on it.
-            if (step == HistoryStep.Back)
-                _backStack.TryPop(out _);
-            else if (step == HistoryStep.Forward)
-                _forwardStack.TryPop(out _);
-
+            _history.NotThere(stepped: step != HistoryStep.New);
             UpdateNavButtons();
             ShowAddress();
             ReportError(Tr("Directory not found: {0}", normalized));
             return;
         }
 
-        RecordHistory(_state.Directory, normalized, step);
+        _history.Reached(normalized, stepped: step != HistoryStep.New);
         ErrorBar.IsVisible = false;
         var hadFocus = ActiveList.IsKeyboardFocusWithin || AddressBox.IsKeyboardFocusWithin;
         _coordinator.NavigateWindow(WindowId, normalized);
@@ -312,33 +344,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
         return null;
     }
 
-    private void RecordHistory(string current, string next, HistoryStep step)
-    {
-        switch (step)
-        {
-            case HistoryStep.Back:
-                _backStack.TryPop(out _);
-                _forwardStack.Push(current);
-                break;
-
-            case HistoryStep.Forward:
-                _forwardStack.TryPop(out _);
-                _backStack.Push(current);
-                break;
-
-            default:
-                if (WorkspaceCoordinator.PathsEqual(current, next))
-                    return;
-                _backStack.Push(current);
-                _forwardStack.Clear();
-                break;
-        }
-    }
-
     private void UpdateNavButtons()
     {
-        _backButton.IsEnabled = _backStack.Count > 0;
-        _forwardButton.IsEnabled = _forwardStack.Count > 0;
+        _backButton.IsEnabled = _history.CanGoBack;
+        _forwardButton.IsEnabled = _history.CanGoForward;
         _upButton.IsEnabled = PathResolver.ParentOf(_state.Directory) is not null;
     }
 
@@ -1042,6 +1051,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
             if (!InThisPc())
                 Add(Tr(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash"), "Del", DeleteSelectedAsync);
             Add(Tr("Copy Path"), null, CopyPathsAsync);
+            // It says what it will copy: the names, or for items found below, their way from the folder searched.
+            if (!InThisPc())
+            {
+                var relative = FileOperationService.NamesNeedFolders(selected.Select(vm => vm.Entry));
+                Add(Tr(relative ? "Copy Relative Path" : "Copy Name"), null, CopyNamesAsync);
+            }
         }
 
         if (_slot is not null)
@@ -1283,6 +1298,25 @@ public sealed partial class FolderPane : UserControl, IDisposable
         ReportStatus(Tr("Copied {0} path(s).", paths.Count));
     }
 
+    private async Task CopyNamesAsync()
+    {
+        var entries = InShownOrder(Selected).Select(vm => vm.Entry).ToList();
+        if (entries.Count == 0)
+            return;
+        await TopLevel.GetTopLevel(this)!.Clipboard!.SetTextAsync(FileOperationService.NamesText(entries));
+        var relative = FileOperationService.NamesNeedFolders(entries);
+        ReportStatus(Tr(relative ? "Copied {0} relative path(s)." : "Copied {0} name(s).", entries.Count));
+    }
+
+    /// <summary>The items in the order the list shows them, not in the order they were chosen.</summary>
+    private List<FileEntryViewModel> InShownOrder(IEnumerable<FileEntryViewModel> items)
+    {
+        var shown = new Dictionary<FileEntryViewModel, int>();
+        for (var i = 0; i < _visibleItems.Count; i++)
+            shown[_visibleItems[i]] = i;
+        return items.OrderBy(vm => shown.TryGetValue(vm, out var i) ? i : int.MaxValue).ToList();
+    }
+
     private async Task PasteAsync()
     {
         var target = _state.Directory;
@@ -1351,10 +1385,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         }
 
-        var shown = new Dictionary<FileEntryViewModel, int>();
-        for (var i = 0; i < _visibleItems.Count; i++)
-            shown[_visibleItems[i]] = i;
-        var files = selected.OrderBy(vm => shown.TryGetValue(vm, out var i) ? i : int.MaxValue).ToList();
+        var files = InShownOrder(selected);
         var paths = files.Select(vm => vm.FullPath).ToList();
         var where = files.Any(vm => vm.IsFound) ? files.Select(vm => Path.GetDirectoryName(vm.FullPath) ?? string.Empty).ToList() : null;
         var names = await BatchRenameDialog.AskAsync(window, paths, where);
