@@ -376,6 +376,14 @@
     "unchanged": "giữ nguyên",
     "Several items are renamed at once only when all of them are files. Leave the folders out of the selection.": "Chỉ đổi tên nhiều mục một lần khi tất cả đều là tệp. Hãy bỏ các thư mục ra khỏi vùng chọn.",
     "'{0}' could not be read when FoldCall started, so its windows, presets and keys were not loaded. It is kept as it is and nothing is saved over it. Start FoldCall again to load it.": "Không đọc được '{0}' khi FoldCall khởi động, nên các cửa sổ, bộ thư mục và phím tắt trong đó chưa được nạp. Tệp được giữ nguyên, không bị ghi đè. Hãy mở lại FoldCall để nạp tệp này.",
-    "'{0}' keeps its name.": "'{0}' vẫn giữ tên cũ."
+    "'{0}' keeps its name.": "'{0}' vẫn giữ tên cũ.",
+    "{0} File": "Tệp {0}",
+    "USB Drive": "Ổ USB",
+    "Network Drive": "Ổ mạng",
+    "CD Drive": "Ổ CD",
+    "Local Disk": "Đĩa cục bộ",
+    "New Folder": "Thư mục mới",
+    "Go to Folder...": "Đến thư mục...",
+    "New Folder Window": "Cửa sổ thư mục mới"
   }
 }

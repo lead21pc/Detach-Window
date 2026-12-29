@@ -70,7 +70,7 @@ public static class FileOperationService
 
         var file = (FileInfo)item;
         var ext = file.Extension;
-        var typeLabel = string.IsNullOrEmpty(ext) ? Tr("File") : $"{ext.TrimStart('.').ToUpperInvariant()} File";
+        var typeLabel = string.IsNullOrEmpty(ext) ? Tr("File") : Tr("{0} File", ext.TrimStart('.').ToUpperInvariant());
         return new FileEntry(file.FullName, file.Name, IsDirectory: false, SizeBytes: file.Length, ModifiedUtc: file.LastWriteTimeUtc,
             TypeLabel: typeLabel, Extension: ext, IsHidden: IsHidden(file), Within: within);
     }
@@ -88,10 +88,10 @@ public static class FileOperationService
                 var letter = drive.Name.Length > 1 ? drive.Name.TrimEnd('\\', '/') : drive.Name;
                 var kind = drive.DriveType switch
                 {
-                    DriveType.Removable => "USB Drive",
-                    DriveType.Network => "Network Drive",
-                    DriveType.CDRom => "CD Drive",
-                    _ => "Local Disk"
+                    DriveType.Removable => Tr("USB Drive"),
+                    DriveType.Network => Tr("Network Drive"),
+                    DriveType.CDRom => Tr("CD Drive"),
+                    _ => Tr("Local Disk")
                 };
                 var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? kind : drive.VolumeLabel;
                 var name = OperatingSystem.IsWindows() ? $"{label} ({letter})" : drive.Name;

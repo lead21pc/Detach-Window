@@ -85,7 +85,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync),
     ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver)),
     ("A rename that keeps the name adds no Ctrl+Z step; one of capitals alone does", TestRenameKeepingTheNameAddsNoStepAsync),
-    ("A rename refuses a name that Windows would change or keeps for itself, and changes nothing", TestRenameRefusesNamesWindowsWouldChangeAsync)
+    ("A rename refuses a name that Windows would change or keeps for itself, and changes nothing", TestRenameRefusesNamesWindowsWouldChangeAsync),
+    ("Type and drive names speak the language in use", Sync(TestTypeAndDriveNamesAreTranslated))
 };
 
 var passed = 0;
@@ -943,6 +944,36 @@ static Task TestRenameRefusesNamesWindowsWouldChangeAsync() => WithBatch(async (
     AssertTrue(report2.Error is null && Names().Contains("Report 2024.txt"), "Capitals alone: " + report2.Error);
     AssertEqual(3, files.History.Count, "Each of them is a step");
 });
+
+static void TestTypeAndDriveNamesAreTranslated()
+{
+    var repo = AppContext.BaseDirectory;
+    while (!File.Exists(Path.Combine(repo, "AGENTS.md")))
+        repo = Path.GetDirectoryName(repo) ?? throw new InvalidOperationException("The repository was not found.");
+    var vi = Texts.Read(File.ReadAllText(Path.Combine(repo, "languages", "vi.json")))!;
+    WithTempDirectory(root =>
+    {
+        var pdf = Path.Combine(root, "Bao cao.pdf");
+        File.WriteAllText(pdf, "pdf");
+        Texts.Use("vi", vi);
+        try
+        {
+            var entry = FileOperationService.ToEntry(new FileInfo(pdf));
+            AssertEqual("Tệp PDF", entry.TypeLabel, "The type of a file");
+            AssertEqual(".pdf", entry.Extension, "The extension stays as it is");
+            AssertEqual("Bao cao.pdf", entry.Name, "and so does the name");
+            var kinds = new[] { "Ổ USB", "Ổ mạng", "Ổ CD", "Đĩa cục bộ" };
+            foreach (var drive in FileOperationService.Drives())
+                AssertTrue(kinds.Contains(drive.TypeLabel), $"The kind of drive {drive.FullPath}: {drive.TypeLabel}");
+        }
+        finally
+        {
+            Texts.Use(Texts.English, null);
+        }
+
+        AssertEqual("PDF File", FileOperationService.ToEntry(new FileInfo(pdf)).TypeLabel, "English again");
+    });
+}
 
 static WorkspacePersistedState StateWithOnePreset()
 {
