@@ -1,19 +1,16 @@
-**FoldCall v0.8.0.** Rename many files at once, and see every new name before anything changes.
+**FoldCall v0.8.1.** Fixes for the Save dialog of other programs, your saved settings, renaming one item and the Vietnamese texts.
 
-## New
+## Fixed
 
-- **Rename several files at once.** Select two or more files and press `F2`, or choose *Rename* in the right-click menu of FoldCall or in Windows' own menu (`Shift` + right click). A preview shows each file with the name it will get.
-- **Number them.** Write a pattern such as `HD##`: the files become HD01, HD02 and on, in the order the list shows them, as one sequence even across the folders of a search. Each `#` is a digit, and a number that needs more gets them, as HD100.
-- **Find and replace.** Replace a piece of text in the names, exactly as written: capitals count, so `hd` can become `HD`.
-- **The extension stays.** Only the name before it changes.
-- **Nothing is put over another file.** The preview stops names that Windows would refuse or change, two files that would end with one name in one folder, and names that other items keep. Files that swap names, or pass them along, are renamed in a safe order.
-- **When a file is in use.** The files that depend on it are put back as they were, the others are renamed all the same, and the message names the program that holds the file.
-- **One `Ctrl+Z`** takes the whole batch back.
+- **A Save dialog sent to a folder that is gone.** The key of a preset, or its button on the strip under the dialog, made the Save As dialog of another program save a file named after that folder in the folder above it, and close. Now the dialog stays as it was, with the name you typed, and the strip says that the folder is not there any more.
+- **Settings that could not be read at the start.** When another program held `state.json` while FoldCall started, your windows, presets and keys did not load, and the next save wrote the empty settings over them. Now the file is kept as it is, nothing is saved over it, and FoldCall asks you to start it again.
+- **`F2` and `Enter` without a change** no longer add a step that the next `Ctrl+Z` takes back without doing anything.
+- **Names that Windows would change.** Renaming one item to a name that ends in a dot or a space, or to a name that Windows keeps for itself such as `CON`, is refused with the reason, as the batch rename already did.
+- **Vietnamese.** *New Folder* and *Go to Folder...* in the right-click menu, *New Folder Window* in the tray menu, the type of a file and the kinds of drives are now translated.
 
 ## Good to know
 
-- Folders are not renamed in a batch. With a folder in the selection, FoldCall says so; `F2` on one folder or one file works as before.
-- Fixed: a rename that only changes capitals no longer leaves the item under a temporary name when it fails half way.
+- A name with a space at its end is now refused instead of being cut. Spaces at the start of a name are still dropped.
 
 ## Install
 

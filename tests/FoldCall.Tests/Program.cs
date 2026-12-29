@@ -82,7 +82,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A batch rename never replaces a file, also one that appears after the preview", TestBatchRenameNeverReplacesAsync),
     ("A swap that fails half way is put back whole, the rest is renamed, and one Ctrl+Z takes the batch back", TestBatchRenameSwapFailsWholeAsync),
     ("Ctrl+Z of a batch leaves a file that took an old name alone and tells it", TestBatchRenameUndoLeavesNewFilesAsync),
-    ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync)
+    ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync),
+    ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver)),
+    ("A rename that keeps the name adds no Ctrl+Z step; one of capitals alone does", TestRenameKeepingTheNameAddsNoStepAsync),
+    ("A rename refuses a name that Windows would change or keeps for itself, and changes nothing", TestRenameRefusesNamesWindowsWouldChangeAsync),
+    ("Type and drive names speak the language in use", Sync(TestTypeAndDriveNamesAreTranslated))
 };
 
 var passed = 0;
@@ -845,6 +849,131 @@ static void WithTempDirectory(Action<string> body)
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(root, recursive: true);
     }
+}
+
+static void TestUnreadStateIsNeverSavedOver() => WithTempDirectory(root =>
+{
+    var path = Path.Combine(root, "state.json");
+    var (one, two) = (Path.Combine(root, "Keep one"), Path.Combine(root, "Keep two"));
+    var c = new WorkspaceCoordinator();
+    var preset = c.SavePreset("Keep me", [Group(PaneLayout.Auto(2), one, two)]);
+    var key = new Shortcut(Shortcut.Control | Shortcut.Alt, 0x4B);
+    preset.Key = key;
+    WorkspaceStorage.Save(c.ToPersistedState(), path);
+    var original = File.ReadAllText(path);
+
+    // Held by another program for longer than every attempt to read it.
+    WorkspacePersistedState loaded;
+    using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        loaded = WorkspaceStorage.Load(path);
+    AssertEqual(0, loaded.Presets!.Count, "Nothing could be loaded");
+
+    // Let go now. The app saves after each change and at exit, as it always does.
+    var saver = new StateSaver(() => loaded, path);
+    AssertTrue(!saver.Save(), "The empty state is not saved over the file");
+    AssertTrue(saver.Problem?.Contains("could not be read when FoldCall started", StringComparison.Ordinal) == true, "and the user is told why: " + saver.Problem);
+    AssertTrue(!saver.Save(), "Nor at the next save");
+    AssertTrue(!saver.Save(), "Nor at the save on exit");
+    AssertEqual(original, File.ReadAllText(path), "The file is as it was");
+    AssertEqual(1, Directory.GetFiles(root).Length, "It was not set aside, and no temporary file is left");
+
+    // The next start reads it.
+    var again = WorkspaceStorage.Load(path);
+    AssertEqual(1, again.Presets!.Count, "The preset is back");
+    AssertEqual("Keep me", again.Presets[0].Name, "with its name");
+    AssertEqual(key, again.Presets[0].Key, "with its key");
+    AssertTrue(again.Presets[0].Items.Single().Directories.SequenceEqual([one, two]), "with its folders");
+    AssertTrue(new StateSaver(() => again, path).Save(), "Once read, it is saved as usual");
+    AssertEqual(1, WorkspaceStorage.Load(path).Presets!.Count, "and still holds the preset");
+});
+
+static Task TestRenameKeepingTheNameAddsNoStepAsync() => WithBatch(async (root, _, files) =>
+{
+    var (a, b) = (Path.Combine(root, "a.txt"), Path.Combine(root, "b.txt"));
+    File.WriteAllText(a, "a");
+    File.WriteAllText(b, "b");
+    string[] Names() => Directory.GetFiles(root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;
+
+    var report = await files.RenameAsync(a, "a2.txt");
+    AssertTrue(report.Error is null, "A real rename: " + report.Error);
+    // F2 on b, then Enter without a change.
+    report = await files.RenameAsync(b, "b.txt");
+    AssertTrue(report.Error is null, "Keeping the name is no error: " + report.Error);
+    AssertEqual(b, report.Select, "The item stays selected");
+    AssertEqual(1, files.History.Count, "Keeping the name adds no step");
+    report = await files.UndoAsync(0);
+    AssertTrue(report.Error is null, "Undone: " + report.Error);
+    AssertTrue(Names().SequenceEqual(["a.txt", "b.txt"]), "One Ctrl+Z takes the real rename back: " + string.Join(", ", Names()));
+    AssertEqual(0, files.History.Count, "Nothing more to undo");
+
+    // Capitals alone are a change, and Ctrl+Z takes them back.
+    var abc = Path.Combine(root, "abc.txt");
+    File.WriteAllText(abc, "abc");
+    report = await files.RenameAsync(abc, "ABC.txt");
+    AssertTrue(report.Error is null, "Capitals: " + report.Error);
+    AssertTrue(Names().Contains("ABC.txt") && !Names().Contains("abc.txt"), "The capitals changed");
+    AssertEqual(1, files.History.Count, "A change of capitals is a step");
+    await files.UndoAsync(0);
+    AssertTrue(Names().Contains("abc.txt") && !Names().Contains("ABC.txt"), "and is taken back: " + string.Join(", ", Names()));
+});
+
+static Task TestRenameRefusesNamesWindowsWouldChangeAsync() => WithBatch(async (root, _, files) =>
+{
+    var file = Path.Combine(root, "report.txt");
+    File.WriteAllText(file, "report");
+    var folder = Directory.CreateDirectory(Path.Combine(root, "Ho so")).FullName;
+    string[] Names() => Directory.GetFileSystemEntries(root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;
+    var before = Names();
+
+    foreach (var (path, name) in new[] { (file, "report."), (file, "report.txt "), (file, "CON.txt"), (file, "  nul"), (file, "lpt1.log"), (folder, "Ho so moi."), (folder, "Ho so moi "), (folder, "AUX") })
+    {
+        var report = await files.RenameAsync(path, name);
+        AssertTrue(report.Error is not null, $"'{name}' is refused");
+        AssertTrue(Names().SequenceEqual(before), $"and nothing changes for '{name}': " + string.Join(", ", Names()));
+        AssertEqual(0, files.History.Count, $"and no step is added for '{name}'");
+    }
+
+    var refused = await files.RenameAsync(file, "report.");
+    AssertTrue(refused.Error!.Contains("dot or a space", StringComparison.Ordinal), "It says why: " + refused.Error);
+
+    // Good names still work, for a file and with F2 on a folder; spaces at the start are still dropped.
+    var report2 = await files.RenameAsync(file, "  report 2024.txt");
+    AssertTrue(report2.Error is null && File.Exists(Path.Combine(root, "report 2024.txt")), "A good name: " + report2.Error);
+    report2 = await files.RenameAsync(folder, "Ho so moi");
+    AssertTrue(report2.Error is null && Directory.Exists(Path.Combine(root, "Ho so moi")), "A folder: " + report2.Error);
+    report2 = await files.RenameAsync(Path.Combine(root, "report 2024.txt"), "Report 2024.txt");
+    AssertTrue(report2.Error is null && Names().Contains("Report 2024.txt"), "Capitals alone: " + report2.Error);
+    AssertEqual(3, files.History.Count, "Each of them is a step");
+});
+
+static void TestTypeAndDriveNamesAreTranslated()
+{
+    var repo = AppContext.BaseDirectory;
+    while (!File.Exists(Path.Combine(repo, "AGENTS.md")))
+        repo = Path.GetDirectoryName(repo) ?? throw new InvalidOperationException("The repository was not found.");
+    var vi = Texts.Read(File.ReadAllText(Path.Combine(repo, "languages", "vi.json")))!;
+    WithTempDirectory(root =>
+    {
+        var pdf = Path.Combine(root, "Bao cao.pdf");
+        File.WriteAllText(pdf, "pdf");
+        Texts.Use("vi", vi);
+        try
+        {
+            var entry = FileOperationService.ToEntry(new FileInfo(pdf));
+            AssertEqual("Tệp PDF", entry.TypeLabel, "The type of a file");
+            AssertEqual(".pdf", entry.Extension, "The extension stays as it is");
+            AssertEqual("Bao cao.pdf", entry.Name, "and so does the name");
+            var kinds = new[] { "Ổ USB", "Ổ mạng", "Ổ CD", "Đĩa cục bộ" };
+            foreach (var drive in FileOperationService.Drives())
+                AssertTrue(kinds.Contains(drive.TypeLabel), $"The kind of drive {drive.FullPath}: {drive.TypeLabel}");
+        }
+        finally
+        {
+            Texts.Use(Texts.English, null);
+        }
+
+        AssertEqual("PDF File", FileOperationService.ToEntry(new FileInfo(pdf)).TypeLabel, "English again");
+    });
 }
 
 static WorkspacePersistedState StateWithOnePreset()

@@ -20,7 +20,7 @@ internal sealed class AppTray : IDisposable
             ToolTipText = "FoldCall",
             Menu = new NativeMenu
             {
-                Item("New Folder Window", () => _ = host.OpenNewWindowAsync(null)),
+                Item(Tr("New Folder Window"), () => _ = host.OpenNewWindowAsync(null)),
                 new NativeMenuItem(Tr("Presets")) { Menu = _presets },
                 new NativeMenuItemSeparator(),
                 Item(Tr("Settings..."), host.ShowSettings),

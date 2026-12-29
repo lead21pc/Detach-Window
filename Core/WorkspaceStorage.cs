@@ -18,6 +18,10 @@ public static class WorkspaceStorage
     private static readonly object UnpreservedSync = new();
     private static readonly HashSet<string> UnpreservedPaths = new(PathResolver.Comparer);
 
+    // Files that are there but could not be read at all, as when another program holds them or a right is missing.
+    // They may hold every preset and key, so nothing is saved over them until they have been read.
+    private static readonly HashSet<string> UnreadPaths = new(PathResolver.Comparer);
+
     /// <summary>
     /// Optional data folder that replaces the user's own. An instance started with it is fully separate, which lets the
     /// UI tests run next to the real app without touching its presets or hotkeys.
@@ -92,12 +96,30 @@ public static class WorkspaceStorage
     public static WorkspacePersistedState Load(string? filePath = null)
     {
         var path = string.IsNullOrWhiteSpace(filePath) ? DefaultStatePath : filePath;
-        if (!File.Exists(path))
+        var fullPath = Path.GetFullPath(path);
+        string json;
+        try
+        {
+            json = ReadAllTextWithRetry(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Never saved: the first start.
             return new WorkspacePersistedState { Presets = new() };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // There, but not readable now. Not broken as far as anybody knows, so it is neither set aside nor saved over.
+            lock (UnpreservedSync)
+                UnreadPaths.Add(fullPath);
+            return new WorkspacePersistedState { Presets = new() };
+        }
+
+        lock (UnpreservedSync)
+            UnreadPaths.Remove(fullPath);
 
         try
         {
-            var json = ReadAllTextWithRetry(path);
             var loaded = JsonSerializer.Deserialize<WorkspacePersistedState>(json, JsonOptions) ?? new();
             loaded.Presets ??= OldSettings.ReadPresets(json, JsonOptions);
             return Sanitize(loaded);
@@ -119,6 +141,7 @@ public static class WorkspaceStorage
     {
         var path = string.IsNullOrWhiteSpace(filePath) ? DefaultStatePath : filePath;
         var dir = Path.GetDirectoryName(path);
+        EnsureReadBeforeSavedOver(path);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
@@ -185,7 +208,7 @@ public static class WorkspaceStorage
             {
                 return File.ReadAllText(path);
             }
-            catch (IOException) when (attempt < FileAttempts)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && ex is not (FileNotFoundException or DirectoryNotFoundException) && attempt < FileAttempts)
             {
                 // Antivirus, backup or sync tools can hold the file for a moment.
                 Thread.Sleep(FileRetryDelayMs);
@@ -221,6 +244,20 @@ public static class WorkspaceStorage
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Refuses to save over a state file that was there at the start but could not be read: what this app holds then is
+    /// not what the file holds. Holds for every save, the one at exit too, until a load reads the file.
+    /// </summary>
+    private static void EnsureReadBeforeSavedOver(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        lock (UnpreservedSync)
+        {
+            if (UnreadPaths.Contains(fullPath))
+                throw new IOException(Tr("'{0}' could not be read when FoldCall started, so its windows, presets and keys were not loaded. It is kept as it is and nothing is saved over it. Start FoldCall again to load it.", fullPath));
         }
     }
 

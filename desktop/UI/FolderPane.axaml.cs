@@ -1066,8 +1066,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
         menu.Items.Add(new Separator());
         if (!InThisPc())
-            Add("New Folder", $"{command}+Shift+N", CreateFolderAsync);
-        Add("Go to Folder...", null, ChooseFolderAsync);
+            Add(Tr("New Folder"), $"{command}+Shift+N", CreateFolderAsync);
+        Add(Tr("Go to Folder..."), null, ChooseFolderAsync);
         Add(Tr("Refresh"), "F5", RefreshAsync);
         if (OperatingSystem.IsWindows())
         {

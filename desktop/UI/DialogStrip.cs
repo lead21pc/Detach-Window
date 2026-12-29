@@ -21,7 +21,9 @@ internal sealed class DialogStrip : Window
 {
     private readonly WindowHost _host;
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    private readonly TextBlock _label = new() { Text = Tr("Go to"), Foreground = Brushes.White, Opacity = 0.75, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _follow;
+    private int _told;
     private FileDialogs.ForegroundWatch? _watch;
     private IntPtr _dialog;
 
@@ -52,7 +54,7 @@ internal sealed class DialogStrip : Window
                 Spacing = 8,
                 Children =
                 {
-                    new TextBlock { Text = Tr("Go to"), Foreground = Brushes.White, Opacity = 0.75, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    _label,
                     _buttons
                 }
             }
@@ -90,8 +92,45 @@ internal sealed class DialogStrip : Window
         var dialog = Dialog;
         if (dialog == IntPtr.Zero || PathResolver.IsThisPc(folder))
             return false;
-        _ = FileDialogs.NavigateAsync(dialog, folder);
+        _ = GoAsync(dialog, folder);
         return true;
+    }
+
+    // Typed into the name box, a folder that is gone is only a file name to the dialog: a Save dialog then saves a file
+    // named after it in the folder above, and closes. So the folder is looked for first, and the dialog is left alone,
+    // with the name the user typed, when it is gone.
+    private async Task GoAsync(IntPtr dialog, string folder)
+    {
+        if (!await Task.Run(() => Directory.Exists(folder)))
+        {
+            TraceLog.Line($"strip: {folder} is gone, the dialog stays");
+            Tell(Tr("Not there any more: {0}", PathResolver.NameOf(folder)), folder);
+            return;
+        }
+
+        await FileDialogs.NavigateAsync(dialog, folder);
+    }
+
+    /// <summary>Shows a message in place of "Go to" for a few seconds.</summary>
+    private async void Tell(string message, string tip)
+    {
+        var told = ++_told;
+        _label.Text = message;
+        _label.Opacity = 1;
+        _label.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB4, 0x5A));
+        ToolTip.SetTip(_label, tip);
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (told == _told)
+            ResetLabel();
+    }
+
+    private void ResetLabel()
+    {
+        _told++;
+        _label.Text = Tr("Go to");
+        _label.Opacity = 0.75;
+        _label.Foreground = Brushes.White;
+        ToolTip.SetTip(_label, null);
     }
 
     private void OnForeground(IntPtr window)
@@ -139,6 +178,8 @@ internal sealed class DialogStrip : Window
     private void Take(IntPtr dialog)
     {
         _maybe = IntPtr.Zero;
+        if (dialog != _dialog)
+            ResetLabel();
         _dialog = dialog;
         Fill();
         Follow();
