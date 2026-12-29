@@ -33,6 +33,7 @@ public sealed class KeyTable
     public const string Zoom = "zoom";
     public const string Link = "link";
     public const string Jump = "jump";
+    public const string PasteInto = "pasteInto";
 
     private const uint Ctrl = Shortcut.Control;
     private const uint Alt = Shortcut.Alt;
@@ -158,6 +159,7 @@ public sealed class KeyTable
             new(Copy, "Copy", [K(Ctrl, 'C')]),
             new(Cut, "Cut", [K(Ctrl, 'X')]),
             new(Paste, "Paste", [K(Ctrl, 'V')]),
+            new(PasteInto, "Paste into the chosen folder", []),
             new(SelectAll, "Select all", [K(Ctrl, 'A')]),
             new(Undo, "Undo", [K(Ctrl, 'Z')]),
             new(NewFolder, "New folder", [K(Ctrl | Shift, 'N')]),

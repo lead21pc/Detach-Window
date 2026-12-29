@@ -992,6 +992,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             KeyTable.Copy => () => CopySelectedAsync(cut: false),
             KeyTable.Cut => () => CopySelectedAsync(cut: true),
             KeyTable.Paste => PasteAsync,
+            KeyTable.PasteInto => PasteIntoAsync,
             KeyTable.SelectAll => SelectAllAsync,
             KeyTable.Undo => UndoAsync,
             KeyTable.NewFolder => CreateFolderAsync,
@@ -1143,6 +1144,9 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!InThisPc())
         {
             Add(Tr("Paste"), $"{command}+V", PasteAsync);
+            // Into the one folder chosen, without opening it; Ctrl+V still pastes into the folder shown here.
+            if (selected is [{ IsDirectory: true } folder] && (!OperatingSystem.IsWindows() || ShellInterop.ClipboardHasFiles()))
+                Add(Tr("Paste into '{0}'", folder.Name), KeyText(KeyTable.PasteInto), PasteIntoAsync);
             if (_host.Collection.Count > 0)
                 Add(Tr("Copy the collection here ({0})...", _host.Collection.Count), null, CopyCollectionHereAsync);
         }
@@ -1472,6 +1476,27 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var (paths, cut) = await FileTransfer.PasteAsync(TopLevel.GetTopLevel(this)!);
         if (paths.Count > 0)
             await TransferAsync(paths, target, cut, string.Empty);
+    }
+
+    /// <summary>Pastes into the one folder chosen in the list, which stays closed; the folder shown here is not the target.</summary>
+    private async Task PasteIntoAsync()
+    {
+        if (InThisPc())
+            return;
+        if (Selected is not [{ IsDirectory: true } folder])
+        {
+            ReportStatus(Tr("Choose one folder to paste into."));
+            return;
+        }
+
+        var (paths, cut) = await FileTransfer.PasteAsync(TopLevel.GetTopLevel(this)!);
+        if (paths.Count == 0)
+        {
+            ReportStatus(Tr("There are no files on the clipboard."));
+            return;
+        }
+
+        await TransferAsync(paths, folder.FullPath, cut, Tr(" into '{0}'", folder.Name));
     }
 
     /// <summary>Copies or moves, after asking about a whole drive; null when the user said no.</summary>

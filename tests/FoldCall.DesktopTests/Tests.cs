@@ -77,7 +77,8 @@ internal static class Tests
         ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes),
         ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists),
         ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames),
-        ("Chosen files go into a new folder named in the menu, and one Ctrl+Z brings them back", IntoNewFolder)
+        ("Chosen files go into a new folder named in the menu, and one Ctrl+Z brings them back", IntoNewFolder),
+        ("Paste into the chosen folder puts the files there and leaves the open folder as it is; Ctrl+V still pastes here", PasteIntoFolder)
     ];
 
     private static void Check(bool condition, string message)
@@ -2068,6 +2069,43 @@ internal static class Tests
         await ClickRowAsync(pane, "c.txt");
         await Input.PressAsync(Key.Z, Command);
         await WaitAsync(() => Names(pane) is ["a.txt", "b.txt", "c.txt"], "one Ctrl+Z to bring both home and take the folder away");
+    }
+
+    private static async Task PasteIntoFolder(Session app)
+    {
+        var root = app.Folder("pasteinto", "doc.txt");
+        app.Folder("pasteinto/box");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane) is ["box", "doc.txt"], "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        // Without files on the clipboard the entry is not offered.
+        await window.Clipboard!.SetTextAsync("just text");
+        await ClickRowAsync(pane, "box");
+        await Input.RightClickAsync(await RowAsync(pane, "box"));
+        await WaitAsync(() => MenuOf(window).Any(m => m.StartsWith("Paste (", StringComparison.Ordinal)), "the menu");
+        Check(!MenuOf(window).Any(m => m.StartsWith("Paste into", StringComparison.Ordinal)), "Paste into is offered with no files on the clipboard.");
+        await Input.PressAsync(Key.Escape);
+
+        await ClickRowAsync(pane, "doc.txt");
+        await Input.PressAsync(Key.C, Command);
+        await Task.Delay(300);
+        await ClickRowAsync(pane, "box");
+        await Input.RightClickAsync(await RowAsync(pane, "box"));
+        await WaitAsync(() => MenuOf(window).Contains("Paste into 'box'"), $"the entry naming the folder, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "Paste into 'box'");
+        await WaitAsync(() => File.Exists(Path.Combine(root, "box", "doc.txt")), "the file in the chosen folder");
+        await SettleAsync();
+        Check(DirectoryOf(pane) == root, "The pane went into the folder.");
+        Check(Names(pane) is ["box", "doc.txt"], $"The open folder changed: {string.Join(", ", Names(pane))}.");
+
+        // Ctrl+V keeps its meaning: into the folder shown, with a new name beside the original.
+        await ClickRowAsync(pane, "box");
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(pane).Count == 3, $"the copy here, not {string.Join(", ", Names(pane))}");
+        Check(Directory.GetFiles(Path.Combine(root, "box")).Length == 1, "Ctrl+V pasted into the chosen folder.");
     }
 
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>

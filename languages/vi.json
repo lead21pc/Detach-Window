@@ -450,6 +450,10 @@
     "'{0}' stays, as something is still in it.": "'{0}' vẫn được giữ lại vì bên trong vẫn còn mục khác.",
     "Put into a new folder...": "Đưa vào thư mục mới…",
     "Put {0} into a new folder": "Đưa {0} vào thư mục mới",
-    "Create": "Tạo"
+    "Create": "Tạo",
+    "Paste into the chosen folder": "Dán vào thư mục đang chọn",
+    "Paste into '{0}'": "Dán vào '{0}'",
+    "Choose one folder to paste into.": "Hãy chọn đúng một thư mục để dán vào.",
+    "There are no files on the clipboard.": "Bộ nhớ tạm không có tệp nào."
   }
 }
