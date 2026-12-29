@@ -413,6 +413,13 @@
     "Take out of the collection": "Bỏ khỏi danh sách gom",
     "A file whose name is taken is copied under another name. The files already there stay as they are.": "Tệp trùng tên sẽ được chép dưới tên khác. Tệp có sẵn được giữ nguyên.",
     "Start at": "Bắt đầu từ",
-    "Start at a whole number, 0 or more.": "Hãy bắt đầu từ một số nguyên, từ 0 trở lên."
+    "Start at a whole number, 0 or more.": "Hãy bắt đầu từ một số nguyên, từ 0 trở lên.",
+    "Who is using this?": "Ai đang dùng mục này?",
+    "Who is using '{0}'": "Ai đang dùng '{0}'",
+    "Check again": "Kiểm tra lại",
+    "Looking...": "Đang tìm...",
+    "No program was found in this check.": "Không tìm thấy chương trình nào trong lần kiểm tra này.",
+    "Programs of another user, or running as administrator, cannot be seen. FoldCall only looks; closing them is up to you.": "Không thấy được chương trình của người dùng khác hoặc đang chạy bằng quyền quản trị. FoldCall chỉ xem; việc đóng chúng là của bạn.",
+    "and {0} more": "và {0} mục nữa"
   }
 }

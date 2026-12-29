@@ -357,6 +357,9 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         return users.Count == 0 ? error : $"{error}\n{Tr("Used by {0}.", DescribeUsers(users, path))}";
     }
 
+    /// <summary>The programs that hold the item, or for a folder anything inside it, when the user asks; none where this cannot be known.</summary>
+    public Task<IReadOnlyList<ItemUser>> WhoUsesAsync(string path) => shell.WhoUsesAsync(path);
+
     /// <summary>
     /// The programs with what each holds, from the item on: "pwsh.exe (1592): thang\bang.txt". At most three programs and
     /// two paths each; the rest is counted.

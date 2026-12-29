@@ -1098,6 +1098,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
             if (!InThisPc())
                 Add(Tr(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash"), "Del", DeleteSelectedAsync);
             Add(Tr("Copy Path"), null, CopyPathsAsync);
+            if (OperatingSystem.IsWindows() && selected.Count == 1 && !InThisPc())
+                Add(Tr("Who is using this?"), null, ShowUsersAsync);
             // It says what it will copy: the names, or for items found below, their way from the folder searched.
             if (!InThisPc())
             {
@@ -1343,6 +1345,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var paths = Selected.Select(vm => vm.FullPath).ToList();
         await TopLevel.GetTopLevel(this)!.Clipboard!.SetTextAsync(string.Join(Environment.NewLine, paths));
         ReportStatus(Tr("Copied {0} path(s).", paths.Count));
+    }
+
+    /// <summary>Shows which programs hold the one chosen item, without trying to rename it first.</summary>
+    private async Task ShowUsersAsync()
+    {
+        if (_window is null || Selected is not [var item] || InThisPc())
+            return;
+        await ItemUsersDialog.ShowAsync(_window, item.FullPath, _host.Files.WhoUsesAsync);
     }
 
     private async Task CopyNamesAsync()

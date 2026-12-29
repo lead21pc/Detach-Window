@@ -37,7 +37,8 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop),
-    ("Files gathered in three folders are copied into a fourth in one step, and Ctrl+Z takes them back", CollectionIsCopiedInOneStep)
+    ("Files gathered in three folders are copied into a fourth in one step, and Ctrl+Z takes them back", CollectionIsCopiedInOneStep),
+    ("Who is using a file names the program that holds it, and nobody once it lets go", WhoUsesNamesTheProgram)
 };
 
 Native.EnableDpiAwareness();
@@ -968,6 +969,50 @@ static void CollectionIsCopiedInOneStep(AppSession app)
     Wait.Until(() => !File.Exists(Path.Combine(into, "Contract.pdf")) && !File.Exists(Path.Combine(into, "Invoice.pdf")) && !File.Exists(Path.Combine(into, "Minutes.txt")),
         "Ctrl+Z to take back the three copies", timeoutMs: 20000);
     Check(File.Exists(Path.Combine(into, "Old.txt")), "Ctrl+Z took what was there before.");
+}
+
+static void WhoUsesNamesTheProgram(AppSession app)
+{
+    var root = app.Folder("who uses", "held.txt");
+    var held = Path.Combine(root, "held.txt");
+    var holder = Process.Start(new ProcessStartInfo("powershell.exe",
+        $"-NoProfile -Command \"$f = [IO.File]::Open('{held}', 'Open', 'ReadWrite', 'None'); 'held'; Start-Sleep 120\"")
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = true
+    })!;
+    try
+    {
+        Check(holder.StandardOutput.ReadLine() == "held", "The other program did not open the file.");
+        var window = app.OpenFolder(root);
+        Wait.Until(() => window.ItemNames.Contains("held.txt"), "held.txt");
+        window.Select("held.txt");
+        ChooseInMenu(app, window, "held.txt", "Who is using this?");
+        var dialog = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Who is using 'held.txt'"),
+            h => h != IntPtr.Zero, "the list of programs");
+        string Shown() => string.Join(" | ", AutomationElement.FromHandle(dialog).FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>().Select(e => e.Current.Name));
+        Wait.For(Shown, t => t.Contains($"powershell.exe ({holder.Id})", StringComparison.OrdinalIgnoreCase), "the program that holds the file",
+            timeoutMs: 15000, describe: Shown);
+
+        // Once it lets go, a new check finds nobody, and says that this check found nobody.
+        holder.Kill(entireProcessTree: true);
+        holder.WaitForExit();
+        var again = Wait.For(() => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "CheckAgainButton")), e => e is { Current.IsEnabled: true }, "Check again");
+        ((InvokePattern)again!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.For(Shown, t => t.Contains("No program was found in this check.", StringComparison.Ordinal), "the answer that nobody holds it",
+            timeoutMs: 15000, describe: Shown);
+        Check(File.Exists(held), "The file was touched.");
+        Native.CloseWindow(dialog);
+    }
+    finally
+    {
+        if (!holder.HasExited)
+            holder.Kill(entireProcessTree: true);
+        holder.Dispose();
+    }
 }
 
 static void OpenDialogGoesToFolder(AppSession app)
