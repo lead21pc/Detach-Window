@@ -1149,7 +1149,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (_host.History.Latest is { } latest)
             Add(Tr("Undo {0}", latest.Description), $"{command}+Z", UndoAsync);
         if (selected.Count > 0 && !InThisPc())
+        {
             Add(Tr("Rename"), "F2", RenameSelectedAsync);
+            Add(Tr("Put into a new folder..."), null, PutIntoNewFolderAsync);
+        }
         if (selected.Count > 0)
         {
             if (!InThisPc())
@@ -1557,6 +1560,30 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
         ErrorBar.IsVisible = false;
         var report = await _host.Files.RenameManyAsync(paths, names);
+        await RefreshAsync();
+        Show(report);
+    }
+
+    /// <summary>Asks a name, makes that folder beside the chosen items and moves them into it, as one step for Ctrl+Z.</summary>
+    private async Task PutIntoNewFolderAsync()
+    {
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (paths.Count == 0 || _window is null || InThisPc())
+            return;
+        // Found items may be in several folders: said before a name is asked.
+        if (paths.Select(p => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(p))).Distinct(PathResolver.Comparer).Count() > 1)
+        {
+            ReportError(Tr("The chosen items are in different folders. A new folder can take only items of one folder."));
+            return;
+        }
+
+        var suggested = Tr("New folder");
+        var name = await Dialogs.AskTextAsync(_window, Tr("Put {0} into a new folder", UndoHistory.Items(paths.Count)), suggested, suggested.Length, Tr("Create"));
+        if (name is null)
+            return;
+
+        ErrorBar.IsVisible = false;
+        var report = await _host.Files.MoveIntoNewFolderAsync(paths, name, Owner);
         await RefreshAsync();
         Show(report);
     }

@@ -34,6 +34,12 @@ public sealed record MissedItem(string From, MissedReason Reason, int Code = 0);
 public sealed record RenamedStep(string From, string To, string Description) : UndoStep(Description);
 
 /// <summary>
+/// Items moved into a folder made for them. Taking it back moves them home and removes the folder only while it is empty,
+/// so nothing that another program put there meanwhile is ever lost.
+/// </summary>
+public sealed record IntoNewFolderStep(string Folder, IReadOnlyList<MovedItem> Items, string Description) : UndoStep(Description);
+
+/// <summary>
 /// The files that a batch rename really moved, each from its old path to where it is now. Taking it back renames them
 /// all again, in groups as the batch did.
 /// </summary>

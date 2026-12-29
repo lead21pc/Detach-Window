@@ -202,6 +202,71 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         return (report, list);
     }
 
+    /// <summary>
+    /// Makes a folder named <paramref name="name"/> beside <paramref name="items"/>, which must all be in one folder, and
+    /// moves them into it, as one step for Ctrl+Z. A name that is taken or that Windows would change is refused before
+    /// anything is made. When nothing could be moved, the folder goes again.
+    /// </summary>
+    public async Task<FileReport> MoveIntoNewFolderAsync(IReadOnlyList<string> items, string name, nint owner)
+    {
+        var paths = items.Distinct(PathResolver.Comparer).ToList();
+        if (paths.Count == 0)
+            return new FileReport(Tr("Choose what to put into a new folder first."));
+        var parents = paths.Select(p => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(p))).Distinct(PathResolver.Comparer).ToList();
+        if (parents is not [{ } parent] || PathResolver.IsThisPc(parent))
+            return FileReport.Failed(Tr("The chosen items are in different folders. A new folder can take only items of one folder."));
+
+        name = name.Trim();
+        if (name.Length == 0)
+            return FileReport.Failed(Tr("The folder needs a name."));
+        if (BatchRename.NameProblem(name) is { } problem)
+            return FileReport.Failed(problem);
+
+        var folder = Path.Combine(parent, name);
+        var error = await Task.Run(() =>
+        {
+            if (Path.Exists(folder))
+                return Tr("An item named '{0}' already exists.", name);
+            try
+            {
+                Directory.CreateDirectory(folder);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return ex.Message;
+            }
+        });
+        if (error is not null)
+            return FileReport.Failed(error);
+
+        var (transferred, problems, missed) = await shell.TransferAsync(paths, folder, move: true, owner);
+        var step = await Task.Run(() => UndoHistory.ForTransfer(new HashSet<string>(PathResolver.Comparer), transferred, move: true));
+        if (step is MovedStep moved)
+            History.Push(new IntoNewFolderStep(folder, moved.Items, Tr("New folder '{0}' with {1}", name, UndoHistory.Items(moved.Items.Count))));
+        else
+            await Task.Run(() => RemoveIfEmpty(folder));
+
+        var report = await Task.Run(() => Describe(move: true, paths, 0, transferred, missed, problems, Tr(" into '{0}'", name)));
+        return Directory.Exists(folder) ? report with { Select = folder } : report;
+    }
+
+    /// <summary>Removes a folder only while nothing is in it; true when it is gone.</summary>
+    private static bool RemoveIfEmpty(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+                Directory.Delete(folder, recursive: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Something came into it meanwhile, or it is held: it stays.
+        }
+
+        return !Directory.Exists(folder);
+    }
+
     public async Task<FileReport> RenameAsync(string path, string newName)
     {
         // The name as it was typed, before the spaces at its start are dropped: one that Windows would give another name
@@ -389,6 +454,19 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                 var blocked = moved.Items.Count - back.Count;
                 var moveError = back.Count == 0 ? null : await shell.MoveBackAsync(back, owner);
                 return moveError ?? (blocked > 0 ? Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(blocked)) : null);
+
+            case IntoNewFolderStep into:
+                var home = await Task.Run(() => into.Items.Where(i => Path.Exists(i.To) && !Path.Exists(i.From)).ToList());
+                var stuck = into.Items.Count - home.Count;
+                var homeError = home.Count == 0 ? null : await shell.MoveBackAsync(home, owner);
+                var left = new List<string>();
+                if (homeError is not null)
+                    left.Add(homeError);
+                if (stuck > 0)
+                    left.Add(Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(stuck)));
+                if (!await Task.Run(() => RemoveIfEmpty(into.Folder)))
+                    left.Add(Tr("'{0}' stays, as something is still in it.", PathResolver.NameOf(into.Folder)));
+                return left.Count == 0 ? null : FileOperationService.SummarizeErrors(left);
 
             case RenamedStep renamed:
                 var (renameError, renameInUse) = await Task.Run<(string? Error, bool InUse)>(() =>

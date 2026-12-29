@@ -442,6 +442,14 @@
     "{0} item(s) got another name there, as theirs was taken.": "{0} mục được đặt tên khác ở đó vì tên cũ đã có.",
     "Only part of '{0}' is at {1}.": "Chỉ một phần của '{0}' có ở {1}.",
     "It did not arrive.": "Mục này không đến được.",
-    "It did not arrive (0x{0:X8}).": "Mục này không đến được (0x{0:X8})."
+    "It did not arrive (0x{0:X8}).": "Mục này không đến được (0x{0:X8}).",
+    "Choose what to put into a new folder first.": "Hãy chọn mục cần đưa vào thư mục mới trước.",
+    "The chosen items are in different folders. A new folder can take only items of one folder.": "Các mục đã chọn nằm ở nhiều thư mục khác nhau. Thư mục mới chỉ nhận các mục của cùng một thư mục.",
+    "The folder needs a name.": "Thư mục cần có tên.",
+    "New folder '{0}' with {1}": "Thư mục mới '{0}' cùng {1}",
+    "'{0}' stays, as something is still in it.": "'{0}' vẫn được giữ lại vì bên trong vẫn còn mục khác.",
+    "Put into a new folder...": "Đưa vào thư mục mới…",
+    "Put {0} into a new folder": "Đưa {0} vào thư mục mới",
+    "Create": "Tạo"
   }
 }

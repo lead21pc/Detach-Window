@@ -76,7 +76,8 @@ internal static class Tests
         ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes),
         ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes),
         ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists),
-        ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames)
+        ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames),
+        ("Chosen files go into a new folder named in the menu, and one Ctrl+Z brings them back", IntoNewFolder)
     ];
 
     private static void Check(bool condition, string message)
@@ -2038,6 +2039,35 @@ internal static class Tests
         text = await window.Clipboard!.TryGetTextAsync();
         var lines = text?.Split(Environment.NewLine).Order(StringComparer.Ordinal).ToList() ?? [];
         Check(lines.SequenceEqual([Path.Combine("Khach A", "hoadon.pdf"), Path.Combine("Khach B", "hoadon.pdf")]), $"The clipboard has '{text}'.");
+    }
+
+    private static async Task IntoNewFolder(Session app)
+    {
+        var root = app.Folder("into", "a.txt", "b.txt", "c.txt");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane).Count == 3, "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        await ClickRowAsync(pane, "a.txt");
+        List(pane).SelectedItems!.Add(pane.VisibleItems.Single(i => i.Name == "b.txt"));
+        await SettleAsync();
+        await Input.RightClickAsync(await RowAsync(pane, "b.txt"));
+        await WaitAsync(() => MenuOf(window).Contains("Put into a new folder..."), $"the entry in the menu, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "Put into a new folder");
+        await WaitAsync(() => window.OwnedWindows.Count == 1, "the question for the name");
+        await SettleAsync();
+        await Input.TypeAsync("Trip");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(pane) is ["Trip", "c.txt"], $"the new folder beside c.txt, not {string.Join(", ", Names(pane))}");
+        await WaitAsync(() => Selected(pane) is ["Trip"], "the new folder to be chosen");
+        Check(File.Exists(Path.Combine(root, "Trip", "a.txt")) && File.Exists(Path.Combine(root, "Trip", "b.txt")), "The files are not in the new folder.");
+        Check(app.Host.History.Latest?.Description == "New folder 'Trip' with 2 items", $"The step for Ctrl+Z is '{app.Host.History.Latest?.Description}'.");
+
+        await ClickRowAsync(pane, "c.txt");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(pane) is ["a.txt", "b.txt", "c.txt"], "one Ctrl+Z to bring both home and take the folder away");
     }
 
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>
