@@ -84,7 +84,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Ctrl+Z of a batch leaves a file that took an old name alone and tells it", TestBatchRenameUndoLeavesNewFilesAsync),
     ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync),
     ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver)),
-    ("A rename that keeps the name adds no Ctrl+Z step; one of capitals alone does", TestRenameKeepingTheNameAddsNoStepAsync)
+    ("A rename that keeps the name adds no Ctrl+Z step; one of capitals alone does", TestRenameKeepingTheNameAddsNoStepAsync),
+    ("A rename refuses a name that Windows would change or keeps for itself, and changes nothing", TestRenameRefusesNamesWindowsWouldChangeAsync)
 };
 
 var passed = 0;
@@ -912,6 +913,35 @@ static Task TestRenameKeepingTheNameAddsNoStepAsync() => WithBatch(async (root, 
     AssertEqual(1, files.History.Count, "A change of capitals is a step");
     await files.UndoAsync(0);
     AssertTrue(Names().Contains("abc.txt") && !Names().Contains("ABC.txt"), "and is taken back: " + string.Join(", ", Names()));
+});
+
+static Task TestRenameRefusesNamesWindowsWouldChangeAsync() => WithBatch(async (root, _, files) =>
+{
+    var file = Path.Combine(root, "report.txt");
+    File.WriteAllText(file, "report");
+    var folder = Directory.CreateDirectory(Path.Combine(root, "Ho so")).FullName;
+    string[] Names() => Directory.GetFileSystemEntries(root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;
+    var before = Names();
+
+    foreach (var (path, name) in new[] { (file, "report."), (file, "report.txt "), (file, "CON.txt"), (file, "  nul"), (file, "lpt1.log"), (folder, "Ho so moi."), (folder, "Ho so moi "), (folder, "AUX") })
+    {
+        var report = await files.RenameAsync(path, name);
+        AssertTrue(report.Error is not null, $"'{name}' is refused");
+        AssertTrue(Names().SequenceEqual(before), $"and nothing changes for '{name}': " + string.Join(", ", Names()));
+        AssertEqual(0, files.History.Count, $"and no step is added for '{name}'");
+    }
+
+    var refused = await files.RenameAsync(file, "report.");
+    AssertTrue(refused.Error!.Contains("dot or a space", StringComparison.Ordinal), "It says why: " + refused.Error);
+
+    // Good names still work, for a file and with F2 on a folder; spaces at the start are still dropped.
+    var report2 = await files.RenameAsync(file, "  report 2024.txt");
+    AssertTrue(report2.Error is null && File.Exists(Path.Combine(root, "report 2024.txt")), "A good name: " + report2.Error);
+    report2 = await files.RenameAsync(folder, "Ho so moi");
+    AssertTrue(report2.Error is null && Directory.Exists(Path.Combine(root, "Ho so moi")), "A folder: " + report2.Error);
+    report2 = await files.RenameAsync(Path.Combine(root, "report 2024.txt"), "Report 2024.txt");
+    AssertTrue(report2.Error is null && Names().Contains("Report 2024.txt"), "Capitals alone: " + report2.Error);
+    AssertEqual(3, files.History.Count, "Each of them is a step");
 });
 
 static WorkspacePersistedState StateWithOnePreset()

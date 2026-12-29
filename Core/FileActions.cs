@@ -85,6 +85,11 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
 
     public async Task<FileReport> RenameAsync(string path, string newName)
     {
+        // The name as it was typed, before the spaces at its start are dropped: one that Windows would give another name
+        // than shown, such as with a dot or a space at the end, is refused as a batch rename refuses it.
+        if (!string.IsNullOrWhiteSpace(newName) && BatchRename.NameProblem(newName.TrimStart()) is { } problem)
+            return FileReport.Failed(problem);
+
         var (renamed, error, inUse) = await Task.Run(() =>
             (FileOperationService.RenameItem(path, newName, out var to, out var err, out var held) ? to : null, err, held));
         if (renamed is null)
