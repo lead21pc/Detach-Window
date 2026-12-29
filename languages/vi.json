@@ -384,6 +384,7 @@
     "Local Disk": "Đĩa cục bộ",
     "New Folder": "Thư mục mới",
     "Go to Folder...": "Đến thư mục...",
-    "New Folder Window": "Cửa sổ thư mục mới"
+    "New Folder Window": "Cửa sổ thư mục mới",
+    "Not there any more: {0}": "Không còn thư mục: {0}"
   }
 }

@@ -262,7 +262,7 @@ public static class Native
     });
 
     /// <summary>Moves by real input: SetCursorPos alone does not reach every drag loop.</summary>
-    private static void MoveMouse(int x, int y)
+    public static void MoveMouse(int x, int y)
     {
         int Scale(int value, int origin, int size) =>
             (int)Math.Ceiling((value - GetSystemMetrics(origin)) * 65536.0 / GetSystemMetrics(size));

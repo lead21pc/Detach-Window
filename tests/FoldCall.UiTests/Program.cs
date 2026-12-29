@@ -33,6 +33,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("A batch rename names the program that holds a file and renames the rest", BatchRenameNamesProgramAndRenamesTheRest),
     ("Rename in Windows' menu opens the batch rename for several files, and refuses folders", WindowsMenuRenamesSeveral),
     ("A preset's key on a Save As dialog goes to the folder chosen for dialogs", PresetKeyOnSaveDialogGoesToChosenFolder),
+    ("A Save As dialog sent to a folder that is gone stays open with its name, by key and by the strip", SaveDialogStaysForGoneFolder),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
@@ -737,6 +738,134 @@ static void PresetKeyOnSaveDialogGoesToChosenFolder(AppSession app)
             }
         }
     }
+}
+
+static void SaveDialogStaysForGoneFolder(AppSession app)
+{
+    var notepadPath = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+    if (!File.Exists(notepadPath))
+        throw new TestSkipped("There is no Notepad here to open a dialog with.");
+    var parent = app.Folder("dialog parent");
+    var gone = app.Folder(@"dialog parent\gone target");
+    File.WriteAllText(app.StatePath, JsonSerializer.Serialize(new
+    {
+        Presets = new[]
+        {
+            new
+            {
+                Id = Guid.NewGuid(),
+                Name = "Gone",
+                Items = new[] { new { Directories = new[] { gone } } },
+                Key = new { Modifiers = TestModifiers, VirtualKey = (uint)Native.VK_F8 },
+                OnTitleBar = true,
+                DialogFolder = gone
+            }
+        }
+    }));
+    app.OpenFolder(app.Folder("elsewhere"));
+    // The preset was saved; its folder was deleted since, the one above it is still there.
+    Directory.Delete(gone);
+
+    var problems = new List<string>();
+    foreach (var byKey in new[] { true, false })
+    {
+        var how = byKey ? "By the key" : "By the button on the strip";
+        using var notepad = Process.Start(notepadPath)!;
+        try
+        {
+            var main = Wait.For(() => { notepad.Refresh(); return notepad.MainWindowHandle; }, h => h != IntPtr.Zero, "Notepad", timeoutMs: 15000);
+            Native.Activate(main);
+            Thread.Sleep(500);
+            Native.Press(Native.VK_CONTROL, 'S');
+            var dialog = Wait.For(() => Native.TopLevelWindows("#32770").FirstOrDefault(h => Native.Title(h) == "Save As"), h => h != IntPtr.Zero, "the Save As dialog", timeoutMs: 15000);
+            var strip = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "FoldCall dialog strip"), h => h != IntPtr.Zero, "the strip under the dialog");
+            var nameBox = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+                new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.NameProperty, "File name:")));
+            if (nameBox?.GetCurrentPattern(ValuePattern.Pattern) is ValuePattern value)
+                value.SetValue("keep this name");
+            Native.Activate(dialog);
+            Thread.Sleep(300);
+            var dialogsBefore = Native.TopLevelWindows("#32770");
+
+            if (byKey)
+            {
+                Native.Press(Native.VK_CONTROL, Native.VK_MENU, Native.VK_SHIFT, Native.VK_F8);
+            }
+            else
+            {
+                var button = Wait.For(() => AutomationElement.FromHandle(strip).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "gone target")),
+                    e => e is not null, "the button of the preset on the strip");
+                var (x, y) = AppWindow.CenterOf(button!);
+                // The pointer comes from elsewhere, as a user's does: one left resting on the strip would have a tooltip
+                // in its way by now.
+                Native.MoveMouse(x, y - 400);
+                Thread.Sleep(300);
+                Native.LeftClick(x, y);
+            }
+
+            // Long enough for the dialog to save, to complain, or to go somewhere.
+            Thread.Sleep(3000);
+            var open = Native.TopLevelWindows("#32770").Contains(dialog);
+            // A message box of Windows, as for a path that cannot be used.
+            var newDialogs = Native.TopLevelWindows("#32770").Except(dialogsBefore).ToList();
+            var others = newDialogs.Select(Native.Title).ToList();
+            string name;
+            try
+            {
+                name = open && nameBox is not null ? ((ValuePattern)nameBox.GetCurrentPattern(ValuePattern.Pattern)).Current.Value : "(no dialog)";
+            }
+            catch (ElementNotAvailableException)
+            {
+                name = "(no name box)";
+            }
+
+            var made = Directory.EnumerateFileSystemEntries(parent, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(app.Root, p)).ToList();
+            var told = Native.TopLevelWindows(_ => true, app.ProcessId).Contains(strip) && AutomationElement.FromHandle(strip).FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, "Not there any more: gone target")) is not null;
+            var seen = $"{how}: dialog {(open ? "still open" : "closed")}; other dialogs [{string.Join(", ", others)}]; name '{name}'; made under the parent [{string.Join(", ", made)}]; told on the strip: {told}";
+            if (!told && Native.TopLevelWindows(_ => true, app.ProcessId).Contains(strip))
+            {
+                var text = new System.Text.StringBuilder();
+                AppWindow.Describe(AutomationElement.FromHandle(strip), text, 1);
+                seen += "; the strip shows: " + text.ToString().Replace(Environment.NewLine, " | ");
+            }
+            Console.WriteLine("       " + seen);
+            if (!open || name != "keep this name" || made.Count > 0 || others.Count > 0 || !told)
+                problems.Add(seen);
+
+            foreach (var path in made)
+            {
+                var full = Path.Combine(app.Root, path);
+                if (File.Exists(full))
+                    File.Delete(full);
+            }
+
+            foreach (var window in newDialogs)
+                Native.CloseWindow(window);
+            if (open)
+            {
+                Native.CloseWindow(dialog);
+                Wait.Until(() => Native.TopLevelWindows("#32770").All(h => h != dialog), "the dialog to close");
+            }
+        }
+        finally
+        {
+            foreach (var process in Process.GetProcessesByName("notepad"))
+            {
+                try
+                {
+                    if (process.StartTime >= notepad.StartTime.AddSeconds(-1))
+                        process.Kill();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Gone already, or not ours to stop.
+                }
+            }
+        }
+    }
+
+    Check(problems.Count == 0, string.Join(" / ", problems));
 }
 
 static void CopyAsksAboutTakenName(AppSession app)
