@@ -23,6 +23,16 @@ internal static partial class Input
         Thread.Sleep(150);
     });
 
+    public static Task RightClickAsync(PixelPoint at) => Task.Run(() =>
+    {
+        Move(at, false);
+        Thread.Sleep(120);
+        RightButton(at, true);
+        Thread.Sleep(40);
+        RightButton(at, false);
+        Thread.Sleep(150);
+    });
+
     public static Task HoverAsync(PixelPoint at) => Task.Run(() =>
     {
         Move(at, false);
@@ -200,9 +210,19 @@ internal static partial class Input
             Xdotool(down ? "mousedown" : "mouseup", "1");
     }
 
-    private static void PostMouse(int type, PixelPoint p, int clickCount)
+    private static void RightButton(PixelPoint p, bool down)
     {
-        var e = CGEventCreateMouseEvent(0, type, new CGPoint(p.X, p.Y), 0);
+        if (OperatingSystem.IsWindows())
+            mouse_event(down ? 0x8 : 0x10, 0, 0, 0, 0);
+        else if (OperatingSystem.IsMacOS())
+            PostMouse(down ? 3 : 4, p, 1, button: 1);
+        else
+            Xdotool(down ? "mousedown" : "mouseup", "3");
+    }
+
+    private static void PostMouse(int type, PixelPoint p, int clickCount, int button = 0)
+    {
+        var e = CGEventCreateMouseEvent(0, type, new CGPoint(p.X, p.Y), button);
         CGEventSetIntegerValueField(e, 1, clickCount);
         CGEventPost(0, e);
         CFRelease(e);

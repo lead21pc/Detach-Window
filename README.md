@@ -146,7 +146,7 @@ It looks only where you are, each time, so there is no index to build and nothin
 - **How much it holds.** The status line adds up the size of the files you choose. The size of a folder is not counted, and the status says so.
 - **It remembers.** Your windows are back the next time you start it. You can switch that off.
 - **The title bar is yours.** Bind, record, settings and your presets sit there, and you choose which ones stay.
-- **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives.
+- **Everyday file work, the Windows way.** Copy and move with Windows' own progress and questions, `Ctrl+Z` to take it back, the right-click menu of Windows with `Shift`, an address bar you click step by step, This PC with your drives. A right click on Back or Forward lists the folders that way, to go straight to one.
 - **Rename many at once.** Select several files and press `F2`: number them with a pattern such as `HD##` (HD01, HD02, in the order the list shows), or find and replace a piece of text, capitals counted. Each file is shown with the name it will get before anything changes, the extension always stays, and nothing is put over another file. One `Ctrl+Z` takes the whole batch back.
 - **Who holds it.** When Windows will not rename a file or folder because a program has it open, FoldCall says which program, and for a folder what it holds inside, such as a terminal standing in a subfolder. It only looks; closing is up to you. Programs of another user or running as administrator cannot be seen.
 - **English or Vietnamese.** It speaks the language of Windows when it knows it, and you can choose another in the settings. A translation is one small file you can change, or copy to add a language.
@@ -171,7 +171,7 @@ These are the keys FoldCall comes with. **Settings → Change keys...** shows ev
 |---|---|
 | `Enter` / Double-click | Open selected folder or launch file |
 | `Backspace` / `Alt+Up` | Go to parent folder (above a drive is This PC) |
-| `Alt+Left` / `Alt+Right`, mouse side buttons | Back / Forward |
+| `Alt+Left` / `Alt+Right`, mouse side buttons | Back / Forward; right click on the buttons for the list |
 | `Ctrl+L` / `Alt+D` / `F4` | Type a path; `Tab` completes it |
 | `Ctrl+F` / `F3` | Filter |
 | `Ctrl+Shift+F` | Search the subfolders too |

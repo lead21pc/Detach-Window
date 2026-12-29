@@ -28,6 +28,9 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private const double DragThreshold = 5;
 
+    /// <summary>The most folders the list of Back or Forward shows.</summary>
+    private const int HistoryShown = 15;
+
     private readonly WorkspaceCoordinator _coordinator;
     private readonly WindowHost _host;
     private readonly FolderWindowState _state;
@@ -136,6 +139,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
     {
         _backButton.Click += (_, _) => GoBack();
         _forwardButton.Click += (_, _) => GoForward();
+        _backButton.ContextRequested += (_, e) => ShowHistory(e, back: true);
+        _forwardButton.ContextRequested += (_, e) => ShowHistory(e, back: false);
         _upButton.Click += (_, _) => GoUp();
         _viewButton.Click += (_, _) => ToggleView();
         _detachButton.Click += (_, _) => _host.DetachMember(WindowId);
@@ -233,6 +238,33 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         UpdateNavButtons();
         NavigateTo(folder, by < 0 ? HistoryStep.Back : HistoryStep.Forward);
+    }
+
+    /// <summary>A right click on Back or Forward lists the folders that way, the nearest first, to go straight to one.</summary>
+    private void ShowHistory(ContextRequestedEventArgs e, bool back)
+    {
+        e.Handled = true;
+        var folders = (back ? _history.Behind : _history.Ahead).Take(HistoryShown).ToList();
+        if (folders.Count == 0)
+            return;
+
+        // Two folders of one name in the history are told apart by their whole path, in both lists alike.
+        var all = _history.Behind.Concat(_history.Ahead).Append(_state.Directory).ToList();
+        var menu = new MenuFlyout();
+        for (var i = 0; i < folders.Count; i++)
+        {
+            var folder = folders[i];
+            var name = PathResolver.NameOf(folder);
+            var same = all.Any(f => !WorkspaceCoordinator.PathsEqual(f, folder) && string.Equals(PathResolver.NameOf(f), name, PathResolver.Comparison));
+            // "_" would underline the next letter instead of showing.
+            var item = new MenuItem { Name = "HistoryItem", Header = (same ? folder : name).Replace("_", "__") };
+            ToolTip.SetTip(item, folder);
+            var by = back ? -(i + 1) : i + 1;
+            item.Click += (_, _) => GoBy(by);
+            menu.Items.Add(item);
+        }
+
+        menu.ShowAt(back ? _backButton : _forwardButton);
     }
 
     private void GoUp()

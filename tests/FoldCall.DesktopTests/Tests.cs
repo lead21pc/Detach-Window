@@ -70,7 +70,8 @@ internal static class Tests
         ("Comparing two panes selects what each lacks, and Alt with Shift copies it over", ComparePanes),
         ("F11 lets one pane fill the window and shows all again, with the shape and the others as they were", ZoomPane),
         ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes),
-        ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes)
+        ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes),
+        ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists)
     ];
 
     private static void Check(bool condition, string message)
@@ -1748,6 +1749,62 @@ internal static class Tests
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
+    /// <summary>The items of the menu that has the keyboard, as they read: "__" shows one "_".</summary>
+    private static List<string> MenuOf(GlassWindow window) =>
+        (window.FocusManager?.GetFocusedElement() as Control)?.GetVisualAncestors().OfType<MenuFlyoutPresenter>().FirstOrDefault()?
+            .GetVisualDescendants().OfType<MenuItem>().Select(m => (m.Header as string ?? "").Replace("__", "_")).ToList() ?? [];
+
+    private static async Task BackAndForwardLists(Session app)
+    {
+        var a = app.Folder("history/A");
+        var b = Directory.CreateDirectory(Path.Combine(a, "B")).FullName;
+        var c = Directory.CreateDirectory(Path.Combine(b, "C")).FullName;
+        var otherB = app.Folder("history/other_place/B");
+        var d = app.Folder("history/D_E");
+        var window = await app.OpenAsync(a, 60, 60, 760);
+        var pane = window.Pane;
+        var (back, forward) = (Find<Button>(pane, "BackButton"), Find<Button>(pane, "ForwardButton"));
+        foreach (var folder in new[] { b, c })
+        {
+            pane.NavigateTo(folder);
+            await WaitAsync(() => DirectoryOf(pane) == folder, $"the pane in {folder}");
+        }
+
+        // The second press comes while B is still being looked for: it goes on to A, and nothing comes back to B.
+        PressTwiceAtOnce(back);
+        await WaitAsync(() => DirectoryOf(pane) == a, $"A after two quick presses of Back, not {DirectoryOf(pane)}");
+        await SettleAsync();
+        Check(DirectoryOf(pane) == a, $"A late arrival took the pane to {DirectoryOf(pane)}.");
+        Check(!back.IsEnabled && forward.IsEnabled, "At A, Back should be off and Forward on.");
+
+        // A right click on Forward lists B, then C; C is reached in one go.
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+        await Input.RightClickAsync(CenterOf(forward));
+        await WaitAsync(() => MenuOf(window).SequenceEqual(["B", "C"]), $"B and C in the list of Forward, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "C");
+        await WaitAsync(() => DirectoryOf(pane) == c, $"C from the list, not {DirectoryOf(pane)}");
+        Check(back.IsEnabled && !forward.IsEnabled, "At C, Back should be on and Forward off.");
+
+        // Two folders of one name are told apart by their whole path, the nearest comes first, and "_" stays itself.
+        foreach (var folder in new[] { otherB, d })
+        {
+            pane.NavigateTo(folder);
+            await WaitAsync(() => DirectoryOf(pane) == folder, $"the pane in {folder}");
+        }
+
+        await Input.RightClickAsync(CenterOf(back));
+        await WaitAsync(() => MenuOf(window).SequenceEqual([otherB, "C", b, "A"]), $"the other B, C, B and A in the list of Back, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, b);
+        await WaitAsync(() => DirectoryOf(pane) == b, $"B from the list, not {DirectoryOf(pane)}");
+        Check(back.IsEnabled && forward.IsEnabled, "At B, Back and Forward should both be on.");
+        await Input.RightClickAsync(CenterOf(forward));
+        await WaitAsync(() => MenuOf(window).SequenceEqual(["C", otherB, "D_E"]), $"C, the other B and D_E in the list of Forward, not {string.Join(", ", MenuOf(window))}");
+        await Input.PressAsync(Key.Escape);
+        await ClickAsync(pane, "ForwardButton");
+        await WaitAsync(() => DirectoryOf(pane) == c, $"C again by Forward, not {DirectoryOf(pane)}");
+    }
+
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>
     private static async Task ChooseAsync(GlassWindow window, string startsWith)
     {
@@ -1755,7 +1812,7 @@ internal static class Tests
         MenuItem? item = null;
         await WaitAsync(() => (item = (window.FocusManager?.GetFocusedElement() as Control)?.GetVisualAncestors().OfType<MenuFlyoutPresenter>().FirstOrDefault()?
             .GetVisualDescendants().OfType<MenuItem>()
-            .FirstOrDefault(m => (m.Header as string)?.StartsWith(startsWith, StringComparison.Ordinal) == true)) is { IsEffectivelyVisible: true },
+            .FirstOrDefault(m => (m.Header as string)?.Replace("__", "_").StartsWith(startsWith, StringComparison.Ordinal) == true)) is { IsEffectivelyVisible: true },
             $"the menu item '{startsWith}'");
         await SettleAsync();
         await Input.ClickAsync(CenterOf(item!));
