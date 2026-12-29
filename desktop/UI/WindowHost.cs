@@ -648,7 +648,13 @@ public sealed class WindowHost
     public FolderPane PaneFor(Guid windowId)
     {
         if (!_panes.TryGetValue(windowId, out var pane))
+        {
             _panes[windowId] = pane = new FolderPane(windowId, _coordinator, this);
+            // Told when saving started to fail; a window opened since, as after a start in the tray, must show it too.
+            if (_saver.Problem is { } problem)
+                pane.ReportError(problem, Tr("Not saved"));
+        }
+
         return pane;
     }
 

@@ -82,7 +82,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A batch rename never replaces a file, also one that appears after the preview", TestBatchRenameNeverReplacesAsync),
     ("A swap that fails half way is put back whole, the rest is renamed, and one Ctrl+Z takes the batch back", TestBatchRenameSwapFailsWholeAsync),
     ("Ctrl+Z of a batch leaves a file that took an old name alone and tells it", TestBatchRenameUndoLeavesNewFilesAsync),
-    ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync)
+    ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync),
+    ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver))
 };
 
 var passed = 0;
@@ -846,6 +847,41 @@ static void WithTempDirectory(Action<string> body)
         Directory.Delete(root, recursive: true);
     }
 }
+
+static void TestUnreadStateIsNeverSavedOver() => WithTempDirectory(root =>
+{
+    var path = Path.Combine(root, "state.json");
+    var c = new WorkspaceCoordinator();
+    var preset = c.SavePreset("Keep me", [Group(PaneLayout.Auto(2), @"C:\Keep one", @"C:\Keep two")]);
+    var key = new Shortcut(Shortcut.Control | Shortcut.Alt, 0x4B);
+    preset.Key = key;
+    WorkspaceStorage.Save(c.ToPersistedState(), path);
+    var original = File.ReadAllText(path);
+
+    // Held by another program for longer than every attempt to read it.
+    WorkspacePersistedState loaded;
+    using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        loaded = WorkspaceStorage.Load(path);
+    AssertEqual(0, loaded.Presets!.Count, "Nothing could be loaded");
+
+    // Let go now. The app saves after each change and at exit, as it always does.
+    var saver = new StateSaver(() => loaded, path);
+    AssertTrue(!saver.Save(), "The empty state is not saved over the file");
+    AssertTrue(saver.Problem?.Contains("could not be read when FoldCall started", StringComparison.Ordinal) == true, "and the user is told why: " + saver.Problem);
+    AssertTrue(!saver.Save(), "Nor at the next save");
+    AssertTrue(!saver.Save(), "Nor at the save on exit");
+    AssertEqual(original, File.ReadAllText(path), "The file is as it was");
+    AssertEqual(1, Directory.GetFiles(root).Length, "It was not set aside, and no temporary file is left");
+
+    // The next start reads it.
+    var again = WorkspaceStorage.Load(path);
+    AssertEqual(1, again.Presets!.Count, "The preset is back");
+    AssertEqual("Keep me", again.Presets[0].Name, "with its name");
+    AssertEqual(key, again.Presets[0].Key, "with its key");
+    AssertTrue(again.Presets[0].Items.Single().Directories.SequenceEqual([@"C:\Keep one", @"C:\Keep two"]), "with its folders");
+    AssertTrue(new StateSaver(() => again, path).Save(), "Once read, it is saved as usual");
+    AssertEqual(1, WorkspaceStorage.Load(path).Presets!.Count, "and still holds the preset");
+});
 
 static WorkspacePersistedState StateWithOnePreset()
 {
