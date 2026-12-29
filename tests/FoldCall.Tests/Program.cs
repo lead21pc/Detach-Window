@@ -38,6 +38,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Ctrl+Z takes back only what the copy or move did, not what another program put there meanwhile", TestUndoTakesOnlyWhatItDid),
     ("A copy or move tells what arrived whole or in part, what was skipped, stopped or failed, and the name it got", TestTransferReportAsync),
     ("Chosen items go into a new folder in one step, which Ctrl+Z takes back without losing what came into the folder", TestMoveIntoNewFolderAsync),
+    ("A file given at the start opens the folder it is in, to be chosen there; a folder opens as it is", Sync(TestStartupPlace)),
     ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
@@ -3073,6 +3074,27 @@ static async Task TestMoveIntoNewFolderAsync()
     {
         if (Directory.Exists(root))
             Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestStartupPlace()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-place-").FullName;
+    try
+    {
+        var file = Path.Combine(root, "Report 2026.pdf");
+        File.WriteAllText(file, "x");
+        AssertEqual((root, (string?)null), StartupArgs.Place(root), "A folder opens as it is");
+        AssertEqual((root, file), StartupArgs.Place(file), "A file opens its folder and is chosen");
+        AssertEqual(((string?)null, (string?)null), StartupArgs.Place(Path.Combine(root, "gone.txt")), "A path that is not there opens nothing of its own");
+        AssertEqual(((string?)null, (string?)null), StartupArgs.Place(null), "Nothing given, nothing to open");
+        AssertEqual((PathResolver.ThisPc, (string?)null), StartupArgs.Place(PathResolver.ThisPc), "This PC opens as it is");
+        var parsed = StartupArgs.Parse(["--tray", $"\"{file}\""]);
+        AssertEqual(file, parsed.TargetDirectory, "A file given with quotes, as Everything passes it, reaches the place as it is");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
     }
 }
 

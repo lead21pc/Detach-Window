@@ -1660,6 +1660,22 @@ public sealed partial class FolderPane : UserControl, IDisposable
             target.ShowArrived(arrived);
     }
 
+    /// <summary>Chooses one file of this folder and shows it, once the list has it, as for a file given at the start.</summary>
+    internal async void ShowFile(string path)
+    {
+        try
+        {
+            await RefreshAsync();
+            // The path as it was typed may differ from the one on disk in capitals.
+            if (_visibleItems.FirstOrDefault(vm => PathResolver.Comparer.Equals(vm.FullPath, path)) is { } item)
+                Select(item.FullPath);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            // The folder is shown all the same.
+        }
+    }
+
     /// <summary>Selects what was just sent here, once the list has it.</summary>
     internal async void ShowArrived(IReadOnlyList<string> paths)
     {

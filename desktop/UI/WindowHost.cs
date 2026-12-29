@@ -77,10 +77,11 @@ public sealed class WindowHost
         else
         {
             Sync();
+            var (directory, file) = StartupArgs.Place(startup.TargetDirectory);
             if (_windows.Count == 0)
-                OpenFolder(ResolveInitialDirectory(startup.TargetDirectory), new WindowBounds(120, 90, 900, 620));
+                ShowFile(OpenFolder(ResolveInitialDirectory(directory), new WindowBounds(120, 90, 900, 620)), file);
             else if (startup.TargetDirectory is not null)
-                SummonDirectory(ResolveInitialDirectory(startup.TargetDirectory));
+                ShowFile(SummonDirectory(ResolveInitialDirectory(directory)), file);
         }
 
         SaveState();
@@ -119,16 +120,14 @@ public sealed class WindowHost
         // Checked away from the UI and pipe threads: an unreachable network path can take many seconds.
         _ = Task.Run(() =>
         {
-            var target = !string.IsNullOrWhiteSpace(command.TargetDirectory) && (PathResolver.IsThisPc(command.TargetDirectory) || Directory.Exists(command.TargetDirectory))
-                ? command.TargetDirectory
-                : null;
+            var (target, file) = StartupArgs.Place(command.TargetDirectory);
 
             Dispatcher.UIThread.Post(() =>
             {
                 if (_exiting)
                     return;
                 if (target is not null)
-                    SummonDirectory(target);
+                    ShowFile(SummonDirectory(target), file);
                 else
                     FocusOrOpenNewWindow();
             });
@@ -184,15 +183,17 @@ public sealed class WindowHost
         return false;
     }
 
-    private void OpenFolder(string directory, WindowBounds? bounds = null)
+    private Guid OpenFolder(string directory, WindowBounds? bounds = null)
     {
         var state = _coordinator.CreateWindow(directory, bounds ?? DefaultFolderBounds());
         Sync();
         Summon(state.Id);
         SaveState();
+        return state.Id;
     }
 
-    public void SummonDirectory(string directory)
+    /// <summary>Brings the folder forward, opening it where no window has it; returns the id of its folder window.</summary>
+    public Guid SummonDirectory(string directory)
     {
         if (_coordinator.Wake())
             Sync();
@@ -201,6 +202,14 @@ public sealed class WindowHost
         TellLetGo();
         Summon(window.GroupId ?? window.Id);
         SaveState();
+        return window.Id;
+    }
+
+    /// <summary>Chooses a file given at the start in the pane of its folder, once the list has it.</summary>
+    private void ShowFile(Guid windowId, string? file)
+    {
+        if (file is not null && _panes.TryGetValue(windowId, out var pane))
+            pane.ShowFile(file);
     }
 
     // Binding: press the button in one window, then click another where the first one shall go.

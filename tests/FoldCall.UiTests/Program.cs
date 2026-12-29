@@ -17,6 +17,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Back to a deleted folder reports it and keeps the current one", BackToDeletedFolder),
     ("'C:' in the address bar opens the root of the drive", BareDriveOpensRoot),
     ("A second start with '.' opens the caller's folder", SecondInstanceResolvesDot),
+    ("A file given at the start, first or second, opens its folder with the file chosen", FileOnCommandLineIsChosen),
     ("The key of a preset calls its folders, and sends them home when they are in use", PresetKeyCallsAndSendsHome),
     ("Detach All restores exact bounds, also at the screen edge", DetachRestoresExactBounds),
     ("Scripts run in their own folder", ScriptRunsInItsFolder),
@@ -231,6 +232,20 @@ static void BareDriveOpensRoot(AppSession app)
     Wait.Until(() => window.Address == @"C:\", "the address to become C:\\");
     // The list only exposes the rows on screen, so compare with the first one.
     Wait.Until(() => window.ItemNames is [var first, ..] && Path.Exists(@"C:\" + first), "the root of drive C to be listed");
+}
+
+static void FileOnCommandLineIsChosen(AppSession app)
+{
+    // As Everything's Open Path would start it: the file itself, with its folder to be shown.
+    var first = app.Folder("shown first", "a.txt", "m.txt", "z.txt");
+    app.Start(Path.Combine(first, "m.txt"));
+    var window = app.WaitForWindow("shown first");
+    Wait.Until(() => window.SelectedNames.SequenceEqual(["m.txt"]), "the file to be chosen at the first start");
+
+    var second = app.Folder("shown second", "b.txt", "y.txt");
+    app.StartSecond(null, Path.Combine(second, "y.txt"));
+    window = app.WaitForWindow("shown second");
+    Wait.Until(() => window.SelectedNames.SequenceEqual(["y.txt"]), "the file to be chosen when the app was running");
 }
 
 static void SecondInstanceResolvesDot(AppSession app)

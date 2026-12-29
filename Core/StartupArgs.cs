@@ -31,4 +31,19 @@ public static class StartupArgs
 
         return new StartupCommand(startInTray, targetDir);
     }
+
+    /// <summary>
+    /// What a path given at the start opens: a folder (or This PC) as it is, a file as the folder it is in with the file
+    /// to be chosen, so that a program such as Everything can show a file in FoldCall. Nothing for a path that is not there.
+    /// </summary>
+    public static (string? Directory, string? File) Place(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return (null, null);
+        if (PathResolver.IsThisPc(path) || Directory.Exists(path))
+            return (path, null);
+        if (File.Exists(path) && Path.GetDirectoryName(path) is { Length: > 0 } folder)
+            return (folder, path);
+        return (null, null);
+    }
 }
