@@ -110,7 +110,8 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             var (transferred, problems, missed) = await shell.TransferAsync(wanted, target, move: false, owner, keepBoth: true);
             errors.AddRange(problems);
             History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false)));
-            foreach (var item in transferred)
+            // Arrived means the file that the system reported making is there.
+            foreach (var item in transferred.Where(t => File.Exists(t.To)))
                 outcomes.TryAdd(item.From, new CollectedOutcome(item.From, item.To));
             foreach (var item in missed)
                 outcomes.TryAdd(item.From, new CollectedOutcome(item.From, null, item.Reason, item.Code));

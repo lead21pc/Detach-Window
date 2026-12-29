@@ -2900,7 +2900,7 @@ static async Task TestFileCollectionAsync()
         var shell = new TestShell(P("bin"));
         var files = new FileActions(new UndoHistory(), shell);
         File.Delete(minutes);
-        shell.Skip.Add(invoiceB);
+        shell.Miss[invoiceB] = MissedReason.Skipped;
         var (report, outcomes) = await files.CopyCollectedAsync(collection.Files.Select(f => f.Path).ToList(), to, 0);
         AssertEqual("Copied 2 of 4 file(s) into 'to'", report.Message, "The status counts what arrived");
         AssertTrue(report.Error is not null, "and says that not all of it did");
@@ -2925,11 +2925,21 @@ static async Task TestFileCollectionAsync()
         // Copying again tries only what is left; the name of the invoice that arrived first is taken, and nothing is replaced.
         File.Copy(invoiceA, P("to", "Invoice.pdf"));
         File.WriteAllText(minutes, "back");
-        shell.Skip.Clear();
+        shell.Miss.Clear();
+        // Stopped before the deleted file came back to it: it stays to be tried again.
+        shell.Miss[minutes] = MissedReason.Stopped;
+        (_, outcomes) = await files.CopyCollectedAsync(collection.Files.Select(f => f.Path).ToList(), to, 0);
+        collection.Settle(outcomes);
+        AssertEqual(minutes, string.Join("|", collection.Files.Select(f => f.Path)), "What was stopped before stays, what arrived leaves");
+        AssertEqual("The copy was stopped before it.", collection.Files[0].Problem, "with why");
+        AssertEqual("Copy of 1 item", files.History.Latest?.Description, "Ctrl+Z holds only what this copy made");
+        shell.Miss.Clear();
+        collection.Add([invoiceB]);
+        File.Delete(outcomes[0].To!);
         (report, outcomes) = await files.CopyCollectedAsync(collection.Files.Select(f => f.Path).ToList(), to, 0);
         AssertEqual(null, report.Error, "The rest arrives");
         AssertEqual(2, outcomes.Count, "Only what was left is copied");
-        AssertTrue(outcomes[0].To is { } second && !PathResolver.Comparer.Equals(second, P("to", "Invoice.pdf")), "The second invoice keeps the first: " + outcomes[0].To);
+        AssertTrue(outcomes[1].To is { } second && !PathResolver.Comparer.Equals(second, P("to", "Invoice.pdf")), "The second invoice keeps the first: " + outcomes[1].To);
         AssertEqual(invoiceA, File.ReadAllText(P("to", "Invoice.pdf")), "The first invoice is not replaced");
         collection.Settle(outcomes);
         AssertEqual(0, collection.Count, "Nothing is left in the collection");
@@ -2982,8 +2992,8 @@ sealed class TestShell(string bin) : IFileShell
     /// <summary>A name that Windows gives the copy instead, as with "Keep both".</summary>
     public string? RenameTo { get; set; }
 
-    /// <summary>Sources the user skips when Windows asks about them: not copied, and told as skipped.</summary>
-    public HashSet<string> Skip { get; } = new(PathResolver.Comparer);
+    /// <summary>Sources that do not arrive, as when the user skips one or stops the copy before it: not copied, and told so.</summary>
+    public Dictionary<string, MissedReason> Miss { get; } = new(PathResolver.Comparer);
 
     public bool CanRestore => false;
 
@@ -3000,10 +3010,10 @@ sealed class TestShell(string bin) : IFileShell
             return ([new TransferredItem(sources[0], Path.Combine(target, name))], [], []);
         }
 
-        if (Skip.Count > 0)
+        if (Miss.Count > 0)
         {
-            var (done, errors, _) = await _plain.TransferAsync(sources.Where(s => !Skip.Contains(s)).ToList(), target, move, owner);
-            return (done, errors, sources.Where(Skip.Contains).Select(s => new MissedItem(s, MissedReason.Skipped, 0x00270005)).ToList());
+            var (done, errors, _) = await _plain.TransferAsync(sources.Where(s => !Miss.ContainsKey(s)).ToList(), target, move, owner);
+            return (done, errors, sources.Where(Miss.ContainsKey).Select(s => new MissedItem(s, Miss[s])).ToList());
         }
 
         return await _plain.TransferAsync(sources, target, move, owner);
