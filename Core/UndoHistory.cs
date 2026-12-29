@@ -15,6 +15,22 @@ public sealed record MovedItem(string From, string To);
 /// <summary>One item that a copy or move took to <paramref name="To"/>, as the operation itself reported it.</summary>
 public sealed record TransferredItem(string From, string To);
 
+/// <summary>Why a source of a copy or move did not arrive, as far as the system tells it.</summary>
+public enum MissedReason
+{
+    /// <summary>It is no longer where it was.</summary>
+    Gone,
+    /// <summary>The user chose to skip it.</summary>
+    Skipped,
+    /// <summary>The work was stopped before it came to this one.</summary>
+    Stopped,
+    /// <summary>The system refused it; <see cref="MissedItem.Code"/> says how, where it is known.</summary>
+    Failed,
+}
+
+/// <summary>A source of a copy or move that did not arrive, and why.</summary>
+public sealed record MissedItem(string From, MissedReason Reason, int Code = 0);
+
 public sealed record RenamedStep(string From, string To, string Description) : UndoStep(Description);
 
 /// <summary>

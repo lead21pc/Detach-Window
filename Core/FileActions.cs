@@ -8,8 +8,12 @@ namespace FoldCall.Core;
 /// </summary>
 public interface IFileShell
 {
-    /// <summary>Copies or moves into a folder; tells each item that arrived and where, as the operation saw it.</summary>
-    Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner);
+    /// <summary>
+    /// Copies or moves into a folder; tells each item that arrived and where, as the operation saw it, and the sources it
+    /// knows did not arrive, with why. A source in neither list is judged by <see cref="FileActions"/>. With
+    /// <paramref name="keepBoth"/> a taken name never brings a question: the copy gets a new name, and nothing is replaced.
+    /// </summary>
+    Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false);
 
     /// <summary>Moves each item from where it went back to where it came from. Returns what went wrong, or null.</summary>
     Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner);
@@ -71,7 +75,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         if (wanted.Count > 0)
         {
             var before = await Task.Run(() => UndoHistory.NamesIn(target));
-            var (transferred, problems) = await shell.TransferAsync(wanted, target, move, owner);
+            var (transferred, problems, _) = await shell.TransferAsync(wanted, target, move, owner);
             errors.AddRange(problems);
             History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move)));
             done = transferred.Count;
@@ -81,6 +85,48 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         return errors.Count == 0
             ? new FileReport($"{summary}.")
             : FileReport.Failed(FileOperationService.SummarizeErrors(errors), Tr("{0}, with {1} problem(s)", summary, errors.Count));
+    }
+
+    /// <summary>
+    /// Copies the files of the collection into <paramref name="target"/>, as one step for Ctrl+Z, and tells for each file
+    /// where it arrived or why it did not. A taken name gives the copy a new name; nothing is asked and nothing replaced. A file that is no longer there is not given to the system at all.
+    /// </summary>
+    public async Task<(FileReport Report, IReadOnlyList<CollectedOutcome> Outcomes)> CopyCollectedAsync(IReadOnlyList<string> files, string target, nint owner)
+    {
+        if (PathResolver.IsThisPc(target))
+            return (FileReport.Failed(Tr("Open a drive first, then paste or drop there.")), []);
+
+        var outcomes = new Dictionary<string, CollectedOutcome>(PathResolver.Comparer);
+        var present = await Task.Run(() => files.Distinct(PathResolver.Comparer).ToLookup(File.Exists));
+        foreach (var gone in present[false])
+            outcomes[gone] = new CollectedOutcome(gone, null, MissedReason.Gone);
+
+        var wanted = present[true].ToList();
+        var errors = new List<string>();
+        if (wanted.Count > 0)
+        {
+            var before = await Task.Run(() => UndoHistory.NamesIn(target));
+            // Gathered from many places, files of one name are common: they all arrive, and nothing in the target is replaced.
+            var (transferred, problems, missed) = await shell.TransferAsync(wanted, target, move: false, owner, keepBoth: true);
+            errors.AddRange(problems);
+            History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false)));
+            // Arrived means the file that the system reported making is there.
+            foreach (var item in transferred.Where(t => File.Exists(t.To)))
+                outcomes.TryAdd(item.From, new CollectedOutcome(item.From, item.To));
+            foreach (var item in missed)
+                outcomes.TryAdd(item.From, new CollectedOutcome(item.From, null, item.Reason, item.Code));
+            // What the system said nothing about.
+            foreach (var file in wanted.Where(f => !outcomes.ContainsKey(f)))
+                outcomes[file] = new CollectedOutcome(file, null, File.Exists(file) ? MissedReason.Failed : MissedReason.Gone);
+        }
+
+        var list = files.Distinct(PathResolver.Comparer).Select(f => outcomes[f]).ToList();
+        var arrived = list.Count(o => o.Arrived);
+        var summary = Tr("Copied {0} of {1} file(s) into '{2}'", arrived, list.Count, PathResolver.NameOf(target));
+        var report = arrived == list.Count && errors.Count == 0
+            ? new FileReport($"{summary}.")
+            : FileReport.Failed(FileOperationService.SummarizeErrors(errors.Count > 0 ? errors : list.Where(o => !o.Arrived).Select(o => $"{PathResolver.NameOf(o.From)}: {o.Problem}").ToList()), summary);
+        return (report, list);
     }
 
     public async Task<FileReport> RenameAsync(string path, string newName)
@@ -336,12 +382,13 @@ public sealed class PlainFileShell(Func<IReadOnlyList<string>, string?> trash, F
 {
     public bool CanRestore => false;
 
-    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
+    /// <summary>A taken name always gives the copy a new name here, so <paramref name="keepBoth"/> changes nothing.</summary>
+    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false)
     {
         var result = move
             ? await FileOperationService.MoveItemsAsync(sources, target, CancellationToken.None)
             : await FileOperationService.CopyItemsAsync(sources, target, CancellationToken.None);
-        return (result.Transferred, result.Errors);
+        return (result.Transferred, result.Errors, []);
     }
 
     public Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner) => Task.Run(() =>

@@ -17,8 +17,8 @@ public static class DesktopFileShell
     {
         public bool CanRestore => true;
 
-        public Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner) =>
-            OnStaThread(() => OperatingSystem.IsWindows() ? ShellFileOperation.Transfer(sources, target, move, owner) : ([], []));
+        public Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false) =>
+            OnStaThread(() => OperatingSystem.IsWindows() ? ShellFileOperation.Transfer(sources, target, move, owner, keepBoth) : ([], [], []));
 
         public Task<string?> MoveBackAsync(IReadOnlyList<MovedItem> items, nint owner) => OnStaThread(() =>
         {

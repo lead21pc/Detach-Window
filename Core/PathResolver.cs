@@ -42,6 +42,12 @@ public static class PathResolver
         return path.StartsWith(start, Comparison) ? path[start.Length..] : null;
     }
 
+    /// <summary>Whether the path is the root of a drive, such as "D:\" or "/", and not a folder on it.</summary>
+    public static bool IsDriveRoot(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && !IsThisPc(path) && Path.IsPathFullyQualified(path) &&
+        Path.GetPathRoot(path) is { Length: > 0 } root &&
+        string.Equals(Path.TrimEndingDirectorySeparator(root), Path.TrimEndingDirectorySeparator(path), Comparison);
+
     /// <summary>The last part of the path, or the whole path for a root such as "C:\" or "/".</summary>
     public static string NameOf(string path) =>
         IsThisPc(path) ? ThisPcName : Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;

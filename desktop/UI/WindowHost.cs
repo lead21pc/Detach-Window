@@ -873,6 +873,9 @@ public sealed class WindowHost
     /// <summary>The file work of every window, and Ctrl+Z.</summary>
     public FileActions Files { get; } = new(new UndoHistory(), DesktopFileShell.Create());
 
+    /// <summary>Files gathered in any window, to be copied into one folder at once. It lives for this run only.</summary>
+    public FileCollection Collection { get; } = new();
+
     public bool SupportsWinE => _winEHook is not null;
 
     public bool IsWinEActive => _coordinator.InterceptWinE && _winEHook is { IsEnabled: true };
