@@ -25,6 +25,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("A key taken by another program is reported and can be replaced", TakenKeyIsReported),
     ("Unreadable state.json is kept as a backup", UnreadableStateIsKept),
     ("Drag between two app windows moves the file", DragBetweenAppWindows),
+    ("Drag from Explorer on the same drive moves a folder, with all that is in it", DragFromExplorerMovesFolder),
     ("Drag from Explorer on the same drive never deletes a file that failed to move", DragFromExplorerKeepsFailedFile),
     ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies),
     ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
@@ -418,9 +419,24 @@ static void DragBetweenAppWindows(AppSession app)
     Wait.Until(() => source.ItemNames.SequenceEqual(new[] { "stays" }), "the source list to update");
 }
 
+static void DragFromExplorerMovesFolder(AppSession app)
+{
+    var from = app.Folder("explorer same drive");
+    app.Folder(@"explorer same drive\free folder", "one", "two");
+    var to = app.Folder("drop target");
+
+    var target = DragFromExplorer(app, from, "free folder", to);
+    Wait.Until(() => File.Exists(Path.Combine(to, "free folder", "one")) && File.Exists(Path.Combine(to, "free folder", "two")), "the folder to arrive whole");
+    Wait.Until(() => !Directory.Exists(Path.Combine(from, "free folder")), "the folder to leave Explorer's side");
+    Wait.Until(() => target.ItemNames.Contains("free folder"), "the folder to be listed");
+    Check(target.ErrorBarText.Length == 0, $"Unexpected error: {target.ErrorBarText}");
+    Check(File.ReadAllText(Path.Combine(to, "free folder", "one")) == "one", "The moved file changed.");
+}
+
 static void DragFromExplorerKeepsFailedFile(AppSession app)
 {
     // The folder cannot be moved while one of its files is open. If the app answered "moved", Explorer would delete it.
+    // Windows asks about the folder in use; Cancel stops the move, which is told, and nothing is lost on either side.
     var from = app.Folder("explorer same drive");
     var folder = app.Folder(@"explorer same drive\busy folder", "open", "other");
     var to = app.Folder("drop target");
@@ -428,10 +444,20 @@ static void DragFromExplorerKeepsFailedFile(AppSession app)
     using (new FileStream(Path.Combine(folder, "open"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
     {
         var target = DragFromExplorer(app, from, "busy folder", to);
-        Wait.Until(() => target.ErrorBarText.Length > 0, "the failed move to be reported");
+        var question = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Folder In Use"),
+            h => h != IntPtr.Zero, "Windows' question about the folder in use", timeoutMs: 15000);
+        var cancel = Wait.For(
+            () => AutomationElement.FromHandle(question).FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty, "Cancel"))),
+            e => e is not null, "the Cancel button", timeoutMs: 10000);
+        ((InvokePattern)cancel!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.Until(() => target.ErrorBarText.Length > 0, "the stopped move to be reported");
+        Check(target.Status.Contains("1 stopped", StringComparison.Ordinal), $"The move was told as '{target.Status}'.");
         Thread.Sleep(2000);
         Check(File.Exists(Path.Combine(folder, "open")), "The open file is gone.");
         Check(File.Exists(Path.Combine(folder, "other")), "The other file in the folder was deleted.");
+        Check(!Directory.Exists(Path.Combine(to, "busy folder")) || !Directory.EnumerateFileSystemEntries(Path.Combine(to, "busy folder")).Any(), "Part of the folder arrived although the move was stopped.");
     }
 }
 
