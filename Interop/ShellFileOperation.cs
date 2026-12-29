@@ -29,11 +29,11 @@ public static class ShellFileOperation
 
     /// <summary>
     /// Copies or moves every source into <paramref name="target"/>; a copy into the folder it comes from gets a new name,
-    /// like "a - Copy.txt". Returns each item that arrived, with where it arrived, what went wrong, and each source that
-    /// did not arrive with why.
+    /// like "a - Copy.txt", and with <paramref name="keepBoth"/> so does every item whose name is taken, without a question.
+    /// Returns each item that arrived, with where it arrived, what went wrong, and each source that did not arrive with why.
     /// </summary>
     public static (IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed) Transfer(
-        IReadOnlyList<string> sources, string target, bool move, IntPtr owner)
+        IReadOnlyList<string> sources, string target, bool move, IntPtr owner, bool keepBoth = false)
     {
         var errors = new List<string>();
         var missed = new List<MissedItem>();
@@ -45,8 +45,8 @@ public static class ShellFileOperation
         try
         {
             var flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR;
-            // Into its own folder, or several of the same name, as a search finds them in different folders: none may replace another.
-            if ((!move && sources.Any(s => PathResolver.Comparer.Equals(Path.GetDirectoryName(s), target.TrimEnd('\\')))) ||
+            // Asked to keep both, into its own folder, or several of the same name, as a search finds them in different folders: none may replace another.
+            if (keepBoth || (!move && sources.Any(s => PathResolver.Comparer.Equals(Path.GetDirectoryName(s), target.TrimEnd('\\')))) ||
                 sources.GroupBy(s => Path.GetFileName(Path.TrimEndingDirectorySeparator(s)), PathResolver.Comparer).Any(g => g.Count() > 1))
                 flags |= FOF_RENAMEONCOLLISION;
             operation.SetOperationFlags(flags);

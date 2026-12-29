@@ -2905,6 +2905,7 @@ static async Task TestFileCollectionAsync()
         AssertEqual("Copied 2 of 4 file(s) into 'to'", report.Message, "The status counts what arrived");
         AssertTrue(report.Error is not null, "and says that not all of it did");
         AssertEqual(4, outcomes.Count, "One outcome for each file");
+        AssertEqual(true, shell.KeptBoth, "A taken name never brings a question, and nothing is replaced");
         AssertEqual(P("to", "Contract.pdf"), outcomes[0].To, "Where the contract arrived");
         AssertEqual(P("to", "Invoice.pdf"), outcomes[1].To, "Where the first invoice arrived");
         AssertEqual(MissedReason.Skipped, outcomes[2].Reason, "The skipped invoice is told as skipped");
@@ -2986,9 +2987,13 @@ sealed class TestShell(string bin) : IFileShell
 
     public bool CanRestore => false;
 
-    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
+    /// <summary>Whether the last transfer was asked to keep both when a name is taken.</summary>
+    public bool? KeptBoth { get; private set; }
+
+    public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false)
     {
         Meanwhile?.Invoke(target);
+        KeptBoth = keepBoth;
         if (RenameTo is { } name)
         {
             File.Copy(sources[0], Path.Combine(target, name));
