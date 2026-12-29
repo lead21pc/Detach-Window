@@ -36,6 +36,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
     ("Ctrl+Z takes back only what the copy or move did, not what another program put there meanwhile", TestUndoTakesOnlyWhatItDid),
+    ("A copy or move tells what arrived whole or in part, what was skipped, stopped or failed, and the name it got", TestTransferReportAsync),
     ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
@@ -1541,7 +1542,8 @@ static async Task TestUndoTakesOnlyWhatItDid()
         var steps = files.History.Latest;
         report = await files.TransferAsync([a], to, move: false, "", 0);
         AssertEqual(0, report.Arrived?.Count ?? -1, "Nothing arrived");
-        AssertEqual("Copied 0 item(s).", report.Message, "and none is counted");
+        AssertEqual("Copied 0 of 1 item(s): 1 skipped.", report.Message, "and none is counted, with why");
+        AssertEqual(null, report.Error, "A skip is the user's own choice, not a problem");
         AssertTrue(ReferenceEquals(steps, files.History.Latest), "and Ctrl+Z gets no step");
         shell.Miss.Clear();
 
@@ -2945,6 +2947,61 @@ static void TestNameOrder()
     }
 }
 
+static async Task TestTransferReportAsync()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-report-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("from", "Big"), P("to"), P("bin") })
+            Directory.CreateDirectory(dir);
+        var (a, b, c, big) = (P("from", "a.txt"), P("from", "b.txt"), P("from", "c.txt"), P("from", "Big"));
+        foreach (var file in new[] { a, b, c, P("from", "Big", "inside.txt") })
+            File.WriteAllText(file, file);
+        var shell = new TestShell(P("bin"));
+        var files = new FileActions(new UndoHistory(), shell);
+
+        var report = await files.TransferAsync([a], P("to"), move: false, " to 2 (to)", 0);
+        AssertEqual("Copied 1 item(s) to 2 (to).", report.Message, "All of it arrived: the line stays as it was");
+
+        // Windows gave the copy another name: the line says which.
+        shell.RenameTo = "a (2).txt";
+        report = await files.TransferAsync([a], P("to"), move: false, "", 0);
+        AssertEqual("Copied 1 item(s). 'a.txt' is named 'a (2).txt' there.", report.Message, "The name it got where its own was taken");
+        shell.RenameTo = null;
+
+        // The work was stopped inside the folder: the folder is there, but only in part, and is not counted as arrived.
+        shell.Partly[big] = MissedReason.Stopped;
+        shell.Miss[b] = MissedReason.Skipped;
+        shell.Miss[c] = MissedReason.Stopped;
+        report = await files.TransferAsync([big, b, c], P("to"), move: false, "", 0);
+        AssertEqual("Copied 0 of 3 item(s): 1 only in part, 1 skipped, 1 stopped", report.Message, "Each source is counted by what became of it");
+        AssertTrue(report.Error?.Contains($"Only part of 'Big' is at {P("to", "Big")}.", StringComparison.Ordinal) == true, "The folder there in part is named with where it is: " + report.Error);
+        AssertTrue(report.Error?.Contains("b.txt", StringComparison.Ordinal) == false, "What the user skipped is not told as a problem");
+        AssertEqual(P("to", "Big"), string.Join("|", report.Arrived ?? []), "The folder is there all the same, to be chosen");
+        AssertEqual("Copy of 1 item", files.History.Latest?.Description, "and Ctrl+Z takes it back, as the copy made it");
+        await files.UndoAsync(0);
+        AssertTrue(!Directory.Exists(P("to", "Big")), "Ctrl+Z took the folder back");
+        shell.Partly.Clear();
+        shell.Miss.Clear();
+
+        // A source that failed, one that is gone, and a folder refused before the copy are told apart.
+        shell.Miss[b] = MissedReason.Failed;
+        File.Delete(c);
+        report = await files.TransferAsync([a, b, c, P("from")], P("from", "Big"), move: true, "", 0);
+        AssertEqual("Moved 1 of 4 item(s): 1 failed, 1 no longer there, 1 refused", report.Message, "A title for the problems below it");
+        AssertTrue(report.Error?.Contains("b.txt: It did not arrive.", StringComparison.Ordinal) == true, "What failed is named: " + report.Error);
+        AssertTrue(report.Error?.Contains("c.txt: It is no longer there.", StringComparison.Ordinal) == true, "and what is gone: " + report.Error);
+        AssertTrue(report.Error?.Contains("cannot go into itself", StringComparison.Ordinal) == true, "and why the folder was refused");
+        AssertTrue(File.Exists(P("from", "Big", "a.txt")), "What could go went");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
 static async Task TestFileCollectionAsync()
 {
     var root = Path.Combine(Path.GetTempPath(), "foldcall-collection-" + Guid.NewGuid().ToString("N"));
@@ -3086,14 +3143,20 @@ sealed class TestShell(string bin) : IFileShell
             return ([new TransferredItem(sources[0], Path.Combine(target, name))], [], []);
         }
 
-        if (Miss.Count > 0)
+        if (Miss.Count > 0 || Partly.Count > 0)
         {
             var (done, errors, _) = await _plain.TransferAsync(sources.Where(s => !Miss.ContainsKey(s)).ToList(), target, move, owner);
-            return (done, errors, sources.Where(Miss.ContainsKey).Select(s => new MissedItem(s, Miss[s])).ToList());
+            var missed = sources.Where(Miss.ContainsKey).Select(s => new MissedItem(s, Miss[s]))
+                .Concat(sources.Where(Partly.ContainsKey).Select(s => new MissedItem(s, Partly[s])))
+                .ToList();
+            return (done, errors, missed);
         }
 
         return await _plain.TransferAsync(sources, target, move, owner);
     }
+
+    /// <summary>Folders that arrive only in part, as when the work is stopped inside them: copied, and told as missed too.</summary>
+    public Dictionary<string, MissedReason> Partly { get; } = new(PathResolver.Comparer);
 
     /// <summary>Refuses the moves it says yes to, as Windows refuses a file in use.</summary>
     public Func<string, string, bool>? FailMove { get; set; }

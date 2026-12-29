@@ -52,6 +52,7 @@ internal static class Tests
         ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("Files of one name sent to a pane where the name is taken are chosen under the names Windows gave them", SendRenamedToPane),
+        ("A folder whose copy is stopped inside it is told as there in part, not as copied", StoppedInsideFolder),
         ("The panel to go elsewhere brings an open pane forward, opens branches without moving, and takes the pane only where a name is chosen", JumpPanel),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view and the list view create only what is on screen", TilesAreVirtual),
@@ -821,7 +822,7 @@ internal static class Tests
         await ClickRowAsync(left, "one.txt");
         await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
         await WaitAsync(() => Input.CloseWindowOfClass("OperationStatusWindow"), "Windows' question about the taken name", timeoutMs: 15000);
-        await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Copied 0 item(s)", StringComparison.Ordinal)),
+        await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Copied 0 of 1 item(s) to 2 (to): 1 stopped", StringComparison.Ordinal)),
             "the copy to be told as nothing copied");
         await SettleAsync();
         Check(Selected(right).Count == 0, $"{string.Join(", ", Selected(right))} was chosen although nothing arrived.");
@@ -860,6 +861,29 @@ internal static class Tests
         await WaitAsync(() => Selected(right).Order(StringComparer.Ordinal).SequenceEqual(made), $"the copies {string.Join(", ", made)} to be chosen");
         Check(!Selected(right).Contains("same.txt"), "The file that was there was chosen as if it had just come.");
         Check(File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "The file that was there was changed.");
+    }
+
+    private static async Task StoppedInsideFolder(Session app)
+    {
+        var from = Tree(app, "stopped/from", "Big/a.txt", "Big/locked.txt", "Big/z.txt");
+        var to = app.Folder("stopped/to");
+        var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
+        await SettleAsync();
+        var left = group.GetVisualDescendants().OfType<FolderPane>().Single(p => DirectoryOf(p) == from);
+
+        using (new FileStream(Path.Combine(from, "Big", "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await ClickRowAsync(left, "Big");
+            await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+            // Windows asks about the file in use; closing its window stops the copy there.
+            await WaitAsync(() => File.Exists(Path.Combine(to, "Big", "a.txt")) && Input.CloseWindowOfClass("OperationStatusWindow"), "Windows' question about the file in use", timeoutMs: 15000);
+            await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Copied 0 of 1 item(s) to 2 (to): 1 only in part", StringComparison.Ordinal)),
+                "the folder to be counted as there in part");
+        }
+
+        var there = Directory.Exists(Path.Combine(to, "Big")) ? Directory.GetFiles(Path.Combine(to, "Big")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList() : null;
+        Check(there is not null && !there.Contains("locked.txt"), $"The folder was not left in part as expected: {(there is null ? "not there" : string.Join(", ", there))}.");
+        Check(group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Only part of 'Big'", StringComparison.Ordinal)), "Where the folder is in part was not told.");
     }
 
     private static async Task JumpPanel(Session app)

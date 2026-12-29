@@ -1490,7 +1490,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var report = await _host.Files.TransferAsync(paths, target, move, where, Owner);
         if (report.Error is null)
             await RefreshAsync();
-        Show(report);        return report;
+        Show(report);
+        // Into the folder shown here: what arrived is chosen, under the name it got.
+        if (report.Arrived is { Count: > 0 } arrived && PathResolver.Comparer.Equals(Path.TrimEndingDirectorySeparator(target), Path.TrimEndingDirectorySeparator(_state.Directory)))
+            ShowArrived(arrived);
+        return report;
     }
 
     private nint Owner => _window?.Handle ?? IntPtr.Zero;

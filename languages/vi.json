@@ -429,6 +429,19 @@
     "Open this branch": "Mở nhánh này",
     "Close this branch": "Đóng nhánh này",
     "Try again": "Thử lại",
-    "This folder cannot be read.": "Không đọc được thư mục này."
+    "This folder cannot be read.": "Không đọc được thư mục này.",
+    "Copied {0} of {1} item(s){2}": "Đã chép {0} trên {1} mục{2}",
+    "Moved {0} of {1} item(s){2}": "Đã chuyển {0} trên {1} mục{2}",
+    "{0} only in part": "{0} mục chỉ đến được một phần",
+    "{0} skipped": "{0} mục bị bỏ qua",
+    "{0} stopped": "{0} mục bị dừng",
+    "{0} failed": "{0} mục không thành công",
+    "{0} no longer there": "{0} mục không còn ở đó",
+    "{0} refused": "{0} mục bị từ chối",
+    "'{0}' is named '{1}' there.": "'{0}' mang tên '{1}' ở đó.",
+    "{0} item(s) got another name there, as theirs was taken.": "{0} mục được đặt tên khác ở đó vì tên cũ đã có.",
+    "Only part of '{0}' is at {1}.": "Chỉ một phần của '{0}' có ở {1}.",
+    "It did not arrive.": "Mục này không đến được.",
+    "It did not arrive (0x{0:X8}).": "Mục này không đến được (0x{0:X8})."
   }
 }

@@ -170,6 +170,8 @@ static void LockedFileIsAskedAbout(AppSession app)
     Thread.Sleep(1000);
     var copied = Directory.GetFiles(Path.Combine(target, "stuff")).Select(Path.GetFileName).Order().ToList();
     Check(copied.SequenceEqual(new[] { "a.txt", "z.txt" }), $"Copied files: {string.Join(", ", copied)}");
+    // The folder is there, but without the file that was skipped: it is not told as copied.
+    Wait.Until(() => window.ErrorBarText.Contains($"Only part of 'stuff' is at {Path.Combine(target, "stuff")}.", StringComparison.Ordinal), "the folder to be told as there in part");
 }
 
 static void SelectionSurvivesGrowingFile(AppSession app)

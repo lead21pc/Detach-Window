@@ -10,7 +10,8 @@ public interface IFileShell
 {
     /// <summary>
     /// Copies or moves into a folder; tells each item that arrived and where, as the operation saw it, and the sources it
-    /// knows did not arrive, with why. A source in neither list is judged by <see cref="FileActions"/>. With
+    /// knows did not arrive, with why. A folder that arrived only in part is in both lists. A source in neither list is
+    /// judged by <see cref="FileActions"/>. With
     /// <paramref name="keepBoth"/> a taken name never brings a question: the copy gets a new name, and nothing is replaced.
     /// </summary>
     Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false);
@@ -74,20 +75,89 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                 wanted.Add(source);
         }
 
-        IReadOnlyList<string> arrived = [];
+        var refused = errors.Count;
+        IReadOnlyList<TransferredItem> transferred = [];
+        IReadOnlyList<MissedItem> missed = [];
         if (wanted.Count > 0)
         {
             var before = await Task.Run(() => UndoHistory.NamesIn(target));
-            var (transferred, problems, _) = await shell.TransferAsync(wanted, target, move, owner);
+            (transferred, var problems, missed) = await shell.TransferAsync(wanted, target, move, owner);
             errors.AddRange(problems);
             History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move)));
-            arrived = transferred.Select(t => t.To).Distinct(PathResolver.Comparer).ToList();
         }
 
-        var summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", arrived.Count, where);
-        return errors.Count == 0
-            ? new FileReport($"{summary}.", Arrived: arrived)
-            : new FileReport(Tr("{0}, with {1} problem(s)", summary, errors.Count), FileOperationService.SummarizeErrors(errors), Arrived: arrived);
+        return await Task.Run(() => Describe(move, wanted, refused, transferred, missed, errors, where));
+    }
+
+    /// <summary>
+    /// What a copy or move tells: how many items arrived whole, how many only in part, and why the others did not, as the
+    /// system reported each source; the name an item got where its own was taken; and the problems. Skipping and stopping
+    /// are the user's own choice and are only counted; what failed and what is there only in part are named.
+    /// <paramref name="refused"/> items were not given to the system at all.
+    /// </summary>
+    private static FileReport Describe(bool move, IReadOnlyList<string> wanted, int refused, IReadOnlyList<TransferredItem> transferred, IReadOnlyList<MissedItem> missed, IReadOnlyList<string> errors, string where)
+    {
+        var arrivedFrom = transferred.Select(t => t.From).ToHashSet(PathResolver.Comparer);
+        var why = new Dictionary<string, MissedItem>(PathResolver.Comparer);
+        foreach (var item in missed)
+            why[item.From] = item;
+        // A source the system said nothing about did not arrive; the reason is what can be seen now.
+        foreach (var source in wanted.Where(s => !arrivedFrom.Contains(s) && !why.ContainsKey(s)))
+            why[source] = new MissedItem(source, Path.Exists(source) ? MissedReason.Failed : MissedReason.Gone);
+
+        var partly = transferred.Where(t => why.ContainsKey(t.From)).DistinctBy(t => t.From, PathResolver.Comparer).ToList();
+        var whole = arrivedFrom.Count - partly.Count;
+        var lost = why.Values.Where(m => !arrivedFrom.Contains(m.From)).ToList();
+        var arrived = transferred.Select(t => t.To).Distinct(PathResolver.Comparer).ToList();
+
+        // Where Windows gave an item another name because its own was taken.
+        var renamed = transferred.Where(t => !PathResolver.Comparer.Equals(PathResolver.NameOf(t.From), PathResolver.NameOf(t.To))).ToList();
+        var renaming = renamed.Count switch
+        {
+            0 => "",
+            1 => " " + Tr("'{0}' is named '{1}' there.", PathResolver.NameOf(renamed[0].From), PathResolver.NameOf(renamed[0].To)),
+            _ => " " + Tr("{0} item(s) got another name there, as theirs was taken.", renamed.Count),
+        };
+
+        var lines = errors.ToList();
+        lines.AddRange(partly.Select(t => Tr("Only part of '{0}' is at {1}.", PathResolver.NameOf(t.From), t.To)));
+        lines.AddRange(lost.Where(m => m.Reason is MissedReason.Failed or MissedReason.Gone).Select(m => $"{PathResolver.NameOf(m.From)}: {Why(m)}"));
+
+        string summary;
+        if (partly.Count == 0 && lost.Count == 0 && refused == 0)
+        {
+            summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", whole, where);
+            // A title has no full stop of its own, so the name an item got goes with the problems.
+            if (lines.Count > 0)
+                return new FileReport(Tr("{0}, with {1} problem(s)", summary, lines.Count), FileOperationService.SummarizeErrors([.. lines, .. Trimmed(renaming)]), Arrived: arrived);
+            return new FileReport($"{summary}.{renaming}", Arrived: arrived);
+        }
+
+        var counts = new List<string>();
+        if (partly.Count > 0)
+            counts.Add(Tr("{0} only in part", partly.Count));
+        int Of(MissedReason reason) => lost.Count(m => m.Reason == reason);
+        if (Of(MissedReason.Skipped) is > 0 and var skipped)
+            counts.Add(Tr("{0} skipped", skipped));
+        if (Of(MissedReason.Stopped) is > 0 and var stopped)
+            counts.Add(Tr("{0} stopped", stopped));
+        if (Of(MissedReason.Failed) is > 0 and var failed)
+            counts.Add(Tr("{0} failed", failed));
+        if (Of(MissedReason.Gone) is > 0 and var gone)
+            counts.Add(Tr("{0} no longer there", gone));
+        if (refused > 0)
+            counts.Add(Tr("{0} refused", refused));
+        var unfinished = Tr(move ? "Moved {0} of {1} item(s){2}" : "Copied {0} of {1} item(s){2}", whole, wanted.Count + refused, where);
+        summary = $"{unfinished}: {string.Join(", ", counts)}";
+        return lines.Count == 0
+            ? new FileReport($"{summary}.{renaming}", Arrived: arrived)
+            : new FileReport(summary, FileOperationService.SummarizeErrors([.. lines, .. Trimmed(renaming)]), Arrived: arrived);
+
+        static IEnumerable<string> Trimmed(string text) => text.Length == 0 ? [] : [text.Trim()];
+
+        static string Why(MissedItem item) => item.Reason == MissedReason.Gone ? Tr("It is no longer there.")
+            : item.Code == 0 ? Tr("It did not arrive.")
+            : Tr("It did not arrive (0x{0:X8}).", item.Code);
     }
 
     /// <summary>
