@@ -1037,11 +1037,18 @@ public sealed partial class FolderPane : UserControl, IDisposable
         {
             Add(Tr("Copy"), $"{command}+C", () => CopySelectedAsync(cut: false));
             if (!InThisPc())
+            {
                 Add(Tr("Cut"), $"{command}+X", () => CopySelectedAsync(cut: true));
+                Add(Tr("Add to the collection"), null, Now(AddToCollection));
+            }
         }
 
         if (!InThisPc())
+        {
             Add(Tr("Paste"), $"{command}+V", PasteAsync);
+            if (_host.Collection.Count > 0)
+                Add(Tr("Copy the collection here ({0})...", _host.Collection.Count), null, CopyCollectionHereAsync);
+        }
         if (_host.History.Latest is { } latest)
             Add(Tr("Undo {0}", latest.Description), $"{command}+Z", UndoAsync);
         if (selected.Count > 0 && !InThisPc())
@@ -1315,6 +1322,38 @@ public sealed partial class FolderPane : UserControl, IDisposable
         for (var i = 0; i < _visibleItems.Count; i++)
             shown[_visibleItems[i]] = i;
         return items.OrderBy(vm => shown.TryGetValue(vm, out var i) ? i : int.MaxValue).ToList();
+    }
+
+    /// <summary>Gathers the chosen files, by their full path, so found and compared items can be gathered too. Files only.</summary>
+    private void AddToCollection()
+    {
+        var selected = InShownOrder(Selected);
+        if (selected.Count == 0 || InThisPc())
+            return;
+        if (selected.Any(vm => vm.IsDirectory))
+        {
+            ReportError(Tr("The collection takes files only. Choose files without folders."));
+            return;
+        }
+
+        var added = _host.Collection.Add(selected.Select(vm => vm.FullPath));
+        ReportStatus(added == 0
+            ? Tr("These files are in the collection already ({0} in all).", _host.Collection.Count)
+            : Tr("Added {0} file(s) to the collection ({1} in all).", added, _host.Collection.Count));
+    }
+
+    /// <summary>Shows the collection for copying into this pane's folder, and copies it there when the user says so.</summary>
+    private async Task CopyCollectionHereAsync()
+    {
+        if (_window is null || InThisPc() || _host.Collection.Count == 0)
+            return;
+        var target = _state.Directory;
+        var report = await CollectionDialog.ShowAsync(_window, _host.Collection, target, (files, owner) => _host.Files.CopyCollectedAsync(files, target, owner));
+        if (report is null)
+            return;
+        ErrorBar.IsVisible = false;
+        await RefreshAsync();
+        Show(report);
     }
 
     private async Task PasteAsync()

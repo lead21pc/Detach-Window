@@ -36,7 +36,8 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("A Save As dialog sent to a folder that is gone stays open with its name, by key and by the strip", SaveDialogStaysForGoneFolder),
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
-    ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop)
+    ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop),
+    ("Files gathered in three folders are copied into a fourth in one step, and Ctrl+Z takes them back", CollectionIsCopiedInOneStep)
 };
 
 Native.EnableDpiAwareness();
@@ -889,6 +890,84 @@ static void CopyAsksAboutTakenName(AppSession app)
     Wait.Until(() => window.Status.Length > 0 || window.ErrorBarText.Length > 0, "the app to report how it went");
     Thread.Sleep(500);
     Check(File.ReadAllText(Path.Combine(target, "same.txt")) == "keep me", "The file was replaced although nobody said so.");
+}
+
+/// <summary>Opens the menu of FoldCall on an item with a right click, and chooses the entry that starts with the text.</summary>
+static void ChooseInMenu(AppSession app, AppWindow window, string item, string entry)
+{
+    Native.Activate(window.Hwnd);
+    var before = Native.TopLevelWindows(_ => true, app.ProcessId);
+    var (x, y) = AppWindow.CenterOf(window.Item(item));
+    Native.RightClick(x, y);
+    var choice = Wait.For(
+        () => Native.TopLevelWindows(_ => true, app.ProcessId).Except(before)
+            .Select(h => AutomationElement.FromHandle(h).FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem)) is null ? null
+                : AutomationElement.FromHandle(h).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem))
+                    .Cast<AutomationElement>().FirstOrDefault(e => e.Current.Name.StartsWith(entry, StringComparison.Ordinal)))
+            .FirstOrDefault(e => e is not null),
+        e => e is not null, $"'{entry}' in the menu");
+    var (cx, cy) = AppWindow.CenterOf(choice!);
+    Native.LeftClick(cx, cy);
+}
+
+static void CollectionIsCopiedInOneStep(AppSession app)
+{
+    var (a, b, c) = (app.Folder("gather a", "Contract.pdf"), app.Folder("gather b", "Invoice.pdf"), app.Folder("gather c", "Minutes.txt"));
+    Directory.CreateDirectory(Path.Combine(c, "kept"));
+    var into = app.Folder("gather into", "Old.txt");
+
+    var gathered = 0;
+    foreach (var (folder, file) in new[] { (a, "Contract.pdf"), (b, "Invoice.pdf"), (c, "Minutes.txt") })
+    {
+        var window = app.OpenFolder(folder);
+        Wait.Until(() => window.ItemNames.Contains(file), file);
+        window.Select(file);
+        ChooseInMenu(app, window, file, "Add to the collection");
+        gathered++;
+        Wait.For(() => window.Status, t => t.Contains($"({gathered} in all)", StringComparison.Ordinal), "the file to be gathered",
+            describe: () => $"status: '{window.Status}', error: '{window.ErrorBarText}'");
+        if (file == "Minutes.txt")
+        {
+            // A folder in the selection: told, and nothing is gathered.
+            window.Select("kept", "Minutes.txt");
+            ChooseInMenu(app, window, "Minutes.txt", "Add to the collection");
+            Wait.For(() => window.ErrorBarText, t => t.Contains("files only", StringComparison.Ordinal), "the message about folders",
+                describe: () => $"error: '{window.ErrorBarText}'");
+        }
+    }
+
+    // Copying a line of text meanwhile leaves the collection alone.
+    var copyText = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"Set-Clipboard -Value 'some text'\"") { UseShellExecute = false, CreateNoWindow = true })!;
+    copyText.WaitForExit();
+
+    var target = app.OpenFolder(into);
+    Wait.Until(() => target.ItemNames.Contains("Old.txt"), "Old.txt");
+    target.Select("Old.txt");
+    ChooseInMenu(app, target, "Old.txt", "Copy the collection here (3)");
+    var dialog = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Copy the collection"),
+        h => h != IntPtr.Zero, "the look at the collection");
+    AutomationElement In(string id) => Wait.For(() => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+        new PropertyCondition(AutomationElement.AutomationIdProperty, id)), e => e is not null, id)!;
+    Check(In("CollectionTarget").Current.Name == into, $"The folder it goes into is not named in full: '{In("CollectionTarget").Current.Name}'");
+    Wait.For(() => In("CollectionSummary").Current.Name, t => t == "3 file(s) will be copied.", "the number of files to copy");
+    Check(In("CollectionNames").Current.Name.Contains("copied under another name", StringComparison.Ordinal), "The look does not say what happens to taken names.");
+    ((InvokePattern)In("AcceptButton").GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+    Wait.For(() => In("CollectionSummary").Current.Name, t => t.StartsWith("Copied 3 of 3 file(s)", StringComparison.Ordinal), "the copy to be told",
+        timeoutMs: 20000);
+    foreach (var name in new[] { "Contract.pdf", "Invoice.pdf", "Minutes.txt" })
+    {
+        Check(File.Exists(Path.Combine(into, name)), $"{name} did not arrive.");
+    }
+    Check(File.Exists(Path.Combine(a, "Contract.pdf")) && File.Exists(Path.Combine(b, "Invoice.pdf")) && File.Exists(Path.Combine(c, "Minutes.txt")), "An original was moved.");
+    ((InvokePattern)In("CancelButton").GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+    Wait.Until(() => !Native.TopLevelWindows(_ => true, app.ProcessId).Contains(dialog), "the dialog to close");
+
+    Wait.Until(() => target.ItemNames.Contains("Minutes.txt"), "the copies in the list");
+    target.Press(Native.VK_CONTROL, 'Z');
+    Wait.Until(() => !File.Exists(Path.Combine(into, "Contract.pdf")) && !File.Exists(Path.Combine(into, "Invoice.pdf")) && !File.Exists(Path.Combine(into, "Minutes.txt")),
+        "Ctrl+Z to take back the three copies", timeoutMs: 20000);
+    Check(File.Exists(Path.Combine(into, "Old.txt")), "Ctrl+Z took what was there before.");
 }
 
 static void OpenDialogGoesToFolder(AppSession app)
