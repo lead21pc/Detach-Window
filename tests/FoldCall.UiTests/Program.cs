@@ -17,6 +17,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("Back to a deleted folder reports it and keeps the current one", BackToDeletedFolder),
     ("'C:' in the address bar opens the root of the drive", BareDriveOpensRoot),
     ("A second start with '.' opens the caller's folder", SecondInstanceResolvesDot),
+    ("A file given at the start, first or second, opens its folder with the file chosen", FileOnCommandLineIsChosen),
     ("The key of a preset calls its folders, and sends them home when they are in use", PresetKeyCallsAndSendsHome),
     ("Detach All restores exact bounds, also at the screen edge", DetachRestoresExactBounds),
     ("Scripts run in their own folder", ScriptRunsInItsFolder),
@@ -24,6 +25,7 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("A key taken by another program is reported and can be replaced", TakenKeyIsReported),
     ("Unreadable state.json is kept as a backup", UnreadableStateIsKept),
     ("Drag between two app windows moves the file", DragBetweenAppWindows),
+    ("Drag from Explorer on the same drive moves a folder, with all that is in it", DragFromExplorerMovesFolder),
     ("Drag from Explorer on the same drive never deletes a file that failed to move", DragFromExplorerKeepsFailedFile),
     ("Drag from Explorer on another drive copies", DragFromExplorerOtherDriveCopies),
     ("Shift and a right click open Windows' own menu, for a file and for the empty space", WindowsMenuOpens),
@@ -37,7 +39,8 @@ var tests = new (string Name, Action<AppSession> Run)[]
     ("A copy onto a taken name asks with Windows' own question", CopyAsksAboutTakenName),
     ("The Open dialog of another program gets the folders of FoldCall, and keeps its name", OpenDialogGoesToFolder),
     ("A folder called from another virtual desktop comes to that desktop", FolderComesToThisDesktop),
-    ("Files gathered in three folders are copied into a fourth in one step, and Ctrl+Z takes them back", CollectionIsCopiedInOneStep)
+    ("Files gathered in three folders are copied into a fourth in one step, and Ctrl+Z takes them back", CollectionIsCopiedInOneStep),
+    ("Who is using a file names the program that holds it, and nobody once it lets go", WhoUsesNamesTheProgram)
 };
 
 Native.EnableDpiAwareness();
@@ -169,6 +172,8 @@ static void LockedFileIsAskedAbout(AppSession app)
     Thread.Sleep(1000);
     var copied = Directory.GetFiles(Path.Combine(target, "stuff")).Select(Path.GetFileName).Order().ToList();
     Check(copied.SequenceEqual(new[] { "a.txt", "z.txt" }), $"Copied files: {string.Join(", ", copied)}");
+    // The folder is there, but without the file that was skipped: it is not told as copied.
+    Wait.Until(() => window.ErrorBarText.Contains($"Only part of 'stuff' is at {Path.Combine(target, "stuff")}.", StringComparison.Ordinal), "the folder to be told as there in part");
 }
 
 static void SelectionSurvivesGrowingFile(AppSession app)
@@ -228,6 +233,20 @@ static void BareDriveOpensRoot(AppSession app)
     Wait.Until(() => window.Address == @"C:\", "the address to become C:\\");
     // The list only exposes the rows on screen, so compare with the first one.
     Wait.Until(() => window.ItemNames is [var first, ..] && Path.Exists(@"C:\" + first), "the root of drive C to be listed");
+}
+
+static void FileOnCommandLineIsChosen(AppSession app)
+{
+    // As Everything's Open Path would start it: the file itself, with its folder to be shown.
+    var first = app.Folder("shown first", "a.txt", "m.txt", "z.txt");
+    app.Start(Path.Combine(first, "m.txt"));
+    var window = app.WaitForWindow("shown first");
+    Wait.Until(() => window.SelectedNames.SequenceEqual(["m.txt"]), "the file to be chosen at the first start");
+
+    var second = app.Folder("shown second", "b.txt", "y.txt");
+    app.StartSecond(null, Path.Combine(second, "y.txt"));
+    window = app.WaitForWindow("shown second");
+    Wait.Until(() => window.SelectedNames.SequenceEqual(["y.txt"]), "the file to be chosen when the app was running");
 }
 
 static void SecondInstanceResolvesDot(AppSession app)
@@ -400,9 +419,24 @@ static void DragBetweenAppWindows(AppSession app)
     Wait.Until(() => source.ItemNames.SequenceEqual(new[] { "stays" }), "the source list to update");
 }
 
+static void DragFromExplorerMovesFolder(AppSession app)
+{
+    var from = app.Folder("explorer same drive");
+    app.Folder(@"explorer same drive\free folder", "one", "two");
+    var to = app.Folder("drop target");
+
+    var target = DragFromExplorer(app, from, "free folder", to);
+    Wait.Until(() => File.Exists(Path.Combine(to, "free folder", "one")) && File.Exists(Path.Combine(to, "free folder", "two")), "the folder to arrive whole");
+    Wait.Until(() => !Directory.Exists(Path.Combine(from, "free folder")), "the folder to leave Explorer's side");
+    Wait.Until(() => target.ItemNames.Contains("free folder"), "the folder to be listed");
+    Check(target.ErrorBarText.Length == 0, $"Unexpected error: {target.ErrorBarText}");
+    Check(File.ReadAllText(Path.Combine(to, "free folder", "one")) == "one", "The moved file changed.");
+}
+
 static void DragFromExplorerKeepsFailedFile(AppSession app)
 {
     // The folder cannot be moved while one of its files is open. If the app answered "moved", Explorer would delete it.
+    // Windows asks about the folder in use; Cancel stops the move, which is told, and nothing is lost on either side.
     var from = app.Folder("explorer same drive");
     var folder = app.Folder(@"explorer same drive\busy folder", "open", "other");
     var to = app.Folder("drop target");
@@ -410,10 +444,20 @@ static void DragFromExplorerKeepsFailedFile(AppSession app)
     using (new FileStream(Path.Combine(folder, "open"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
     {
         var target = DragFromExplorer(app, from, "busy folder", to);
-        Wait.Until(() => target.ErrorBarText.Length > 0, "the failed move to be reported");
+        var question = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Folder In Use"),
+            h => h != IntPtr.Zero, "Windows' question about the folder in use", timeoutMs: 15000);
+        var cancel = Wait.For(
+            () => AutomationElement.FromHandle(question).FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty, "Cancel"))),
+            e => e is not null, "the Cancel button", timeoutMs: 10000);
+        ((InvokePattern)cancel!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.Until(() => target.ErrorBarText.Length > 0, "the stopped move to be reported");
+        Check(target.Status.Contains("1 stopped", StringComparison.Ordinal), $"The move was told as '{target.Status}'.");
         Thread.Sleep(2000);
         Check(File.Exists(Path.Combine(folder, "open")), "The open file is gone.");
         Check(File.Exists(Path.Combine(folder, "other")), "The other file in the folder was deleted.");
+        Check(!Directory.Exists(Path.Combine(to, "busy folder")) || !Directory.EnumerateFileSystemEntries(Path.Combine(to, "busy folder")).Any(), "Part of the folder arrived although the move was stopped.");
     }
 }
 
@@ -968,6 +1012,50 @@ static void CollectionIsCopiedInOneStep(AppSession app)
     Wait.Until(() => !File.Exists(Path.Combine(into, "Contract.pdf")) && !File.Exists(Path.Combine(into, "Invoice.pdf")) && !File.Exists(Path.Combine(into, "Minutes.txt")),
         "Ctrl+Z to take back the three copies", timeoutMs: 20000);
     Check(File.Exists(Path.Combine(into, "Old.txt")), "Ctrl+Z took what was there before.");
+}
+
+static void WhoUsesNamesTheProgram(AppSession app)
+{
+    var root = app.Folder("who uses", "held.txt");
+    var held = Path.Combine(root, "held.txt");
+    var holder = Process.Start(new ProcessStartInfo("powershell.exe",
+        $"-NoProfile -Command \"$f = [IO.File]::Open('{held}', 'Open', 'ReadWrite', 'None'); 'held'; Start-Sleep 120\"")
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = true
+    })!;
+    try
+    {
+        Check(holder.StandardOutput.ReadLine() == "held", "The other program did not open the file.");
+        var window = app.OpenFolder(root);
+        Wait.Until(() => window.ItemNames.Contains("held.txt"), "held.txt");
+        window.Select("held.txt");
+        ChooseInMenu(app, window, "held.txt", "Who is using this?");
+        var dialog = Wait.For(() => Native.TopLevelWindows(_ => true, app.ProcessId).FirstOrDefault(h => Native.Title(h) == "Who is using 'held.txt'"),
+            h => h != IntPtr.Zero, "the list of programs");
+        string Shown() => string.Join(" | ", AutomationElement.FromHandle(dialog).FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>().Select(e => e.Current.Name));
+        Wait.For(Shown, t => t.Contains($"powershell.exe ({holder.Id})", StringComparison.OrdinalIgnoreCase), "the program that holds the file",
+            timeoutMs: 15000, describe: Shown);
+
+        // Once it lets go, a new check finds nobody, and says that this check found nobody.
+        holder.Kill(entireProcessTree: true);
+        holder.WaitForExit();
+        var again = Wait.For(() => AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.AutomationIdProperty, "CheckAgainButton")), e => e is { Current.IsEnabled: true }, "Check again");
+        ((InvokePattern)again!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        Wait.For(Shown, t => t.Contains("No program was found in this check.", StringComparison.Ordinal), "the answer that nobody holds it",
+            timeoutMs: 15000, describe: Shown);
+        Check(File.Exists(held), "The file was touched.");
+        Native.CloseWindow(dialog);
+    }
+    finally
+    {
+        if (!holder.HasExited)
+            holder.Kill(entireProcessTree: true);
+        holder.Dispose();
+    }
 }
 
 static void OpenDialogGoesToFolder(AppSession app)

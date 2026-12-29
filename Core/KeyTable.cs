@@ -32,6 +32,8 @@ public sealed class KeyTable
     public const string Compare = "compare";
     public const string Zoom = "zoom";
     public const string Link = "link";
+    public const string Jump = "jump";
+    public const string PasteInto = "pasteInto";
 
     private const uint Ctrl = Shortcut.Control;
     private const uint Alt = Shortcut.Alt;
@@ -157,13 +159,15 @@ public sealed class KeyTable
             new(Copy, "Copy", [K(Ctrl, 'C')]),
             new(Cut, "Cut", [K(Ctrl, 'X')]),
             new(Paste, "Paste", [K(Ctrl, 'V')]),
+            new(PasteInto, "Paste into the chosen folder", []),
             new(SelectAll, "Select all", [K(Ctrl, 'A')]),
             new(Undo, "Undo", [K(Ctrl, 'Z')]),
             new(NewFolder, "New folder", [K(Ctrl | Shift, 'N')]),
             new(Reopen, "Reopen a closed folder", [K(Ctrl | Shift, 'T')]),
             new(Compare, "Compare with another pane", [K(Ctrl | Shift, 'D')]),
             new(Zoom, "Fill the window with this pane, or show all again", [K(0, 0x7A)]),
-            new(Link, "Go together with another pane, or go alone again", [K(Ctrl | Shift, 'L')])
+            new(Link, "Go together with another pane, or go alone again", [K(Ctrl | Shift, 'L')]),
+            new(Jump, "Go to another folder", [K(Ctrl, 'G')])
         ];
         if (OperatingSystem.IsWindows())
             actions.Add(new(Properties, "Properties", [K(Alt, 0x0D)]));

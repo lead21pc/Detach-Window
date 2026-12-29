@@ -36,6 +36,12 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SummarizeErrors caps the number of lines", Sync(TestSummarizeErrors)),
     ("Undo knows what a copy or move made, and leaves out what it replaced", Sync(TestUndoHistory)),
     ("Ctrl+Z takes back only what the copy or move did, not what another program put there meanwhile", TestUndoTakesOnlyWhatItDid),
+    ("A copy or move tells what arrived whole or in part, what was skipped, stopped or failed, and the name it got", TestTransferReportAsync),
+    ("Chosen items go into a new folder in one step, which Ctrl+Z takes back without losing what came into the folder", TestMoveIntoNewFolderAsync),
+    ("Ctrl+Z of a copy, a new folder or a new file takes only what is still as it was made, and keeps what came, changed or was replaced later", TestUndoKeepsWhatChangedLaterAsync),
+    ("A file given at the start opens the folder it is in, to be chosen there; a folder opens as it is", Sync(TestStartupPlace)),
+    ("WinMerge is found only where it really is, and gets the two paths, with all below them for folders", Sync(TestWinMerge)),
+    ("Text or a picture saved as a file gets a free name, never replaces an item, and Ctrl+Z takes it back", TestCreateFileAsync),
     ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
@@ -90,7 +96,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Two quick presses of Back go back two folders, and a folder chosen in the list of Back is reached at once", Sync(TestHistoryStepsAtOnce)),
     ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders)),
     ("Copied names are one line each, in the order given, with the way below the open folder for found items", Sync(TestCopiedNames)),
-    ("The collection copies its files in one step, keeps what did not arrive with why, and copies only that again", TestFileCollectionAsync)
+    ("The collection copies its files in one step, keeps what did not arrive with why, and copies only that again", TestFileCollectionAsync),
+    ("Names with numbers are in the order of the numbers, the same at every reading", Sync(TestNameOrder)),
+    ("The panel to go elsewhere lists visited folders once, and the folders of a branch only when asked", Sync(TestFolderTree))
 };
 
 var passed = 0;
@@ -1487,6 +1495,13 @@ static void TestUndoHistory() => WithTempDirectory(root =>
 
     AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), Arrived(sources, to), move: false) is null, "Nothing changed, nothing to undo");
 
+    // A folder that went into one of its name that was there is never taken back, whatever the names before say.
+    var merged = new TransferredItem(sources[1], Path.Combine(to, "a.txt"), Merged: true);
+    AssertTrue(UndoHistory.ForTransfer(new HashSet<string>(PathResolver.Comparer), [merged], move: false) is null, "A merged folder is not new");
+    // A target that could not be read before tells nothing about what was there: nothing is taken back.
+    AssertTrue(UndoHistory.ForTransfer(null, [new TransferredItem(sources[1], Path.Combine(to, "a.txt"))], move: false) is null, "Unknown names before, no step");
+    AssertTrue(UndoHistory.TryNamesIn(Path.Combine(root, "not there")) is null, "A folder that cannot be read gives no names, not an empty list");
+
     var history = new UndoHistory();
     for (var i = 0; i < UndoHistory.Limit + 5; i++)
         history.Push(new RenamedStep($"{i}", $"{i}!", $"Rename {i}"));
@@ -1515,6 +1530,7 @@ static async Task TestUndoTakesOnlyWhatItDid()
         shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "B.txt"), "not ours");
         var report = await files.TransferAsync([a], to, move: false, "", 0);
         AssertEqual(null, report.Error, "The copy worked");
+        AssertEqual(Path.Combine(to, "A.txt"), string.Join("|", report.Arrived ?? []), "What arrived is what the copy reported, not what another program made");
         shell.Meanwhile = null;
         AssertEqual("Copy of 1 item", files.History.Latest?.Description, "Only the copy is in the history");
         report = await files.UndoAsync(0);
@@ -1526,11 +1542,22 @@ static async Task TestUndoTakesOnlyWhatItDid()
         // Windows gave the copy another name, as with "Keep both": that one goes, the one that was there stays.
         File.WriteAllText(Path.Combine(to, "A.txt"), "old");
         shell.RenameTo = "A (2).txt";
-        await files.TransferAsync([a], to, move: false, "", 0);
+        report = await files.TransferAsync([a], to, move: false, "", 0);
+        AssertEqual(Path.Combine(to, "A (2).txt"), string.Join("|", report.Arrived ?? []), "What arrived is under the name it was given, not the one it had");
         shell.RenameTo = null;
         await files.UndoAsync(0);
         AssertTrue(!File.Exists(Path.Combine(to, "A (2).txt")), "The renamed copy is taken back");
         AssertEqual("old", File.ReadAllText(Path.Combine(to, "A.txt")), "The one that was there stays");
+
+        // Skipped: nothing arrived, so nothing is to be chosen in the target, and the file there is left alone.
+        shell.Miss[a] = MissedReason.Skipped;
+        var steps = files.History.Latest;
+        report = await files.TransferAsync([a], to, move: false, "", 0);
+        AssertEqual(0, report.Arrived?.Count ?? -1, "Nothing arrived");
+        AssertEqual("Copied 0 of 1 item(s): 1 skipped.", report.Message, "and none is counted, with why");
+        AssertEqual(null, report.Error, "A skip is the user's own choice, not a problem");
+        AssertTrue(ReferenceEquals(steps, files.History.Latest), "and Ctrl+Z gets no step");
+        shell.Miss.Clear();
 
         // A move goes back home, also when something else arrived meanwhile.
         shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "C.txt"), "not ours");
@@ -2616,6 +2643,9 @@ static void TestBatchRenameNames()
     AssertEqual("01 - Report.txt", BatchRename.Numbered(["a.txt"], "## - Report")![0], "The number may stand anywhere");
     AssertEqual("HD1", BatchRename.Numbered(["noext"], "HD#")![0], "A file without an extension");
     AssertEqual("HD01", BatchRename.Numbered([".gitignore"], "HD##")![0], "A name that starts with its only dot has no extension");
+    AssertEqual("HD98.pdf HD99.pdf HD100.pdf", string.Join(" ", BatchRename.Numbered(["a.pdf", "b.pdf", "c.pdf"], "HD##", start: 98)!), "Numbers go on from where an earlier batch ended, with more digits when they need them");
+    AssertEqual("Ảnh000.jpg Ảnh001.jpg", string.Join(" ", BatchRename.Numbered(["x.jpg", "y.jpg"], "Ảnh###", start: 0)!), "0 is a start too");
+    AssertTrue(BatchRename.Numbered(["a.txt"], "HD##", start: -1) is null, "A start below 0 cannot number");
     AssertTrue(BatchRename.Numbered(names, "HD") is null && BatchRename.PatternProblem("HD") is not null, "A pattern without # cannot number");
     AssertTrue(BatchRename.PatternProblem("A##B##") is not null, "Two rows of # are refused");
     AssertEqual<string?>(null, BatchRename.PatternProblem("HD###"), "One row is fine");
@@ -2869,6 +2899,371 @@ static Task TestBatchRenameNamesUsersAsync() => WithBatch(async (root, shell, fi
     AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
 });
 
+static void TestFolderTree()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-tree-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("Ho so", "Khach 10"), P("Ho so", "Khach 2"), P("Ho so", "Khach A"), P("Ho so", ".an") })
+            Directory.CreateDirectory(dir);
+        File.WriteAllText(P("Ho so", "not a folder.txt"), "");
+        new DirectoryInfo(P("Ho so", ".an")).Attributes |= FileAttributes.Hidden;
+
+        // Visited: the nearest behind first, then ahead, each once, without where the pane is now.
+        var visited = FolderTree.Visited([P("Ho so"), P("Ho so", "Khach A"), P("Ho so")], [P("Ho so", "Khach 2"), P("Ho so", "Khach A")], P("Ho so", "Khach A"));
+        AssertEqual($"{P("Ho so")}|{P("Ho so", "Khach 2")}", string.Join("|", visited), "Each folder once, nearest first, not the one it is in");
+        AssertEqual(FolderTree.VisitedShown, FolderTree.Visited(Enumerable.Range(0, 40).Select(i => P($"f{i}")), [], root).Count, "Only so many are listed");
+
+        AssertEqual(P("Ho so"), FolderTree.RootFor(P("Ho so", "Khach A")), "The tree starts above, so the folders beside show at once");
+        var (folders, error) = FolderTree.Subfolders(P("Ho so"), showHidden: false);
+        AssertEqual(null, error, "A folder that is there is read");
+        AssertEqual("Khach 2|Khach 10|Khach A", string.Join("|", folders.Select(PathResolver.NameOf)), "Folders only, by the order of names, hidden ones left out");
+        AssertTrue(FolderTree.Subfolders(P("Ho so"), showHidden: true).Folders.Any(f => PathResolver.NameOf(f) == ".an"), "Hidden ones when they are shown");
+        var missing = FolderTree.Subfolders(P("gone"), showHidden: false);
+        AssertTrue(missing.Folders.Count == 0 && missing.Error is { Length: > 0 }, "A folder that cannot be read says why: " + missing.Error);
+        if (OperatingSystem.IsWindows())
+            AssertTrue(FolderTree.Subfolders(PathResolver.ThisPc, showHidden: false).Folders.Count > 0, "This PC lists its drives");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestNameOrder()
+{
+    var before = System.Globalization.CultureInfo.CurrentCulture;
+    try
+    {
+        foreach (var culture in new[] { "vi-VN", "en-US" })
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo(culture);
+            FileEntry File(string name) => new(Path.Combine("C:", name), name, IsDirectory: false, 0, DateTime.MinValue, "File", string.Empty);
+            string Sorted(bool ascending, params string[] names) =>
+                string.Join(" ", FileOperationService.FilterAndSort(names.Select(File), null, SortField.Name, ascending).Select(e => e.Name));
+
+            AssertEqual("scan1 scan2 Scan3 scan10", Sorted(true, "scan10", "Scan3", "scan1", "scan2"), $"By the value of the number ({culture})");
+            AssertEqual("scan10 Scan3 scan2 scan1", Sorted(false, "scan10", "Scan3", "scan1", "scan2"), $"And the other way round ({culture})");
+            AssertEqual("a1b2 a1b10 v1.9 v1.10", Sorted(true, "v1.10", "a1b10", "v1.9", "a1b2"), $"Every number in a name counts ({culture})");
+            AssertEqual("Ảnh 2 anh 3 ảnh 10", Sorted(true, "ảnh 10", "anh 3", "Ảnh 2"), $"Accents and capitals do not move a number ({culture})");
+            var once = Sorted(true, "scan1", "scan01", "scan001", "Scan1");
+            AssertEqual(once, Sorted(true, "Scan1", "scan001", "scan1", "scan01"), $"Names that read the same keep one order ({culture})");
+            AssertEqual("scan001 scan01 Scan1 scan1", once, $"which is by their characters ({culture})");
+        }
+    }
+    finally
+    {
+        System.Globalization.CultureInfo.CurrentCulture = before;
+    }
+}
+
+static async Task TestTransferReportAsync()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-report-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("from", "Big"), P("to"), P("bin") })
+            Directory.CreateDirectory(dir);
+        var (a, b, c, big) = (P("from", "a.txt"), P("from", "b.txt"), P("from", "c.txt"), P("from", "Big"));
+        foreach (var file in new[] { a, b, c, P("from", "Big", "inside.txt") })
+            File.WriteAllText(file, file);
+        var shell = new TestShell(P("bin"));
+        var files = new FileActions(new UndoHistory(), shell);
+
+        var report = await files.TransferAsync([a], P("to"), move: false, " to 2 (to)", 0);
+        AssertEqual("Copied 1 item(s) to 2 (to).", report.Message, "All of it arrived: the line stays as it was");
+
+        // Windows gave the copy another name: the line says which.
+        shell.RenameTo = "a (2).txt";
+        report = await files.TransferAsync([a], P("to"), move: false, "", 0);
+        AssertEqual("Copied 1 item(s). 'a.txt' is named 'a (2).txt' there.", report.Message, "The name it got where its own was taken");
+        shell.RenameTo = null;
+
+        // The work was stopped inside the folder: the folder is there, but only in part, and is not counted as arrived.
+        shell.Partly[big] = MissedReason.Stopped;
+        shell.Miss[b] = MissedReason.Skipped;
+        shell.Miss[c] = MissedReason.Stopped;
+        report = await files.TransferAsync([big, b, c], P("to"), move: false, "", 0);
+        AssertEqual("Copied 0 of 3 item(s): 1 only in part, 1 skipped, 1 stopped", report.Message, "Each source is counted by what became of it");
+        AssertTrue(report.Error?.Contains($"Only part of 'Big' is at {P("to", "Big")}.", StringComparison.Ordinal) == true, "The folder there in part is named with where it is: " + report.Error);
+        AssertTrue(report.Error?.Contains("b.txt", StringComparison.Ordinal) == false, "What the user skipped is not told as a problem");
+        AssertEqual(P("to", "Big"), string.Join("|", report.Arrived ?? []), "The folder is there all the same, to be chosen");
+        AssertEqual("Copy of 1 item", files.History.Latest?.Description, "and Ctrl+Z takes it back, as the copy made it");
+        await files.UndoAsync(0);
+        AssertTrue(!Directory.Exists(P("to", "Big")), "Ctrl+Z took the folder back");
+        shell.Partly.Clear();
+        shell.Miss.Clear();
+
+        // A folder that goes into one of its name that was there arrived, is chosen there, and Ctrl+Z says it cannot take it.
+        Directory.CreateDirectory(P("to", "Big"));
+        File.WriteAllText(P("to", "Big", "old.txt"), "was there");
+        shell.Merge.Add(big);
+        var latest = files.History.Latest;
+        report = await files.TransferAsync([big], P("to"), move: false, "", 0);
+        AssertEqual("Copied 1 item(s). 'Big' went into the folder of that name there. Ctrl+Z cannot take this back.", report.Message, "A merge is no failure, and Ctrl+Z is not taken for it");
+        AssertEqual(null, report.Error, "and has no problem");
+        AssertEqual(P("to", "Big"), string.Join("|", report.Arrived ?? []), "The folder is chosen");
+        AssertTrue(ReferenceEquals(latest, files.History.Latest), "No step: Ctrl+Z would take the old folder too");
+        // Merged and new together: Ctrl+Z holds only the new one, and says so.
+        report = await files.TransferAsync([big, a], P("to"), move: false, "", 0);
+        AssertTrue(report.Message.EndsWith("Ctrl+Z can take back 1 of the 2 item(s).", StringComparison.Ordinal), "Only part is taken back: " + report.Message);
+        await files.UndoAsync(0);
+        AssertEqual("was there", File.ReadAllText(P("to", "Big", "old.txt")), "What was in the folder is never touched");
+        AssertTrue(File.Exists(P("to", "Big", "inside.txt")), "nor what went into it");
+        shell.Merge.Clear();
+        Directory.Delete(P("to", "Big"), recursive: true);
+
+        // A source that failed, one that is gone, and a folder refused before the copy are told apart.
+        shell.Miss[b] = MissedReason.Failed;
+        File.Delete(c);
+        report = await files.TransferAsync([a, b, c, P("from")], P("from", "Big"), move: true, "", 0);
+        AssertEqual("Moved 1 of 4 item(s): 1 failed, 1 no longer there, 1 refused", report.Message, "A title for the problems below it");
+        AssertTrue(report.Error?.Contains("b.txt: It did not arrive.", StringComparison.Ordinal) == true, "What failed is named: " + report.Error);
+        AssertTrue(report.Error?.Contains("c.txt: It is no longer there.", StringComparison.Ordinal) == true, "and what is gone: " + report.Error);
+        AssertTrue(report.Error?.Contains("cannot go into itself", StringComparison.Ordinal) == true, "and why the folder was refused");
+        AssertTrue(File.Exists(P("from", "Big", "a.txt")), "What could go went");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestMoveIntoNewFolderAsync()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-into-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("here", "sub"), P("other"), P("bin") })
+            Directory.CreateDirectory(dir);
+        var (a, b, sub) = (P("here", "a.txt"), P("here", "b.txt"), P("here", "sub"));
+        foreach (var file in new[] { a, b, P("here", "sub", "in.txt"), P("other", "o.txt") })
+            File.WriteAllText(file, file);
+        var shell = new TestShell(P("bin"));
+        var files = new FileActions(new UndoHistory(), shell);
+        string Names(string dir) => string.Join("|", Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+
+        // Refused before anything is made.
+        var report = await files.MoveIntoNewFolderAsync([a, P("other", "o.txt")], "Mixed", 0);
+        AssertTrue(report.Error?.Contains("different folders", StringComparison.Ordinal) == true, "Items of two folders are refused");
+        report = await files.MoveIntoNewFolderAsync([a], "b.txt", 0);
+        AssertEqual("An item named 'b.txt' already exists.", report.Error, "A taken name is refused");
+        report = await files.MoveIntoNewFolderAsync([a], "Trip.", 0);
+        AssertEqual("A name cannot end in a dot or a space.", report.Error, "A name Windows would change is refused");
+        report = await files.MoveIntoNewFolderAsync([a], "  ", 0);
+        AssertEqual("The folder needs a name.", report.Error, "An empty name is refused");
+        AssertEqual("a.txt|b.txt|sub", Names(P("here")), "Nothing was made or moved");
+        AssertEqual(0, files.History.Count, "and Ctrl+Z has nothing");
+
+        // Files and a folder go in, and the new folder is chosen.
+        report = await files.MoveIntoNewFolderAsync([a, b, sub], " Trip ", 0);
+        AssertEqual(null, report.Error, "It worked: " + report.Error);
+        AssertEqual("Moved 3 item(s) into 'Trip'.", report.Message, "The line");
+        AssertEqual(P("here", "Trip"), report.Select, "The new folder is chosen");
+        AssertEqual("Trip", Names(P("here")), "Only the new folder is left here");
+        AssertEqual("a.txt|b.txt|sub", Names(P("here", "Trip")), "with all of it inside");
+        AssertEqual("New folder 'Trip' with 3 items", files.History.Latest?.Description, "One step for Ctrl+Z");
+
+        // Ctrl+Z: everything goes home and the empty folder goes.
+        report = await files.UndoAsync(0);
+        AssertEqual(null, report.Error, "The undo worked: " + report.Error);
+        AssertEqual("a.txt|b.txt|sub", Names(P("here")), "Home again, and the folder is gone");
+
+        // Something comes into the folder meanwhile: Ctrl+Z moves home only what it moved and leaves the folder with that.
+        await files.MoveIntoNewFolderAsync([a, b], "Trip", 0);
+        File.WriteAllText(P("here", "Trip", "later.txt"), "not ours");
+        report = await files.UndoAsync(0);
+        AssertEqual("'Trip' stays, as something is still in it.", report.Error, "The folder stays, and says why");
+        AssertEqual("Trip|a.txt|b.txt|sub", Names(P("here")), "The files are home");
+        AssertEqual("later.txt", Names(P("here", "Trip")), "What came later is kept");
+        Directory.Delete(P("here", "Trip"), recursive: true);
+
+        // One of them does not go: the rest does, and Ctrl+Z takes back only that.
+        shell.Miss[b] = MissedReason.Failed;
+        report = await files.MoveIntoNewFolderAsync([a, b], "Half", 0);
+        AssertEqual("Moved 1 of 2 item(s) into 'Half': 1 failed", report.Message, "Counted with why");
+        AssertEqual("a.txt", Names(P("here", "Half")), "What could go went");
+        await files.UndoAsync(0);
+        AssertEqual("a.txt|b.txt|sub", Names(P("here")), "and came back, and the folder went");
+
+        // Nothing goes: the folder goes again and Ctrl+Z gets no step.
+        shell.Miss[a] = MissedReason.Skipped;
+        var latest = files.History.Latest;
+        report = await files.MoveIntoNewFolderAsync([a, b], "None", 0);
+        AssertEqual("a.txt|b.txt|sub", Names(P("here")), "No folder is left behind");
+        AssertTrue(ReferenceEquals(latest, files.History.Latest), "and there is no step");
+        AssertEqual(null, report.Select, "Nothing is chosen");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestUndoKeepsWhatChangedLaterAsync()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-undo-later-").FullName;
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("from", "A", "sub"), P("to"), P("bin") })
+            Directory.CreateDirectory(dir);
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        foreach (var file in new[] { P("from", "A", "a.txt"), P("from", "A", "c.txt"), P("from", "A", "sub", "b.txt"), P("from", "f.txt") })
+        {
+            File.WriteAllText(file, Path.GetFileName(file));
+            File.SetLastWriteTimeUtc(file, old);
+        }
+
+        var files = new FileActions(new UndoHistory(), new TestShell(P("bin")));
+        string Bin() => string.Join("|", Directory.EnumerateFileSystemEntries(P("bin")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        void EmptyBin()
+        {
+            Directory.Delete(P("bin"), recursive: true);
+            Directory.CreateDirectory(P("bin"));
+        }
+
+        // Nothing changed since the copy: the folder goes whole.
+        await files.TransferAsync([P("from", "A")], P("to"), move: false, "", 0);
+        var report = await files.UndoAsync(0);
+        AssertEqual(null, report.Error, "A copy as it was made is taken back: " + report.Error);
+        AssertTrue(!Directory.Exists(P("to", "A")) && Bin() == "A", "whole, into the bin");
+        EmptyBin();
+
+        // Another program adds a file, changes one and puts another in the place of a third: those stay, the rest goes.
+        await files.TransferAsync([P("from", "A")], P("to"), move: false, "", 0);
+        File.WriteAllText(P("to", "A", "later.txt"), "came later");
+        File.AppendAllText(P("to", "A", "sub", "b.txt"), " and changed");
+        File.Delete(P("to", "A", "c.txt"));
+        File.WriteAllText(P("to", "A", "c.txt"), "another file in its place");
+        File.SetLastWriteTimeUtc(P("to", "A", "c.txt"), old);
+        report = await files.UndoAsync(0);
+        AssertEqual("Kept: 3 items, as added, changed or replaced after this step, or not readable.", report.Error, "What stays is told");
+        AssertEqual("came later", File.ReadAllText(P("to", "A", "later.txt")), "What came later stays");
+        AssertEqual("b.txt and changed", File.ReadAllText(P("to", "A", "sub", "b.txt")), "What was changed stays");
+        AssertEqual("another file in its place", File.ReadAllText(P("to", "A", "c.txt")), "What was put in the place of a copy stays");
+        AssertTrue(!File.Exists(P("to", "A", "a.txt")) && Bin() == "a.txt", "Only the file still as it was copied went to the bin: " + Bin());
+        Directory.Delete(P("to", "A"), recursive: true);
+        EmptyBin();
+
+        // A copied file written to since stays.
+        await files.TransferAsync([P("from", "f.txt")], P("to"), move: false, "", 0);
+        File.AppendAllText(P("to", "f.txt"), " edited");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error?.StartsWith("Kept: 1 item", StringComparison.Ordinal) == true, "A changed copy is kept: " + report.Error);
+        AssertEqual("f.txt edited", File.ReadAllText(P("to", "f.txt")), "with what was written");
+        AssertEqual("", Bin(), "and nothing went to the bin");
+        File.Delete(P("to", "f.txt"));
+
+        // A new folder goes only while it is empty.
+        var made = (await files.CreateFolderAsync(P("to")))!.Select!;
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error is null && !Directory.Exists(made), "An empty new folder is taken back");
+        EmptyBin();
+        made = (await files.CreateFolderAsync(P("to")))!.Select!;
+        File.WriteAllText(Path.Combine(made, "saved.txt"), "saved by another program");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error?.StartsWith("Kept: 1 item", StringComparison.Ordinal) == true, "A new folder with something in it is kept: " + report.Error);
+        AssertEqual("saved by another program", File.ReadAllText(Path.Combine(made, "saved.txt")), "with what is in it");
+        AssertEqual("", Bin(), "and nothing went to the bin");
+
+        // A new file changed since stays.
+        await files.CreateFileAsync(P("to"), "note.txt", "first"u8.ToArray());
+        File.AppendAllText(P("to", "note.txt"), " and more");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error is not null && File.ReadAllText(P("to", "note.txt")) == "first and more", "A new file written to since is kept");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestStartupPlace()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-place-").FullName;
+    try
+    {
+        var file = Path.Combine(root, "Report 2026.pdf");
+        File.WriteAllText(file, "x");
+        AssertEqual((root, (string?)null), StartupArgs.Place(root), "A folder opens as it is");
+        AssertEqual((root, file), StartupArgs.Place(file), "A file opens its folder and is chosen");
+        AssertEqual(((string?)null, (string?)null), StartupArgs.Place(Path.Combine(root, "gone.txt")), "A path that is not there opens nothing of its own");
+        AssertEqual(((string?)null, (string?)null), StartupArgs.Place(null), "Nothing given, nothing to open");
+        AssertEqual((PathResolver.ThisPc, (string?)null), StartupArgs.Place(PathResolver.ThisPc), "This PC opens as it is");
+        var parsed = StartupArgs.Parse(["--tray", $"\"{file}\""]);
+        AssertEqual(file, parsed.TargetDirectory, "A file given with quotes, as Everything passes it, reaches the place as it is");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestWinMerge()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-winmerge-").FullName;
+    try
+    {
+        var program = Path.Combine(root, "WinMerge", "WinMergeU.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "");
+        AssertEqual(null, WinMerge.Locate([null, "", "WinMergeU.exe", Path.Combine(root, "gone", "WinMergeU.exe")]), "Not there, not registered or not a full path: none");
+        AssertEqual(program, WinMerge.Locate([null, $"\"{program}\"", Path.Combine(root, "other.exe")]), "A registered path in quotes is found");
+        AssertEqual("/u|/r|C:\\a b|D:\\c", string.Join("|", WinMerge.Arguments("C:\\a b", "D:\\c", folders: true)), "Folders, with what is below them");
+        AssertEqual("/u|C:\\a.txt|D:\\a.txt", string.Join("|", WinMerge.Arguments("C:\\a.txt", "D:\\a.txt", folders: false)), "Two files");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestCreateFileAsync()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-newfile-").FullName;
+    try
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var here = Directory.CreateDirectory(Path.Combine(root, "here")).FullName;
+        var files = new FileActions(new UndoHistory(), new TestShell(bin));
+
+        AssertEqual("Pasted text.txt", FileActions.FreeName(here, "Pasted text", ".txt"), "A free name as it is");
+        File.WriteAllText(Path.Combine(here, "Pasted text.txt"), "was there");
+        AssertEqual("Pasted text (2).txt", FileActions.FreeName(here, "Pasted text", ".txt"), "A taken one gets a number");
+        AssertEqual("Notes.txt", FileActions.FileName(" Notes ", ".txt", only: false), "Text without an extension gets .txt");
+        AssertEqual("Notes.md", FileActions.FileName("Notes.md", ".txt", only: false), "Text may keep another extension");
+        AssertEqual("Shot.jpg.png", FileActions.FileName("Shot.jpg", ".png", only: true), "A picture is PNG, whatever was typed");
+        AssertEqual("Shot.PNG", FileActions.FileName("Shot.PNG", ".png", only: true), "in any capitals");
+
+        var report = await files.CreateFileAsync(here, "Pasted text.txt", "new"u8.ToArray());
+        AssertEqual("An item named 'Pasted text.txt' already exists.", report.Error, "A taken name is refused");
+        AssertEqual("was there", File.ReadAllText(Path.Combine(here, "Pasted text.txt")), "and the file there is not touched");
+        report = await files.CreateFileAsync(here, "Bad.", "x"u8.ToArray());
+        AssertEqual("A name cannot end in a dot or a space.", report.Error, "A name Windows would change is refused");
+        AssertEqual(0, files.History.Count, "Nothing to take back yet");
+
+        report = await files.CreateFileAsync(here, "Ghi chú.txt", "Xin chào\r\n"u8.ToArray());
+        var made = Path.Combine(here, "Ghi chú.txt");
+        AssertEqual(made, report.Select, "The new file is chosen");
+        AssertEqual("Xin chào\r\n", File.ReadAllText(made), "The text as it was, in UTF-8");
+        AssertEqual("New file 'Ghi chú.txt'", files.History.Latest?.Description, "One step for Ctrl+Z");
+        await files.UndoAsync(0);
+        AssertTrue(!File.Exists(made), "Ctrl+Z takes the new file away");
+        AssertTrue(File.Exists(Path.Combine(here, "Pasted text.txt")), "and nothing else");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
 static async Task TestFileCollectionAsync()
 {
     var root = Path.Combine(Path.GetTempPath(), "foldcall-collection-" + Guid.NewGuid().ToString("N"));
@@ -3004,20 +3399,44 @@ sealed class TestShell(string bin) : IFileShell
     {
         Meanwhile?.Invoke(target);
         KeptBoth = keepBoth;
+        if (Merge.Count > 0)
+        {
+            var merged = new List<TransferredItem>();
+            foreach (var source in sources.Where(Merge.Contains))
+            {
+                var into = Path.Combine(target, Path.GetFileName(source));
+                foreach (var file in Directory.EnumerateFiles(source))
+                    File.Copy(file, Path.Combine(into, Path.GetFileName(file)), overwrite: true);
+                merged.Add(new TransferredItem(source, into, Merged: true));
+            }
+
+            var (rest, problems, _) = await _plain.TransferAsync(sources.Where(s => !Merge.Contains(s)).ToList(), target, move, owner);
+            return ([.. merged, .. rest], problems, []);
+        }
+
         if (RenameTo is { } name)
         {
             File.Copy(sources[0], Path.Combine(target, name));
             return ([new TransferredItem(sources[0], Path.Combine(target, name))], [], []);
         }
 
-        if (Miss.Count > 0)
+        if (Miss.Count > 0 || Partly.Count > 0)
         {
             var (done, errors, _) = await _plain.TransferAsync(sources.Where(s => !Miss.ContainsKey(s)).ToList(), target, move, owner);
-            return (done, errors, sources.Where(Miss.ContainsKey).Select(s => new MissedItem(s, Miss[s])).ToList());
+            var missed = sources.Where(Miss.ContainsKey).Select(s => new MissedItem(s, Miss[s]))
+                .Concat(sources.Where(Partly.ContainsKey).Select(s => new MissedItem(s, Partly[s])))
+                .ToList();
+            return (done, errors, missed);
         }
 
         return await _plain.TransferAsync(sources, target, move, owner);
     }
+
+    /// <summary>Folders that go into a folder of their name that is there, as Windows merges them: told as merged.</summary>
+    public HashSet<string> Merge { get; } = new(PathResolver.Comparer);
+
+    /// <summary>Folders that arrive only in part, as when the work is stopped inside them: copied, and told as missed too.</summary>
+    public Dictionary<string, MissedReason> Partly { get; } = new(PathResolver.Comparer);
 
     /// <summary>Refuses the moves it says yes to, as Windows refuses a file in use.</summary>
     public Func<string, string, bool>? FailMove { get; set; }

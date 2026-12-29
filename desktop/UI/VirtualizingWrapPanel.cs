@@ -6,13 +6,18 @@ using Avalonia.Layout;
 
 namespace FoldCall.UI;
 
-/// <summary>Lays tiles of one fixed size out in rows, and only creates the ones on screen.</summary>
+/// <summary>
+/// Lays tiles of one fixed size out in rows, or with <see cref="FillsColumns"/> down a column and on to the next, and only
+/// creates the ones on screen.
+/// </summary>
 public sealed class VirtualizingWrapPanel : VirtualizingPanel
 {
     private readonly SortedDictionary<int, Control> _realized = new();
     private readonly Stack<Control> _pool = new();
     private Rect _viewport;
-    private int _columns = 1;
+
+    /// <summary>How many tiles fit in one row, or with <see cref="FillsColumns"/> in one column.</summary>
+    private int _perLine = 1;
 
     public VirtualizingWrapPanel() => EffectiveViewportChanged += (_, e) =>
     {
@@ -22,23 +27,41 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel
 
     public Size TileSize { get; set; } = new(112, 124);
 
+    /// <summary>Tiles go down a column and then on to the next one, scrolling sideways, as the List view of Explorer.</summary>
+    public bool FillsColumns { get; set; }
+
     protected override Size MeasureOverride(Size available)
     {
+        if (FillsColumns)
+        {
+            var height = double.IsFinite(available.Height) ? available.Height : TileSize.Height;
+            _perLine = Math.Max(1, (int)(height / TileSize.Height));
+            var columns = (Items.Count + _perLine - 1) / _perLine;
+            // One extra column on each side, so scrolling does not show gaps.
+            Realize(Math.Max(0, (int)(_viewport.Left / TileSize.Width) - 1) * _perLine,
+                Math.Min(Items.Count, ((int)(_viewport.Right / TileSize.Width) + 2) * _perLine));
+            return new Size(columns * TileSize.Width, height);
+        }
+
         var width = double.IsFinite(available.Width) ? available.Width : TileSize.Width;
-        _columns = Math.Max(1, (int)(width / TileSize.Width));
-        var rows = (Items.Count + _columns - 1) / _columns;
+        _perLine = Math.Max(1, (int)(width / TileSize.Width));
+        var rows = (Items.Count + _perLine - 1) / _perLine;
 
         // One extra row above and below, so scrolling does not show gaps.
-        var first = Math.Max(0, (int)(_viewport.Top / TileSize.Height) - 1) * _columns;
-        var last = Math.Min(Items.Count, ((int)(_viewport.Bottom / TileSize.Height) + 2) * _columns);
+        Realize(Math.Max(0, (int)(_viewport.Top / TileSize.Height) - 1) * _perLine,
+            Math.Min(Items.Count, ((int)(_viewport.Bottom / TileSize.Height) + 2) * _perLine));
+        return new Size(width, rows * TileSize.Height);
+    }
+
+    /// <summary>Makes the tiles from <paramref name="first"/> up to <paramref name="last"/>, and lets go of the others.</summary>
+    private void Realize(int first, int last)
+    {
         foreach (var index in _realized.Keys.Where(i => (i < first || i >= last) && !_realized[i].IsKeyboardFocusWithin).ToList())
             Recycle(index);
         for (var i = first; i < last; i++)
             Realize(i);
         foreach (var tile in _realized.Values)
             tile.Measure(TileSize);
-
-        return new Size(width, rows * TileSize.Height);
     }
 
     protected override Size ArrangeOverride(Size final)
@@ -48,7 +71,9 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel
         return final;
     }
 
-    private Rect RectOf(int index) => new(new Point(index % _columns * TileSize.Width, index / _columns * TileSize.Height), TileSize);
+    private Rect RectOf(int index) => FillsColumns
+        ? new(new Point(index / _perLine * TileSize.Width, index % _perLine * TileSize.Height), TileSize)
+        : new(new Point(index % _perLine * TileSize.Width, index / _perLine * TileSize.Height), TileSize);
 
     private Control Realize(int index)
     {
@@ -143,17 +168,23 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel
             return null;
 
         var index = from is Control control ? IndexFromContainer(control) : -1;
-        var perPage = Math.Max(1, (int)(_viewport.Height / TileSize.Height)) * _columns;
+        // Down a column, Up and Down go to the next tile and Left and Right to the next column.
+        var (across, along) = FillsColumns ? (_perLine, 1) : (1, _perLine);
+        var perPage = FillsColumns
+            ? Math.Max(1, (int)(_viewport.Width / TileSize.Width)) * _perLine
+            : Math.Max(1, (int)(_viewport.Height / TileSize.Height)) * _perLine;
         var next = direction switch
         {
             NavigationDirection.First => 0,
             NavigationDirection.Last => Items.Count - 1,
             _ when index < 0 => 0,
-            NavigationDirection.Left or NavigationDirection.Previous => index - 1,
-            NavigationDirection.Right or NavigationDirection.Next => index + 1,
-            NavigationDirection.Up => index - _columns,
-            NavigationDirection.Down => index + _columns,
-            NavigationDirection.PageUp => Math.Max(index % _columns, index - perPage),
+            NavigationDirection.Previous => index - 1,
+            NavigationDirection.Next => index + 1,
+            NavigationDirection.Left => index - across,
+            NavigationDirection.Right => index + across,
+            NavigationDirection.Up => index - along,
+            NavigationDirection.Down => index + along,
+            NavigationDirection.PageUp => Math.Max(index % _perLine, index - perPage),
             NavigationDirection.PageDown => Math.Min(Items.Count - 1, index + perPage),
             _ => index
         };

@@ -10,7 +10,8 @@ public interface IFileShell
 {
     /// <summary>
     /// Copies or moves into a folder; tells each item that arrived and where, as the operation saw it, and the sources it
-    /// knows did not arrive, with why. A source in neither list is judged by <see cref="FileActions"/>. With
+    /// knows did not arrive, with why. A folder that arrived only in part is in both lists. A source in neither list is
+    /// judged by <see cref="FileActions"/>. With
     /// <paramref name="keepBoth"/> a taken name never brings a question: the copy gets a new name, and nothing is replaced.
     /// </summary>
     Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false);
@@ -40,8 +41,11 @@ public interface IFileShell
 /// <summary>A program that holds an item open, with what it holds: the item itself, or for a folder what is inside.</summary>
 public sealed record ItemUser(int ProcessId, string Program, IReadOnlyList<string> Paths);
 
-/// <summary>What a file action has to tell: a line for the status, the problems if any, and what to select after.</summary>
-public sealed record FileReport(string Message, string? Error = null, string? Select = null)
+/// <summary>
+/// What a file action has to tell: a line for the status, the problems if any, what to select after, and for a copy or
+/// move the items that arrived, where the system reported them, never where they were expected.
+/// </summary>
+public sealed record FileReport(string Message, string? Error = null, string? Select = null, IReadOnlyList<string>? Arrived = null)
 {
     public static FileReport Failed(string error, string title = "") => new(title, error);
 }
@@ -71,20 +75,120 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                 wanted.Add(source);
         }
 
-        var done = 0;
+        var refused = errors.Count;
+        IReadOnlyList<TransferredItem> transferred = [];
+        IReadOnlyList<MissedItem> missed = [];
+        UndoStep? step = null;
         if (wanted.Count > 0)
         {
-            var before = await Task.Run(() => UndoHistory.NamesIn(target));
-            var (transferred, problems, _) = await shell.TransferAsync(wanted, target, move, owner);
+            var before = await Task.Run(() => UndoHistory.TryNamesIn(target));
+            (transferred, var problems, missed) = await shell.TransferAsync(wanted, target, move, owner);
             errors.AddRange(problems);
-            History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move)));
-            done = transferred.Count;
+            step = await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move));
+            History.Push(step);
         }
 
-        var summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", done, where);
-        return errors.Count == 0
-            ? new FileReport($"{summary}.")
-            : FileReport.Failed(FileOperationService.SummarizeErrors(errors), Tr("{0}, with {1} problem(s)", summary, errors.Count));
+        return await Task.Run(() => Describe(move, wanted, refused, transferred, missed, errors, where, UndoNote(transferred, step)));
+    }
+
+    /// <summary>
+    /// What a report says when the work changed files that its step for Ctrl+Z does not hold all of, as when it merged
+    /// folders, replaced files, or moved a folder to another drive only in part: then Ctrl+Z would not take back what was
+    /// just done, but the step before it. Empty when the step holds everything that arrived.
+    /// </summary>
+    private static string UndoNote(IReadOnlyList<TransferredItem> transferred, UndoStep? step)
+    {
+        var arrived = transferred.Select(t => t.To).Distinct(PathResolver.Comparer).Count();
+        var held = step switch
+        {
+            CreatedStep created => created.Paths.Count,
+            MovedStep moved => moved.Items.Count,
+            IntoNewFolderStep into => into.Items.Count,
+            _ => 0,
+        };
+        if (arrived == 0 || held >= arrived)
+            return "";
+        return " " + (held == 0 ? Tr("Ctrl+Z cannot take this back.") : Tr("Ctrl+Z can take back {0} of the {1} item(s).", held, arrived));
+    }
+
+    /// <summary>
+    /// What a copy or move tells: how many items arrived whole, how many only in part, and why the others did not, as the
+    /// system reported each source; the name an item got where its own was taken; and the problems. Skipping and stopping
+    /// are the user's own choice and are only counted; what failed and what is there only in part are named.
+    /// <paramref name="refused"/> items were not given to the system at all.
+    /// </summary>
+    private static FileReport Describe(bool move, IReadOnlyList<string> wanted, int refused, IReadOnlyList<TransferredItem> transferred, IReadOnlyList<MissedItem> missed, IReadOnlyList<string> errors, string where, string undo = "")
+    {
+        var arrivedFrom = transferred.Select(t => t.From).ToHashSet(PathResolver.Comparer);
+        var why = new Dictionary<string, MissedItem>(PathResolver.Comparer);
+        foreach (var item in missed)
+            why[item.From] = item;
+        // A source the system said nothing about did not arrive; the reason is what can be seen now.
+        foreach (var source in wanted.Where(s => !arrivedFrom.Contains(s) && !why.ContainsKey(s)))
+            why[source] = new MissedItem(source, Path.Exists(source) ? MissedReason.Failed : MissedReason.Gone);
+
+        var partly = transferred.Where(t => why.ContainsKey(t.From)).DistinctBy(t => t.From, PathResolver.Comparer).ToList();
+        var whole = arrivedFrom.Count - partly.Count;
+        var lost = why.Values.Where(m => !arrivedFrom.Contains(m.From)).ToList();
+        var arrived = transferred.Select(t => t.To).Distinct(PathResolver.Comparer).ToList();
+
+        // Where Windows gave an item another name because its own was taken.
+        var renamed = transferred.Where(t => !PathResolver.Comparer.Equals(PathResolver.NameOf(t.From), PathResolver.NameOf(t.To))).ToList();
+        var renaming = renamed.Count switch
+        {
+            0 => "",
+            1 => " " + Tr("'{0}' is named '{1}' there.", PathResolver.NameOf(renamed[0].From), PathResolver.NameOf(renamed[0].To)),
+            _ => " " + Tr("{0} item(s) got another name there, as theirs was taken.", renamed.Count),
+        };
+        // Folders that went into a folder of their name that was there.
+        var merged = transferred.Where(t => t.Merged).DistinctBy(t => t.From, PathResolver.Comparer).ToList();
+        renaming += merged.Count switch
+        {
+            0 => "",
+            1 => " " + Tr("'{0}' went into the folder of that name there.", PathResolver.NameOf(merged[0].From)),
+            _ => " " + Tr("{0} folder(s) went into the folders of their names there.", merged.Count),
+        };
+        renaming += undo;
+
+        var lines = errors.ToList();
+        lines.AddRange(partly.Select(t => Tr("Only part of '{0}' is at {1}.", PathResolver.NameOf(t.From), t.To)));
+        lines.AddRange(lost.Where(m => m.Reason is MissedReason.Failed or MissedReason.Gone).Select(m => $"{PathResolver.NameOf(m.From)}: {Why(m)}"));
+
+        string summary;
+        if (partly.Count == 0 && lost.Count == 0 && refused == 0)
+        {
+            summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", whole, where);
+            // A title has no full stop of its own, so the name an item got goes with the problems.
+            if (lines.Count > 0)
+                return new FileReport(Tr("{0}, with {1} problem(s)", summary, lines.Count), FileOperationService.SummarizeErrors([.. lines, .. Trimmed(renaming)]), Arrived: arrived);
+            return new FileReport($"{summary}.{renaming}", Arrived: arrived);
+        }
+
+        var counts = new List<string>();
+        if (partly.Count > 0)
+            counts.Add(Tr("{0} only in part", partly.Count));
+        int Of(MissedReason reason) => lost.Count(m => m.Reason == reason);
+        if (Of(MissedReason.Skipped) is > 0 and var skipped)
+            counts.Add(Tr("{0} skipped", skipped));
+        if (Of(MissedReason.Stopped) is > 0 and var stopped)
+            counts.Add(Tr("{0} stopped", stopped));
+        if (Of(MissedReason.Failed) is > 0 and var failed)
+            counts.Add(Tr("{0} failed", failed));
+        if (Of(MissedReason.Gone) is > 0 and var gone)
+            counts.Add(Tr("{0} no longer there", gone));
+        if (refused > 0)
+            counts.Add(Tr("{0} refused", refused));
+        var unfinished = Tr(move ? "Moved {0} of {1} item(s){2}" : "Copied {0} of {1} item(s){2}", whole, wanted.Count + refused, where);
+        summary = $"{unfinished}: {string.Join(", ", counts)}";
+        return lines.Count == 0
+            ? new FileReport($"{summary}.{renaming}", Arrived: arrived)
+            : new FileReport(summary, FileOperationService.SummarizeErrors([.. lines, .. Trimmed(renaming)]), Arrived: arrived);
+
+        static IEnumerable<string> Trimmed(string text) => text.Length == 0 ? [] : [text.Trim()];
+
+        static string Why(MissedItem item) => item.Reason == MissedReason.Gone ? Tr("It is no longer there.")
+            : item.Code == 0 ? Tr("It did not arrive.")
+            : Tr("It did not arrive (0x{0:X8}).", item.Code);
     }
 
     /// <summary>
@@ -103,13 +207,16 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
 
         var wanted = present[true].ToList();
         var errors = new List<string>();
+        var undo = "";
         if (wanted.Count > 0)
         {
-            var before = await Task.Run(() => UndoHistory.NamesIn(target));
+            var before = await Task.Run(() => UndoHistory.TryNamesIn(target));
             // Gathered from many places, files of one name are common: they all arrive, and nothing in the target is replaced.
             var (transferred, problems, missed) = await shell.TransferAsync(wanted, target, move: false, owner, keepBoth: true);
             errors.AddRange(problems);
-            History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false)));
+            var step = await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false));
+            History.Push(step);
+            undo = UndoNote(transferred, step);
             // Arrived means the file that the system reported making is there.
             foreach (var item in transferred.Where(t => File.Exists(t.To)))
                 outcomes.TryAdd(item.From, new CollectedOutcome(item.From, item.To));
@@ -124,9 +231,75 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         var arrived = list.Count(o => o.Arrived);
         var summary = Tr("Copied {0} of {1} file(s) into '{2}'", arrived, list.Count, PathResolver.NameOf(target));
         var report = arrived == list.Count && errors.Count == 0
-            ? new FileReport($"{summary}.")
+            ? new FileReport($"{summary}.{undo}")
             : FileReport.Failed(FileOperationService.SummarizeErrors(errors.Count > 0 ? errors : list.Where(o => !o.Arrived).Select(o => $"{PathResolver.NameOf(o.From)}: {o.Problem}").ToList()), summary);
         return (report, list);
+    }
+
+    /// <summary>
+    /// Makes a folder named <paramref name="name"/> beside <paramref name="items"/>, which must all be in one folder, and
+    /// moves them into it, as one step for Ctrl+Z. A name that is taken or that Windows would change is refused before
+    /// anything is made. When nothing could be moved, the folder goes again.
+    /// </summary>
+    public async Task<FileReport> MoveIntoNewFolderAsync(IReadOnlyList<string> items, string name, nint owner)
+    {
+        var paths = items.Distinct(PathResolver.Comparer).ToList();
+        if (paths.Count == 0)
+            return new FileReport(Tr("Choose what to put into a new folder first."));
+        var parents = paths.Select(p => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(p))).Distinct(PathResolver.Comparer).ToList();
+        if (parents is not [{ } parent] || PathResolver.IsThisPc(parent))
+            return FileReport.Failed(Tr("The chosen items are in different folders. A new folder can take only items of one folder."));
+
+        name = name.Trim();
+        if (name.Length == 0)
+            return FileReport.Failed(Tr("The folder needs a name."));
+        if (BatchRename.NameProblem(name) is { } problem)
+            return FileReport.Failed(problem);
+
+        var folder = Path.Combine(parent, name);
+        var error = await Task.Run(() =>
+        {
+            if (Path.Exists(folder))
+                return Tr("An item named '{0}' already exists.", name);
+            try
+            {
+                Directory.CreateDirectory(folder);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return ex.Message;
+            }
+        });
+        if (error is not null)
+            return FileReport.Failed(error);
+
+        var (transferred, problems, missed) = await shell.TransferAsync(paths, folder, move: true, owner);
+        var step = await Task.Run(() => UndoHistory.ForTransfer(new HashSet<string>(PathResolver.Comparer), transferred, move: true));
+        UndoStep? into = null;
+        if (step is MovedStep moved)
+            History.Push(into = new IntoNewFolderStep(folder, moved.Items, Tr("New folder '{0}' with {1}", name, UndoHistory.Items(moved.Items.Count))));
+        else
+            await Task.Run(() => RemoveIfEmpty(folder));
+
+        var report = await Task.Run(() => Describe(move: true, paths, 0, transferred, missed, problems, Tr(" into '{0}'", name), UndoNote(transferred, into)));
+        return Directory.Exists(folder) ? report with { Select = folder } : report;
+    }
+
+    /// <summary>Removes a folder only while nothing is in it; true when it is gone.</summary>
+    private static bool RemoveIfEmpty(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+                Directory.Delete(folder, recursive: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Something came into it meanwhile, or it is held: it stays.
+        }
+
+        return !Directory.Exists(folder);
     }
 
     public async Task<FileReport> RenameAsync(string path, string newName)
@@ -261,6 +434,85 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         return null;
     }
 
+    /// <summary>
+    /// Writes <paramref name="content"/> to a new file <paramref name="name"/> in <paramref name="folder"/>, as one step
+    /// for Ctrl+Z. A name that is taken, also one taken just now, is refused and nothing is replaced.
+    /// </summary>
+    public async Task<FileReport> CreateFileAsync(string folder, string name, byte[] content)
+    {
+        if (PathResolver.IsThisPc(folder))
+            return FileReport.Failed(Tr("Open a drive first, then paste or drop there."));
+        name = name.Trim();
+        if (name.Length == 0)
+            return FileReport.Failed(Tr("The file needs a name."));
+        if (BatchRename.NameProblem(name) is { } problem)
+            return FileReport.Failed(problem);
+
+        var path = Path.Combine(folder, name);
+        var error = await Task.Run(() =>
+        {
+            FileStream stream;
+            try
+            {
+                // Made only if no item has the name, at the moment it is made.
+                stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) when (Path.Exists(path))
+            {
+                return Tr("An item named '{0}' already exists.", name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return ex.Message;
+            }
+
+            try
+            {
+                using (stream)
+                    stream.Write(content);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // What was begun here is ours to take away again.
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+                {
+                }
+
+                return ex.Message;
+            }
+        });
+        if (error is not null)
+            return FileReport.Failed(error);
+
+        History.Push(new CreatedStep([path], await Task.Run(() => UndoHistory.Marks([path])), Tr("New file '{0}'", name)));
+        return new FileReport(Tr("Created '{0}'.", name), Select: path);
+    }
+
+    /// <summary>
+    /// The name to save under: as typed, with <paramref name="extension"/> added when it has none, or when
+    /// <paramref name="only"/> is set and it has another, as a picture is saved as PNG only.
+    /// </summary>
+    public static string FileName(string typed, string extension, bool only)
+    {
+        var name = typed.Trim();
+        var has = Path.GetExtension(name);
+        return has.Length == 0 || (only && !string.Equals(has, extension, StringComparison.OrdinalIgnoreCase)) ? name + extension : name;
+    }
+
+    /// <summary>A name in <paramref name="folder"/> that nothing has: the stem, then with (2), (3) and on.</summary>
+    public static string FreeName(string folder, string stem, string extension)
+    {
+        var name = stem + extension;
+        for (var i = 2; Path.Exists(Path.Combine(folder, name)); i++)
+            name = $"{stem} ({i}){extension}";
+        return name;
+    }
+
     public async Task<FileReport?> CreateFolderAsync(string parent)
     {
         if (PathResolver.IsThisPc(parent))
@@ -271,7 +523,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             return FileReport.Failed(error ?? Tr("Could not create folder."));
 
         var name = PathResolver.NameOf(created);
-        History.Push(new CreatedStep([created], Tr("New folder '{0}'", name)));
+        History.Push(new CreatedStep([created], await Task.Run(() => UndoHistory.Marks([created])), Tr("New folder '{0}'", name)));
         return new FileReport(Tr("Created '{0}'.", name), Select: created);
     }
 
@@ -308,14 +560,36 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         switch (step)
         {
             case CreatedStep created:
-                var existing = await Task.Run(() => created.Paths.Where(Path.Exists).ToList());
-                return existing.Count == 0 ? null : await shell.TrashAsync(existing, owner);
+                // Only what is still as the step made it goes to the bin; what was added, changed or replaced since stays.
+                var (whole, files, folders, kept) = await Task.Run(() => UndoHistory.Unchanged(created));
+                var unmade = new List<string>();
+                var bin = whole.Concat(files).ToList();
+                if (bin.Count > 0 && await shell.TrashAsync(bin, owner) is { } trashError)
+                    unmade.Add(trashError);
+                else
+                    await Task.Run(() => folders.ForEach(f => RemoveIfEmpty(f)));
+                if (kept > 0)
+                    unmade.Add(Tr("Kept: {0}, as added, changed or replaced after this step, or not readable.", UndoHistory.Items(kept)));
+                return unmade.Count == 0 ? null : FileOperationService.SummarizeErrors(unmade);
 
             case MovedStep moved:
                 var back = await Task.Run(() => moved.Items.Where(i => Path.Exists(i.To) && !Path.Exists(i.From)).ToList());
                 var blocked = moved.Items.Count - back.Count;
                 var moveError = back.Count == 0 ? null : await shell.MoveBackAsync(back, owner);
                 return moveError ?? (blocked > 0 ? Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(blocked)) : null);
+
+            case IntoNewFolderStep into:
+                var home = await Task.Run(() => into.Items.Where(i => Path.Exists(i.To) && !Path.Exists(i.From)).ToList());
+                var stuck = into.Items.Count - home.Count;
+                var homeError = home.Count == 0 ? null : await shell.MoveBackAsync(home, owner);
+                var left = new List<string>();
+                if (homeError is not null)
+                    left.Add(homeError);
+                if (stuck > 0)
+                    left.Add(Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(stuck)));
+                if (!await Task.Run(() => RemoveIfEmpty(into.Folder)))
+                    left.Add(Tr("'{0}' stays, as something is still in it.", PathResolver.NameOf(into.Folder)));
+                return left.Count == 0 ? null : FileOperationService.SummarizeErrors(left);
 
             case RenamedStep renamed:
                 var (renameError, renameInUse) = await Task.Run<(string? Error, bool InUse)>(() =>
@@ -353,6 +627,9 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         var users = await shell.WhoUsesAsync(path);
         return users.Count == 0 ? error : $"{error}\n{Tr("Used by {0}.", DescribeUsers(users, path))}";
     }
+
+    /// <summary>The programs that hold the item, or for a folder anything inside it, when the user asks; none where this cannot be known.</summary>
+    public Task<IReadOnlyList<ItemUser>> WhoUsesAsync(string path) => shell.WhoUsesAsync(path);
 
     /// <summary>
     /// The programs with what each holds, from the item on: "pwsh.exe (1592): thang\bang.txt". At most three programs and

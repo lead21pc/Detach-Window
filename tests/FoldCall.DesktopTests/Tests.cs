@@ -51,8 +51,13 @@ internal static class Tests
         ("A key changed in the settings works at once, and a taken key is refused", KeyTableChanges),
         ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
+        ("Files of one name sent to a pane where the name is taken are chosen under the names Windows gave them", SendRenamedToPane),
+        ("Files of one name moved to a pane where the name is taken are chosen under the names Windows gave them, and Ctrl+Z takes each home", MoveRenamedToPane),
+        ("Windows' own copy and move tell a merged folder, the names Windows gave and a source that is gone, and Ctrl+Z takes back exactly that", WindowsFileWork),
+        ("A folder whose copy is stopped inside it is told as there in part, not as copied", StoppedInsideFolder),
+        ("The panel to go elsewhere brings an open pane forward, opens branches without moving, and takes the pane only where a name is chosen", JumpPanel),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
-        ("The tile view creates only the tiles on screen", TilesAreVirtual),
+        ("The tile view and the list view create only what is on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
         ("A preset copes with deleted folders and with folders bound elsewhere", PresetAfterChanges),
@@ -73,7 +78,10 @@ internal static class Tests
         ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes),
         ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes),
         ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists),
-        ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames)
+        ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames),
+        ("Chosen files go into a new folder named in the menu, and one Ctrl+Z brings them back", IntoNewFolder),
+        ("Paste into the chosen folder puts the files there and leaves the open folder as it is; Ctrl+V still pastes here", PasteIntoFolder),
+        ("Text and a picture on the clipboard are saved as new files under the name given, and Ctrl+Z takes one back", PasteAsFile)
     ];
 
     private static void Check(bool condition, string message)
@@ -452,9 +460,11 @@ internal static class Tests
 
     private static async Task RenameSeveral(Session app)
     {
-        var dir = app.Folder("batch", "scan1.pdf", "scan2.pdf");
+        // scan2 before scan10: names with numbers go by the number, and the batch numbers them in that order.
+        var dir = app.Folder("batch", "scan10.pdf", "scan2.pdf");
         app.Folder("batch/kept");
         var window = await app.OpenAsync(dir, 60, 60);
+        await WaitAsync(() => Names(window.Pane) is ["kept", "scan2.pdf", "scan10.pdf"], "scan2 before scan10");
 
         // A folder in the selection: nothing opens, and the user is told to leave it out.
         await ClickRowAsync(window.Pane, "kept");
@@ -466,13 +476,18 @@ internal static class Tests
         Check(Find<TextBlock>(window.Pane, "ErrorMessage").Text?.Contains("files", StringComparison.Ordinal) == true, "The message does not say why.");
 
         // Two files: numbered in the order shown.
-        await ClickRowAsync(window.Pane, "scan1.pdf");
-        await Input.PressAsync(Key.Down, KeyModifiers.Shift);
-        await WaitAsync(() => Selected(window.Pane) is ["scan1.pdf", "scan2.pdf"] or ["scan2.pdf", "scan1.pdf"], "both files to be selected");
-        await Input.PressAsync(Key.F2);
-        await WaitAsync(() => window.OwnedWindows.Count == 1, "the batch rename");
-        var dialog = window.OwnedWindows[0];
-        await SettleAsync();
+        async Task<Window> OpenRename()
+        {
+            await ClickRowAsync(window.Pane, "scan2.pdf");
+            await Input.PressAsync(Key.Down, KeyModifiers.Shift);
+            await WaitAsync(() => Selected(window.Pane).Count == 2 && !Selected(window.Pane).Contains("kept"), "both files to be selected");
+            await Input.PressAsync(Key.F2);
+            await WaitAsync(() => window.OwnedWindows.Count == 1, "the batch rename");
+            await SettleAsync();
+            return window.OwnedWindows[0];
+        }
+
+        var dialog = await OpenRename();
         Check(!Find<Button>(dialog, "AcceptButton").IsEnabled, "Rename is possible without a pattern.");
         await Input.TypeAsync("HD##");
         await WaitAsync(() => Find<TextBox>(dialog, "PatternBox").Text == "HD##", "the pattern");
@@ -480,11 +495,21 @@ internal static class Tests
         await app.ScreenshotAsync("rename-several");
         await Input.PressAsync(Key.Enter);
         await WaitAsync(() => Names(window.Pane) is ["kept", "HD01.pdf", "HD02.pdf"], "the numbered files");
-        Check(File.ReadAllText(Path.Combine(dir, "HD01.pdf")) == "scan1.pdf" && File.ReadAllText(Path.Combine(dir, "HD02.pdf")) == "scan2.pdf", "The numbers do not follow the order shown.");
+        Check(File.ReadAllText(Path.Combine(dir, "HD01.pdf")) == "scan2.pdf" && File.ReadAllText(Path.Combine(dir, "HD02.pdf")) == "scan10.pdf", "The numbers do not follow the order shown.");
 
         await Input.PressAsync(Key.Z, Command);
-        await WaitAsync(() => Names(window.Pane) is ["kept", "scan1.pdf", "scan2.pdf"], "the old names after Ctrl+Z");
-        Check(File.ReadAllText(Path.Combine(dir, "scan1.pdf")) == "scan1.pdf", "Ctrl+Z mixed up the files.");
+        await WaitAsync(() => Names(window.Pane) is ["kept", "scan2.pdf", "scan10.pdf"], "the old names after Ctrl+Z");
+        Check(File.ReadAllText(Path.Combine(dir, "scan2.pdf")) == "scan2.pdf", "Ctrl+Z mixed up the files.");
+
+        // Going on from where an earlier batch ended, with a third digit when the numbers need it.
+        dialog = await OpenRename();
+        await Input.TypeAsync("HD##");
+        await WaitAsync(() => Find<TextBox>(dialog, "PatternBox").Text == "HD##", "the pattern");
+        Find<NumericUpDown>(dialog, "StartBox").Value = 99;
+        await WaitAsync(() => Find<TextBlock>(dialog, "RenameSummary").Text?.StartsWith("2 of 2", StringComparison.Ordinal) == true, "the preview from 99");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(window.Pane) is ["kept", "HD99.pdf", "HD100.pdf"], "the files numbered from 99");
+        Check(File.ReadAllText(Path.Combine(dir, "HD99.pdf")) == "scan2.pdf", "The first file did not get the start number.");
     }
 
     private static async Task CopyCutPaste(Session app)
@@ -666,6 +691,7 @@ internal static class Tests
         await ClickAsync(window.Pane, "UpButton");
         await WaitAsync(() => (window.Title ?? "").StartsWith("This PC", StringComparison.Ordinal), "This PC above the drive");
         Check(Names(window.Pane).Any(n => n.Contains($"({system.TrimEnd('\\')})", StringComparison.Ordinal)), $"The drive is not listed: {string.Join(", ", Names(window.Pane))}");
+        await WaitAsync(() => Selected(window.Pane) is [var drive] && drive.Contains($"({system.TrimEnd('\\')})", StringComparison.Ordinal), "the drive just left to be chosen");
     }
 
     private static async Task ExplorerKeys(Session app)
@@ -675,8 +701,14 @@ internal static class Tests
         await ClickRowAsync(window.Pane, "x.txt");
         await Input.PressAsync(Key.Up, KeyModifiers.Alt);
         await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "keys2", "Alt+Up");
+        // Up chooses the folder just left, as Explorer does; Back and Forward choose nothing.
+        await WaitAsync(() => Selected(window.Pane) is ["inner"], "the folder just left to be chosen");
         await Input.PressAsync(Key.Left, KeyModifiers.Alt);
         await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "inner", "Alt+Left");
+        await Input.PressAsync(Key.Right, KeyModifiers.Alt);
+        await WaitAsync(() => PathResolver.NameOf(DirectoryOf(window.Pane)) == "keys2", "Alt+Right");
+        await SettleAsync();
+        Check(Selected(window.Pane).Count == 0, $"Forward chose {string.Join(", ", Selected(window.Pane))}.");
         await Input.PressAsync(Key.L, Command);
         await WaitAsync(() => Find<TextBox>(window.Pane, "AddressBox").IsKeyboardFocusWithin, "Ctrl+L");
     }
@@ -788,13 +820,198 @@ internal static class Tests
         await WaitAsync(() => File.Exists(Path.Combine(to, "one.txt")) && File.Exists(Path.Combine(from, "one.txt")), "the copy");
         await WaitAsync(() => Selected(right) is ["one.txt"], "the copy to be chosen where it arrived");
 
+        // The name is taken now: Windows asks, and nothing arrives when its question is closed. The file that was
+        // there is not chosen as if it had just come.
+        await ClickRowAsync(right, "one.txt");
+        right.Find<ListBox>("DetailsListView")!.SelectedItems!.Clear();
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => Input.CloseWindowOfClass("OperationStatusWindow"), "Windows' question about the taken name", timeoutMs: 15000);
+        await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Copied 0 of 1 item(s) to 2 (to): 1 stopped", StringComparison.Ordinal)),
+            "the copy to be told as nothing copied");
+        await SettleAsync();
+        Check(Selected(right).Count == 0, $"{string.Join(", ", Selected(right))} was chosen although nothing arrived.");
+
         await ClickRowAsync(left, "two.txt");
         await Input.PressAsync(Key.D2, KeyModifiers.Alt);
         await WaitAsync(() => File.Exists(Path.Combine(to, "two.txt")) && !File.Exists(Path.Combine(from, "two.txt")), "the move");
+        await WaitAsync(() => Selected(right) is ["two.txt"], "the moved file to be chosen where it arrived");
 
         await ClickRowAsync(left, "one.txt");
         await Input.PressAsync(Key.D3, KeyModifiers.Alt);
         await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "StatusText" && (t.Text ?? "").Contains("no pane 3", StringComparison.Ordinal)), "the answer that there is no pane 3");
+    }
+
+    private static Task SendRenamedToPane(Session app) => SendRenamedToPane(app, move: false);
+
+    private static Task MoveRenamedToPane(Session app) => SendRenamedToPane(app, move: true);
+
+    private static async Task SendRenamedToPane(Session app, bool move)
+    {
+        // Two files of one name, found in two subfolders, into a pane that has that name already: Windows gives both copies
+        // a new name without asking, and those are what the target chooses, never the file that was there.
+        var from = Tree(app, move ? "renamed-move/from" : "renamed/from", "A/same.txt", "B/same.txt");
+        var to = app.Folder(move ? "renamed-move/to" : "renamed/to");
+        File.WriteAllText(Path.Combine(to, "same.txt"), "was there");
+        var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (panes.Single(p => DirectoryOf(p) == from), panes.Single(p => DirectoryOf(p) == to));
+
+        await SearchAsync(left, "same");
+        await Input.PressAsync(Key.F, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Names(left) is ["same.txt", "same.txt"], "the two files found");
+        await ClickRowAsync(left, "same.txt");
+        await Input.PressAsync(Key.A, Command);
+        await WaitAsync(() => Selected(left).Count == 2, "both found files to be chosen");
+        await Input.PressAsync(Key.D2, move ? KeyModifiers.Alt : KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => Directory.GetFiles(to).Length == 3, "two copies beside the file that was there", timeoutMs: 15000);
+        var made = Directory.GetFiles(to).Select(Path.GetFileName).Where(n => n != "same.txt").Order(StringComparer.Ordinal).ToList();
+        await WaitAsync(() => Selected(right).Order(StringComparer.Ordinal).SequenceEqual(made), $"the copies {string.Join(", ", made)} to be chosen");
+        Check(!Selected(right).Contains("same.txt"), "The file that was there was chosen as if it had just come.");
+        Check(File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "The file that was there was changed.");
+        if (!move)
+            return;
+
+        // Each file goes home with Ctrl+Z, under its own name, and the one that was there stays.
+        Check(!File.Exists(Path.Combine(from, "A", "same.txt")) && !File.Exists(Path.Combine(from, "B", "same.txt")), "The files were copied, not moved.");
+        await ClickRowAsync(right, "same.txt");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => File.Exists(Path.Combine(from, "A", "same.txt")) && File.Exists(Path.Combine(from, "B", "same.txt")), "both files to go home", timeoutMs: 15000);
+        Check(File.ReadAllText(Path.Combine(from, "A", "same.txt")) == "A/same.txt" && File.ReadAllText(Path.Combine(from, "B", "same.txt")) == "B/same.txt", "A file went home to the other folder.");
+        Check(Directory.GetFiles(to).Select(Path.GetFileName).SequenceEqual(["same.txt"]) && File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "Ctrl+Z touched the file that was there, or left a moved one behind.");
+    }
+
+    private static async Task WindowsFileWork(Session app)
+    {
+        // The file work of the app as a pane asks for it, through Windows' own file operation; none of these brings a question.
+        var root = Tree(app, "windows-file-work", "src/A/new.txt", "dst/A/old.txt", "x/same.txt", "y/same.txt", "dst/same.txt");
+        string P(string way) => Path.Combine(root, way.Replace('/', Path.DirectorySeparatorChar));
+        var files = app.Host.Files;
+        var before = files.History.Latest;
+
+        // A folder that goes into the folder of its name that is there.
+        var report = await files.TransferAsync([P("src/A")], P("dst"), move: false, "", 0);
+        Check(report.Error is null, $"A merge was told as a problem: {report.Error}");
+        Check(report.Message == "Copied 1 item(s). 'A' went into the folder of that name there. Ctrl+Z cannot take this back.", $"The merge was told as '{report.Message}'.");
+        Check(report.Arrived is [var folder] && folder == P("dst/A"), $"What arrived: {string.Join(", ", report.Arrived ?? [])}");
+        Check(File.Exists(P("dst/A/new.txt")) && File.ReadAllText(P("dst/A/old.txt")) == "dst/A/old.txt", "The folders were not merged.");
+        Check(ReferenceEquals(before, files.History.Latest), "Ctrl+Z got a step that would take the folder that was there.");
+
+        // Two files of one name moved into a folder that has it: Windows names both anew, and those names are told and kept.
+        report = await files.TransferAsync([P("x/same.txt"), P("y/same.txt")], P("dst"), move: true, "", 0);
+        Check(report.Message == "Moved 2 item(s). 2 item(s) got another name there, as theirs was taken.", $"The move was told as '{report.Message}'.");
+        var arrived = report.Arrived ?? [];
+        Check(arrived.Count == 2 && arrived.All(File.Exists) && !arrived.Contains(P("dst/same.txt")), $"What arrived: {string.Join(", ", arrived)}");
+        report = await files.UndoAsync(0);
+        Check(report.Error is null, $"Ctrl+Z: {report.Error}");
+        Check(File.ReadAllText(P("x/same.txt")) == "x/same.txt" && File.ReadAllText(P("y/same.txt")) == "y/same.txt", "A file did not go home, or went to the other folder.");
+        Check(Directory.GetFiles(P("dst")).Select(Path.GetFileName).SequenceEqual(["same.txt"]) && File.ReadAllText(P("dst/same.txt")) == "dst/same.txt", "Ctrl+Z touched the file that was there.");
+        Check(ReferenceEquals(before, files.History.Latest), "Ctrl+Z took more than the move.");
+
+        // A source that is gone is told once.
+        report = await files.TransferAsync([P("x/gone.txt"), P("x/same.txt")], P("src"), move: false, "", 0);
+        Check(report.Error == "gone.txt: It is no longer there.", $"A gone source was told as '{report.Error}'.");
+        await files.UndoAsync(0);
+    }
+
+    private static async Task StoppedInsideFolder(Session app)
+    {
+        var from = Tree(app, "stopped/from", "Big/a.txt", "Big/locked.txt", "Big/z.txt");
+        var to = app.Folder("stopped/to");
+        var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
+        await SettleAsync();
+        var left = group.GetVisualDescendants().OfType<FolderPane>().Single(p => DirectoryOf(p) == from);
+
+        using (new FileStream(Path.Combine(from, "Big", "locked.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await ClickRowAsync(left, "Big");
+            await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+            // Windows asks about the file in use; closing its window stops the copy there.
+            await WaitAsync(() => File.Exists(Path.Combine(to, "Big", "a.txt")) && Input.CloseWindowOfClass("OperationStatusWindow"), "Windows' question about the file in use", timeoutMs: 15000);
+            await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Copied 0 of 1 item(s) to 2 (to): 1 only in part", StringComparison.Ordinal)),
+                "the folder to be counted as there in part");
+        }
+
+        var there = Directory.Exists(Path.Combine(to, "Big")) ? Directory.GetFiles(Path.Combine(to, "Big")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList() : null;
+        Check(there is not null && !there.Contains("locked.txt"), $"The folder was not left in part as expected: {(there is null ? "not there" : string.Join(", ", there))}.");
+        Check(group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Only part of 'Big'", StringComparison.Ordinal)), "Where the folder is in part was not told.");
+    }
+
+    private static async Task JumpPanel(Session app)
+    {
+        // Three panes, the first two going together; the third has a file chosen.
+        var root = Tree(app, "jump", "Hoa don/2026/a.txt", "Ban giao/x.txt", "Ban giao/y.txt", "Khach/2026/b.txt", "Khach/Khac/c.txt");
+        var (bills, handed, clients) = (Path.Combine(root, "Hoa don"), Path.Combine(root, "Ban giao"), Path.Combine(root, "Khach"));
+        var group = await app.GatherAsync(PaneLayout.Columns(3), bills, clients, handed);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (first, second, third) = (panes.Single(p => DirectoryOf(p) == bills), panes.Single(p => DirectoryOf(p) == clients), panes.Single(p => DirectoryOf(p) == handed));
+        Check(app.Host.Link(first.WindowId, second.WindowId), "The first two panes could not go together.");
+        await group.ActivateAsync();
+        await ClickRowAsync(third, "y.txt");
+        string Where() => $"{DirectoryOf(first)} | {DirectoryOf(second)} | {DirectoryOf(third)}";
+        var places = Where();
+
+        Popup Panel() => first.GetVisualDescendants().OfType<Popup>().FirstOrDefault(p => p.Name == "JumpPanel" && p.IsOpen) ?? throw new TestFailure("The panel is not open.");
+        async Task OpenPanel()
+        {
+            await ClickRowAsync(first, "2026");
+            await Input.PressAsync(Key.G, Command);
+            await WaitAsync(() => first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "the panel");
+            await SettleAsync();
+        }
+
+        Control Line(string text) => Panel().Child!.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Text == text && t.IsEffectivelyVisible)
+            ?? throw new TestFailure($"There is no line '{text}' in the panel: {string.Join(", ", Panel().Child!.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text))}");
+        ListBox TreeList() => Panel().Child!.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "JumpTree");
+        Control TreeLine(string text) => TreeList().GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Text == text && t.IsEffectivelyVisible)
+            ?? throw new TestFailure($"There is no folder '{text}' in the tree: {string.Join(", ", TreeList().GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text))}");
+        bool InTree(string text) => TreeList().GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
+
+        // An open pane: that pane comes forward with the keyboard in it, and nothing moves.
+        await OpenPanel();
+        Line("Go to an open pane");
+        await Input.ClickAsync(CenterOf(Line("Ban giao")));
+        await WaitAsync(() => third.IsKeyboardFocusWithin, "the keyboard in the third pane");
+        Check(Selected(third) is ["y.txt"], $"The chosen file in the third pane is {string.Join(", ", Selected(third))}.");
+        Check(Where() == places, $"Something moved: {Where()}");
+        Check(!first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "The panel stayed open.");
+
+        // The tree only on request; opening a branch only looks.
+        await OpenPanel();
+        Check(!Panel().Child!.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "JumpTree").IsVisible, "The tree shows before it was asked for.");
+        await Input.ClickAsync(CenterOf(Line("Browse other folders...")));
+        await WaitAsync(() => InTree("Khach"), "the folders beside, in the tree");
+        Button Expander(string name) => TreeLine(name).GetVisualAncestors().OfType<DockPanel>().First().Children.OfType<Button>().Single(b => b.Name == "ExpandButton");
+        await Input.ClickAsync(CenterOf(Expander("Khach")));
+        await WaitAsync(() => InTree("Khac"), "the branch to open");
+        Check(Where() == places, $"Opening a branch moved a pane: {Where()}");
+        await Input.ClickAsync(CenterOf(Expander("Khach")));
+        await WaitAsync(() => !InTree("Khac"), "the branch to close");
+        await Input.ClickAsync(CenterOf(Expander("Hoa don")));
+        await WaitAsync(() => InTree("2026"), "the branch of Hoa don");
+        await app.ScreenshotAsync("jump");
+        Check(Where() == places, $"Opening a branch moved a pane: {Where()}");
+
+        // A name: this pane goes there and the pane going with it follows; the panel closes.
+        await Input.ClickAsync(CenterOf(TreeLine("2026")));
+        await WaitAsync(() => DirectoryOf(first) == Path.Combine(bills, "2026"), $"the first pane in its 2026, not {Where()}");
+        await WaitAsync(() => DirectoryOf(second) == Path.Combine(clients, "2026"), $"the linked pane in its 2026, not {Where()}");
+        Check(DirectoryOf(third) == handed, $"The third pane moved: {Where()}");
+        await WaitAsync(() => !first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "the panel to close after arriving");
+
+        // Visited in this pane, and Escape leaves everything as it is.
+        await ClickRowAsync(first, "a.txt");
+        await Input.PressAsync(Key.G, Command);
+        await WaitAsync(() => first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "the panel");
+        await SettleAsync();
+        Line("Visited in this pane");
+        Line("Hoa don");
+        places = Where();
+        await Input.PressAsync(Key.Escape);
+        await WaitAsync(() => !first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "Escape to close the panel");
+        Check(Where() == places, $"Escape moved a pane: {Where()}");
     }
 
     private static async Task ReopenClosed(Session app)
@@ -843,7 +1060,37 @@ internal static class Tests
         Check(list.GetRealizedContainers().Count() < 60, "Scrolling left tiles behind.");
         File.Delete(Path.Combine(dir, "3999.txt"));
         await WaitAsync(() => window.Pane.VisibleItems.Count == 3999, "the list to follow a deletion");
+
+        // The list: down a column and on to the next, sideways, and also only what is on screen.
         await ClickAsync(window.Pane, "ViewToggleButton");
+        await SettleAsync();
+        await app.ScreenshotAsync("list");
+        list = List(window.Pane);
+        Check(list.Name == "ListListView", $"The second click showed {list.Name}.");
+        var rows = list.GetRealizedContainers().Count();
+        Check(rows is > 5 and < 400, $"{rows} lines were created.");
+        await ClickRowAsync(window.Pane, "0000.txt");
+        await Input.PressAsync(Key.Down);
+        Check(Selected(window.Pane) is ["0001.txt"], $"Down selected {string.Join(", ", Selected(window.Pane))}.");
+        await Input.PressAsync(Key.Right);
+        var beside = Selected(window.Pane).Single();
+        Check(string.CompareOrdinal(beside, "0002.txt") > 0, $"Right selected {beside}.");
+        var first = list.ContainerFromItem(window.Pane.VisibleItems[0])!;
+        var second = list.ContainerFromItem(window.Pane.VisibleItems[1])!;
+        Check(second.Bounds.Y > first.Bounds.Y && Math.Abs(second.Bounds.X - first.Bounds.X) < 1, "The second file is not below the first.");
+        var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+        var before = scroller.Offset.X;
+        await Input.WheelAsync(CenterOf(list), 3);
+        await SettleAsync();
+        Check(scroller.Offset.X > before, $"The wheel did not scroll the list sideways ({before} -> {scroller.Offset.X}).");
+        await Input.PressAsync(Key.End);
+        await WaitAsync(() => Selected(window.Pane) is ["3998.txt"], "the last file");
+        await SettleAsync();
+        Check(list.ContainerFromItem(window.Pane.VisibleItems[^1]) is { } end && end.PointToScreen(new Point(end.Bounds.Width, 0)).X <= window.PointToScreen(new Point(window.ClientSize.Width, 0)).X + 1, "The last file is not on screen.");
+        Check(list.GetRealizedContainers().Count() < 400, "Scrolling left lines behind.");
+
+        await ClickAsync(window.Pane, "ViewToggleButton");
+        Check(List(window.Pane).Name == "DetailsListView", "The third click did not go back to the details.");
     }
 
     private static async Task DragSplitter(Session app)
@@ -1576,6 +1823,18 @@ internal static class Tests
         await Input.PressAsync(Key.D, Command | KeyModifiers.Shift);
         await WaitAsync(() => StatusOf(group).Contains("0 only here, 1 only there, 1 with another size or date", StringComparison.Ordinal), $"the changed file, not '{StatusOf(group)}'");
         Check(StatusOf(group).Contains("Not alike: 03.pdf.", StringComparison.Ordinal) && Selected(left).Count == 0, StatusOf(group));
+
+        // WinMerge is offered for the contents only where it is installed; FoldCall never compares contents itself.
+        await ClickRowAsync(left, "01.pdf");
+        await ClickRowAsync(right, "01.pdf");
+        await Input.RightClickAsync(await RowAsync(right, "01.pdf"));
+        await WaitAsync(() => MenuOf(group).Any(m => m.StartsWith("Compare with pane 1", StringComparison.Ordinal)), $"the menu of a pane in a group, not {string.Join(", ", MenuOf(group))}");
+        var offered = MenuOf(group).Where(m => m.Contains("WinMerge", StringComparison.Ordinal)).ToList();
+        if (WinMerge.Find() is null)
+            Check(offered.Count == 0, $"WinMerge is offered although it is not installed: {string.Join(", ", offered)}");
+        else
+            Check(offered is ["Compare '01.pdf' with '01.pdf' of pane 1 in WinMerge"], $"WinMerge is offered as {string.Join(", ", offered)}");
+        await Input.PressAsync(Key.Escape);
     }
 
     private static async Task ZoomPane(Session app)
@@ -1843,6 +2102,120 @@ internal static class Tests
         text = await window.Clipboard!.TryGetTextAsync();
         var lines = text?.Split(Environment.NewLine).Order(StringComparer.Ordinal).ToList() ?? [];
         Check(lines.SequenceEqual([Path.Combine("Khach A", "hoadon.pdf"), Path.Combine("Khach B", "hoadon.pdf")]), $"The clipboard has '{text}'.");
+    }
+
+    private static async Task IntoNewFolder(Session app)
+    {
+        var root = app.Folder("into new folder", "a.txt", "b.txt", "c.txt");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane).Count == 3, "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        await ClickRowAsync(pane, "a.txt");
+        List(pane).SelectedItems!.Add(pane.VisibleItems.Single(i => i.Name == "b.txt"));
+        await SettleAsync();
+        await Input.RightClickAsync(await RowAsync(pane, "b.txt"));
+        await WaitAsync(() => MenuOf(window).Contains("Put into a new folder..."), $"the entry in the menu, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "Put into a new folder");
+        await WaitAsync(() => window.OwnedWindows.Count == 1, "the question for the name");
+        await SettleAsync();
+        await Input.TypeAsync("Trip");
+        await Input.PressAsync(Key.Enter);
+        await WaitAsync(() => Names(pane) is ["Trip", "c.txt"], $"the new folder beside c.txt, not {string.Join(", ", Names(pane))}");
+        await WaitAsync(() => Selected(pane) is ["Trip"], "the new folder to be chosen");
+        Check(File.Exists(Path.Combine(root, "Trip", "a.txt")) && File.Exists(Path.Combine(root, "Trip", "b.txt")), "The files are not in the new folder.");
+        Check(app.Host.History.Latest?.Description == "New folder 'Trip' with 2 items", $"The step for Ctrl+Z is '{app.Host.History.Latest?.Description}'.");
+
+        await ClickRowAsync(pane, "c.txt");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Names(pane) is ["a.txt", "b.txt", "c.txt"], "one Ctrl+Z to bring both home and take the folder away");
+    }
+
+    private static async Task PasteIntoFolder(Session app)
+    {
+        var root = app.Folder("pasteinto", "doc.txt");
+        app.Folder("pasteinto/box");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane) is ["box", "doc.txt"], "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        // Without files on the clipboard the entry is not offered.
+        await window.Clipboard!.SetTextAsync("just text");
+        await ClickRowAsync(pane, "box");
+        await Input.RightClickAsync(await RowAsync(pane, "box"));
+        await WaitAsync(() => MenuOf(window).Any(m => m.StartsWith("Paste (", StringComparison.Ordinal)), "the menu");
+        Check(!MenuOf(window).Any(m => m.StartsWith("Paste into", StringComparison.Ordinal)), "Paste into is offered with no files on the clipboard.");
+        await Input.PressAsync(Key.Escape);
+
+        await ClickRowAsync(pane, "doc.txt");
+        await Input.PressAsync(Key.C, Command);
+        await Task.Delay(300);
+        await ClickRowAsync(pane, "box");
+        await Input.RightClickAsync(await RowAsync(pane, "box"));
+        await WaitAsync(() => MenuOf(window).Contains("Paste into 'box'"), $"the entry naming the folder, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "Paste into 'box'");
+        await WaitAsync(() => File.Exists(Path.Combine(root, "box", "doc.txt")), "the file in the chosen folder");
+        await SettleAsync();
+        Check(DirectoryOf(pane) == root, "The pane went into the folder.");
+        Check(Names(pane) is ["box", "doc.txt"], $"The open folder changed: {string.Join(", ", Names(pane))}.");
+
+        // Ctrl+V keeps its meaning: into the folder shown, with a new name beside the original.
+        await ClickRowAsync(pane, "box");
+        await Input.PressAsync(Key.V, Command);
+        await WaitAsync(() => Names(pane).Count == 3, $"the copy here, not {string.Join(", ", Names(pane))}");
+        Check(Directory.GetFiles(Path.Combine(root, "box")).Length == 1, "Ctrl+V pasted into the chosen folder.");
+    }
+
+    private static async Task PasteAsFile(Session app)
+    {
+        var root = app.Folder("pasteasfile", "Pasted text.txt");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane) is ["Pasted text.txt"], "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        async Task SaveAsync(string expectedName)
+        {
+            await Input.RightClickAsync(CenterOf(List(pane)));
+            await WaitAsync(() => MenuOf(window).Contains("Paste as a file..."), $"the entry in the menu, not {string.Join(", ", MenuOf(window))}");
+            await ChooseAsync(window, "Paste as a file");
+            await WaitAsync(() => window.OwnedWindows.Count == 1, "the question for the name");
+            await SettleAsync();
+            var suggested = window.OwnedWindows[0].GetVisualDescendants().OfType<TextBox>().Single().Text;
+            Check(suggested == expectedName, $"The name suggested is '{suggested}', not '{expectedName}'.");
+            await Input.PressAsync(Key.Enter);
+            await WaitAsync(() => File.Exists(Path.Combine(root, expectedName)), $"'{expectedName}' to be saved");
+        }
+
+        // Text, as a program puts it there; the name that is taken is not suggested and the file there stays.
+        await window.Clipboard!.SetTextAsync("Dòng một\r\nDòng hai");
+        await SaveAsync("Pasted text (2).txt");
+        Check(File.ReadAllText(Path.Combine(root, "Pasted text (2).txt")) == "Dòng một\r\nDòng hai", "The text was not saved as it was.");
+        Check(File.ReadAllText(Path.Combine(root, "Pasted text.txt")) == "Pasted text.txt", "The file that was there changed.");
+
+        // A picture, as a screenshot puts it there: a bitmap of Windows, saved as PNG.
+        if (OperatingSystem.IsWindows())
+        {
+            using (var put = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                "-NoProfile -STA -Command \"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = New-Object System.Drawing.Bitmap 40,30; " +
+                "$g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::OrangeRed); [System.Windows.Forms.Clipboard]::SetImage($b)\"")
+                { UseShellExecute = false, CreateNoWindow = true })!)
+                await put.WaitForExitAsync();
+            await SaveAsync("Pasted picture.png");
+            var png = await File.ReadAllBytesAsync(Path.Combine(root, "Pasted picture.png"));
+            Check(png.Length > 8 && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G', "The picture was not saved as PNG.");
+            using var saved = new Avalonia.Media.Imaging.Bitmap(Path.Combine(root, "Pasted picture.png"));
+            Check(saved.PixelSize.Width == 40 && saved.PixelSize.Height == 30, $"The picture is {saved.PixelSize}, not 40x30.");
+        }
+
+        await ClickRowAsync(pane, "Pasted text.txt");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => !File.Exists(Path.Combine(root, OperatingSystem.IsWindows() ? "Pasted picture.png" : "Pasted text (2).txt")), "Ctrl+Z to take the latest new file away");
     }
 
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>

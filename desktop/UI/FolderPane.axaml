@@ -7,7 +7,7 @@
     <Style Selector="ui|FolderPane.narrow :is(Control).wide">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
-    <Style Selector="ui|FolderPane.sliver Button#ForwardButton, ui|FolderPane.sliver Button#UpButton, ui|FolderPane.sliver Button#ViewToggleButton">
+    <Style Selector="ui|FolderPane.sliver Button#ForwardButton, ui|FolderPane.sliver Button#UpButton, ui|FolderPane.sliver Button#JumpButton, ui|FolderPane.sliver Button#ViewToggleButton">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
     <Style Selector="ui|FolderPane.tiny :is(Control).medium">
@@ -50,6 +50,10 @@
     <Style Selector="ListBox#IconsListView ListBoxItem">
       <Setter Property="Padding" Value="4"/>
       <Setter Property="Margin" Value="2"/>
+    </Style>
+    <Style Selector="ListBox#ListListView ListBoxItem">
+      <Setter Property="Padding" Value="6,0"/>
+      <Setter Property="Margin" Value="0,0,4,0"/>
     </Style>
   </UserControl.Styles>
 
@@ -131,6 +135,23 @@
                 <TextBlock Classes="name" Text="{Binding Name}" FontSize="{DynamicResource SmallFontSize}" FontFamily="{DynamicResource NameFont}" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                 <TextBlock Classes="subtle within" Text="{Binding Within}" IsVisible="{Binding HasWithin}" FontSize="{DynamicResource SmallFontSize}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <ListBox Name="ListListView" SelectionMode="Multiple" IsVisible="False"
+                 ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <ui:VirtualizingWrapPanel FillsColumns="True" TileSize="240,28"/>
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="ui:FileEntryViewModel">
+              <DockPanel Background="Transparent" Opacity="{Binding Opacity}" ToolTip.Tip="{Binding Within}">
+                <Image DockPanel.Dock="Left" Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,6,0"/>
+                <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="{DynamicResource BaseFontSize}" FontFamily="{DynamicResource NameFont}"/>
+              </DockPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>

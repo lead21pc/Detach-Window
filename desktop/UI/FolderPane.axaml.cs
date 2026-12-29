@@ -41,7 +41,9 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly Button _backButton = Icons.Button("BackButton", Tr("Back"), Icons.Back);
     private readonly Button _forwardButton = Icons.Button("ForwardButton", Tr("Forward"), Icons.Forward);
     private readonly Button _upButton = Icons.Button("UpButton", Tr("Up"), Icons.Up);
-    private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details and icons"), Icons.Details);
+    private readonly Button _jumpButton = Icons.Button("JumpButton", Tr("Go to another folder"), Icons.Jump);
+    private JumpPanel? _jump;
+    private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details, icons and list"), Icons.Details);
     private readonly Button _detachButton = Icons.Button("DetachPaneButton", Tr("Detach: this folder returns to its place"), Icons.Detach);
     private readonly Button _closeButton = Icons.Button("ClosePaneButton", Tr("Close this folder"), Icons.Close);
     private readonly Button _subfoldersButton = Icons.Button("SubfoldersButton", Tr("Search subfolders too"), Icons.Subfolders);
@@ -78,8 +80,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _history = new PaneHistory(_state.Directory);
 
         BuildTools();
-        foreach (var list in new[] { DetailsListView, IconsListView })
+        foreach (var list in new[] { DetailsListView, IconsListView, ListListView })
             SetUpList(list);
+        // The list scrolls sideways only, so the wheel turns it that way, as in Explorer.
+        ListListView.AddHandler(PointerWheelChangedEvent, OnListWheel, RoutingStrategies.Tunnel);
         foreach (var header in ((DockPanel)DetailsHeader.Child!).Children.OfType<Button>())
             header.Click += (_, _) => SortBy((SortField)header.Tag!);
 
@@ -131,7 +135,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     public IReadOnlyList<FileEntryViewModel> VisibleItems => _visibleItems;
 
-    private ListBox ActiveList => _state.ViewMode == PaneViewMode.Icons ? IconsListView : DetailsListView;
+    private ListBox ActiveList => _state.ViewMode switch
+    {
+        PaneViewMode.Icons => IconsListView,
+        PaneViewMode.List => ListListView,
+        _ => DetailsListView,
+    };
 
     private List<FileEntryViewModel> Selected => ActiveList.SelectedItems!.OfType<FileEntryViewModel>().ToList();
 
@@ -145,7 +154,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _viewButton.Click += (_, _) => ToggleView();
         _detachButton.Click += (_, _) => _host.DetachMember(WindowId);
         _closeButton.Click += (_, _) => _host.ClosePane(WindowId);
-        NavTools.Children.AddRange([_backButton, _forwardButton, _upButton]);
+        _jumpButton.Click += (_, _) => ToggleJump();
+        NavTools.Children.AddRange([_backButton, _forwardButton, _upButton, _jumpButton]);
         PaneTools.Children.AddRange([_viewButton, _detachButton, _closeButton]);
         _subfoldersButton.Click += (_, _) => ToggleSubfolders();
         SubfoldersSlot.Children.Add(_subfoldersButton);
@@ -267,10 +277,67 @@ public sealed partial class FolderPane : UserControl, IDisposable
         menu.ShowAt(back ? _backButton : _forwardButton);
     }
 
+    /// <summary>
+    /// Opens the panel for going to another folder over this pane's list, or closes it. It belongs to this pane: going to
+    /// an open pane only brings that one forward, and only a folder chosen by name takes this pane anywhere.
+    /// </summary>
+    private void ToggleJump()
+    {
+        if (_jump is { IsOpen: true })
+        {
+            _jump.IsOpen = false;
+            return;
+        }
+
+        var host = (Panel)DetailsListView.Parent!;
+        var panel = new JumpPanel(
+            _state.Directory,
+            _coordinator.ShowHiddenFiles,
+            _host.OpenPanes(WindowId).Select(p => new JumpPanel.OpenPane(p.Id, p.Directory)).ToList(),
+            FolderTree.Visited(_history.Behind, _history.Ahead, _state.Directory),
+            _host.GoToPane,
+            async folder =>
+            {
+                await NavigateAsync(folder, HistoryStep.New);
+                return WorkspaceCoordinator.PathsEqual(_state.Directory, folder);
+            })
+        {
+            // Over the top left of this pane's own list.
+            PlacementTarget = host,
+            Placement = Avalonia.Controls.PlacementMode.AnchorAndGravity,
+            PlacementAnchor = Avalonia.Controls.Primitives.PopupPositioning.PopupAnchor.TopLeft,
+            PlacementGravity = Avalonia.Controls.Primitives.PopupPositioning.PopupGravity.BottomRight,
+            HorizontalOffset = 6,
+            VerticalOffset = 6,
+        };
+        panel.Closed += (_, _) =>
+        {
+            host.Children.Remove(panel);
+            if (_jump == panel)
+                _jump = null;
+            if (!_disposed && _window?.IsActive == true)
+                FocusList();
+        };
+        host.Children.Add(panel);
+        _jump = panel;
+        panel.IsOpen = true;
+    }
+
+    /// <summary>Puts the keyboard in the list, on the chosen row if there is one.</summary>
+    internal void FocusList()
+    {
+        var list = ActiveList;
+        (Selected is [var first, ..] && list.ContainerFromItem(first) is { } row ? row : (Control)list).Focus();
+    }
+
+    /// <summary>One level up, with the folder just left chosen and in view, as in Explorer.</summary>
     private void GoUp()
     {
         if (PathResolver.ParentOf(_state.Directory) is { } parent)
-            NavigateTo(parent);
+        {
+            var left = _state.Directory;
+            Run(() => NavigateAsync(parent, HistoryStep.New, choose: left));
+        }
     }
 
     public void NavigateTo(string directory) => NavigateTo(directory, HistoryStep.New);
@@ -279,9 +346,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     /// <summary>
     /// Goes to <paramref name="directory"/>. A pane linked to this one goes along when the user did this, not when this
-    /// pane is only following, so the two never send each other back and forth.
+    /// pane is only following, so the two never send each other back and forth. <paramref name="choose"/> is chosen once
+    /// the folder is listed, unless the user went somewhere else meanwhile.
     /// </summary>
-    private async Task NavigateAsync(string directory, HistoryStep step, bool byUser = true)
+    private async Task NavigateAsync(string directory, HistoryStep step, bool byUser = true, string? choose = null)
     {
         if (string.IsNullOrWhiteSpace(directory))
             return;
@@ -318,8 +386,11 @@ public sealed partial class FolderPane : UserControl, IDisposable
         // which may hold other steps after a folder that it lacked.
         var follow = byUser ? _host.FollowAsync(WindowId, normalized) : null;
         await LoadAsync(preserveFilter: false);
+        if (choose is not null && navigation == _navigationId && !_disposed &&
+            _visibleItems.FirstOrDefault(vm => WorkspaceCoordinator.PathsEqual(vm.FullPath, choose)) is { } chosen)
+            Select(chosen.FullPath);
         // The focused row is gone; without this the keyboard would stop working in the list.
-        if (hadFocus && !_disposed)
+        else if (hadFocus && !_disposed)
             ActiveList.Focus();
         // Last, so that the listing of either pane does not write over it.
         if (follow is not null && await follow is { } note && navigation == _navigationId && !_disposed)
@@ -420,7 +491,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
                 .Where(d => d.Name.StartsWith(start, StringComparison.OrdinalIgnoreCase) && (showHidden || !d.Attributes.HasFlag(FileAttributes.Hidden)))
                 .Select(d => d.FullName)
                 .Where(path => !PathResolver.Comparer.Equals(path, full))
-                .Order(StringComparer.CurrentCultureIgnoreCase)
+                .Order(NameOrder.Instance)
                 .Take(12)
                 .ToList();
         }
@@ -773,19 +844,44 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     // View
 
+    private void OnListWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (e.Delta.Y == 0 || ListListView.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is not { } scroller)
+            return;
+        // A column for each notch.
+        var column = ListListView.ItemsPanelRoot is VirtualizingWrapPanel panel ? panel.TileSize.Width : 240;
+        scroller.Offset = new Vector(Math.Clamp(scroller.Offset.X - e.Delta.Y * column, 0, Math.Max(0, scroller.Extent.Width - scroller.Viewport.Width)), scroller.Offset.Y);
+        e.Handled = true;
+    }
+
     private void ApplyViewMode()
     {
-        var details = _state.ViewMode == PaneViewMode.Details;
-        DetailsHeader.IsVisible = DetailsListView.IsVisible = details;
-        IconsListView.IsVisible = !details;
-        ((Avalonia.Controls.Shapes.Path)_viewButton.Content!).Data = details ? Icons.Tiles : Icons.Details;
+        var mode = _state.ViewMode;
+        DetailsHeader.IsVisible = DetailsListView.IsVisible = mode == PaneViewMode.Details;
+        IconsListView.IsVisible = mode == PaneViewMode.Icons;
+        ListListView.IsVisible = mode == PaneViewMode.List;
+        // The button shows what a click brings.
+        ((Avalonia.Controls.Shapes.Path)_viewButton.Content!).Data = NextView(mode) switch
+        {
+            PaneViewMode.Icons => Icons.Tiles,
+            PaneViewMode.List => Icons.List,
+            _ => Icons.Details,
+        };
     }
+
+    /// <summary>Details, then icons, then list, and again details.</summary>
+    private static PaneViewMode NextView(PaneViewMode mode) => mode switch
+    {
+        PaneViewMode.Details => PaneViewMode.Icons,
+        PaneViewMode.Icons => PaneViewMode.List,
+        _ => PaneViewMode.Details,
+    };
 
     private void ToggleView()
     {
         var selected = Selected;
         ActiveList.SelectedItems!.Clear();
-        _state.ViewMode = _state.ViewMode == PaneViewMode.Details ? PaneViewMode.Icons : PaneViewMode.Details;
+        _state.ViewMode = NextView(_state.ViewMode);
         ApplyViewMode();
         foreach (var vm in selected)
             ActiveList.SelectedItems!.Add(vm);
@@ -896,6 +992,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             KeyTable.Copy => () => CopySelectedAsync(cut: false),
             KeyTable.Cut => () => CopySelectedAsync(cut: true),
             KeyTable.Paste => PasteAsync,
+            KeyTable.PasteInto => PasteIntoAsync,
             KeyTable.SelectAll => SelectAllAsync,
             KeyTable.Undo => UndoAsync,
             KeyTable.NewFolder => CreateFolderAsync,
@@ -912,6 +1009,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             KeyTable.Back => Now(GoBack),
             KeyTable.Forward => Now(GoForward),
             KeyTable.Up => Now(GoUp),
+            KeyTable.Jump => Now(ToggleJump),
             KeyTable.Compare => Now(Compare),
             KeyTable.Zoom => Now(ToggleZoom),
             KeyTable.Link => Now(ToggleLink),
@@ -1046,18 +1144,28 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!InThisPc())
         {
             Add(Tr("Paste"), $"{command}+V", PasteAsync);
+            if (!OperatingSystem.IsWindows() || ShellInterop.ClipboardHasTextOrPicture())
+                Add(Tr("Paste as a file..."), null, PasteAsFileAsync);
+            // Into the one folder chosen, without opening it; Ctrl+V still pastes into the folder shown here.
+            if (selected is [{ IsDirectory: true } folder] && (!OperatingSystem.IsWindows() || ShellInterop.ClipboardHasFiles()))
+                Add(Tr("Paste into '{0}'", folder.Name), KeyText(KeyTable.PasteInto), PasteIntoAsync);
             if (_host.Collection.Count > 0)
                 Add(Tr("Copy the collection here ({0})...", _host.Collection.Count), null, CopyCollectionHereAsync);
         }
         if (_host.History.Latest is { } latest)
             Add(Tr("Undo {0}", latest.Description), $"{command}+Z", UndoAsync);
         if (selected.Count > 0 && !InThisPc())
+        {
             Add(Tr("Rename"), "F2", RenameSelectedAsync);
+            Add(Tr("Put into a new folder..."), null, PutIntoNewFolderAsync);
+        }
         if (selected.Count > 0)
         {
             if (!InThisPc())
                 Add(Tr(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash"), "Del", DeleteSelectedAsync);
             Add(Tr("Copy Path"), null, CopyPathsAsync);
+            if (OperatingSystem.IsWindows() && selected.Count == 1 && !InThisPc())
+                Add(Tr("Who is using this?"), null, ShowUsersAsync);
             // It says what it will copy: the names, or for items found below, their way from the folder searched.
             if (!InThisPc())
             {
@@ -1073,6 +1181,22 @@ public sealed partial class FolderPane : UserControl, IDisposable
             var compareKey = others.Count == 1 ? KeyText(KeyTable.Compare) : null;
             foreach (var (number, folder) in others)
                 Add(Tr("Compare with pane {0} ({1})", number, PathResolver.NameOf(folder)), compareKey, Now(() => CompareWith(number)));
+            // What is inside, by a program made for it, only where the user has it.
+            if (OperatingSystem.IsWindows() && !InThisPc() && others.Count > 0 && WinMerge.Find() is { } winMerge)
+            {
+                foreach (var (number, folder) in others.Where(o => !PathResolver.IsThisPc(o.Folder)))
+                {
+                    var (left, right, files) = ContentsPair(number, folder);
+                    var text = files
+                        ? Tr("Compare '{0}' with '{1}' of pane {2} in WinMerge", PathResolver.NameOf(left), PathResolver.NameOf(right), number)
+                        : Tr("Compare the contents with pane {0} ({1}) in WinMerge", number, PathResolver.NameOf(folder));
+                    Add(text, null, Now(() =>
+                    {
+                        if (WinMerge.Start(winMerge, left, right, folders: !files) is { } problem)
+                            ReportError(problem, Tr("WinMerge did not start"));
+                    }));
+                }
+            }
             Add(_zoomed ? Tr("Show all panes") : Tr("Fill the window with this pane"), KeyText(KeyTable.Zoom), Now(ToggleZoom));
             if (_host.PartnerSlot(WindowId) is { } partner)
             {
@@ -1114,6 +1238,19 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     /// <summary>The first key the user has for this, as the menu shows it.</summary>
     private string? KeyText(string action) => _host.Keys.KeysOf(action) is [var key, ..] ? key.ToString() : null;
+
+    /// <summary>
+    /// What WinMerge compares with pane <paramref name="number"/>: the one file chosen on each side, or else the two open
+    /// folders.
+    /// </summary>
+    private (string Left, string Right, bool Files) ContentsPair(int number, string folder)
+    {
+        var group = _state.GroupId is { } id ? _coordinator.FindGroup(id) : null;
+        var other = group is not null && number <= group.MemberIds.Count ? _host.PaneFor(group.MemberIds[number - 1]) : null;
+        return Selected is [{ IsDirectory: false } mine] && other?.Selected is [{ IsDirectory: false } theirs]
+            ? (mine.FullPath, theirs.FullPath, true)
+            : (_state.Directory, folder, false);
+    }
 
     // The panes of a group together
 
@@ -1305,6 +1442,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         ReportStatus(Tr("Copied {0} path(s).", paths.Count));
     }
 
+    /// <summary>Shows which programs hold the one chosen item, without trying to rename it first.</summary>
+    private async Task ShowUsersAsync()
+    {
+        if (_window is null || Selected is not [var item] || InThisPc())
+            return;
+        await ItemUsersDialog.ShowAsync(_window, item.FullPath, _host.Files.WhoUsesAsync);
+    }
+
     private async Task CopyNamesAsync()
     {
         var entries = InShownOrder(Selected).Select(vm => vm.Entry).ToList();
@@ -1364,7 +1509,76 @@ public sealed partial class FolderPane : UserControl, IDisposable
             await TransferAsync(paths, target, cut, string.Empty);
     }
 
-    private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
+    /// <summary>
+    /// Saves the text or the picture on the clipboard as a new file here, after asking its name: text as it is in UTF-8,
+    /// a picture as PNG. Text wins when the clipboard has both, as a copy from a table does. Ctrl+V is not changed.
+    /// </summary>
+    private async Task PasteAsFileAsync()
+    {
+        if (_window is null || InThisPc())
+            return;
+
+        byte[] content;
+        string stem, extension, title;
+        using (var data = await TopLevel.GetTopLevel(this)!.Clipboard!.TryGetDataAsync())
+        {
+            if (data is not null && await data.TryGetTextAsync() is { Length: > 0 } text)
+            {
+                (content, stem, extension, title) = (new System.Text.UTF8Encoding(false).GetBytes(text), Tr("Pasted text"), ".txt", Tr("Save the text as a file"));
+            }
+            else if (data is not null && await data.TryGetBitmapAsync() is { } picture)
+            {
+                using (picture)
+                {
+                    using var png = new MemoryStream();
+                    picture.Save(png);
+                    content = png.ToArray();
+                }
+
+                (stem, extension, title) = (Tr("Pasted picture"), ".png", Tr("Save the picture as a file"));
+            }
+            else
+            {
+                ReportStatus(Tr("There is no text or picture on the clipboard."));
+                return;
+            }
+        }
+
+        var folder = _state.Directory;
+        var suggested = await Task.Run(() => FileActions.FreeName(folder, stem, extension));
+        var name = await Dialogs.AskTextAsync(_window, title, suggested, suggested.Length - extension.Length, Tr("Save"));
+        if (name is null)
+            return;
+
+        ErrorBar.IsVisible = false;
+        var report = await _host.Files.CreateFileAsync(folder, FileActions.FileName(name, extension, only: extension == ".png"), content);
+        await RefreshAsync();
+        Show(report);
+    }
+
+    /// <summary>Pastes into the one folder chosen in the list, which stays closed; the folder shown here is not the target.</summary>
+    private async Task PasteIntoAsync()
+    {
+        if (InThisPc())
+            return;
+        if (Selected is not [{ IsDirectory: true } folder])
+        {
+            ReportStatus(Tr("Choose one folder to paste into."));
+            return;
+        }
+
+        var (paths, cut) = await FileTransfer.PasteAsync(TopLevel.GetTopLevel(this)!);
+        if (paths.Count == 0)
+        {
+            ReportStatus(Tr("There are no files on the clipboard."));
+            return;
+        }
+
+        await TransferAsync(paths, folder.FullPath, cut, Tr(" into '{0}'", folder.Name));
+    }
+
+    /// <summary>Copies or moves, after asking about a whole drive; null when the user said no.</summary>
+    private async Task<FileReport?> TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
         // A drive taken from This PC by mistake would be copied whole; one that is meant to be still can be.
         if (paths.Where(PathResolver.IsDriveRoot).Select(p => Path.TrimEndingDirectorySeparator(p)).ToList() is { Count: > 0 } drives &&
@@ -1375,7 +1589,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
                  Tr(move ? "Move everything on {0} into '{1}'?" : "Copy everything on {0} into '{1}'?", string.Join(", ", drives), PathResolver.NameOf(target)),
                  Tr(move ? "Move" : "Copy"))))
         {
-            return;
+            return null;
         }
 
         ErrorBar.IsVisible = false;
@@ -1383,6 +1597,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (report.Error is null)
             await RefreshAsync();
         Show(report);
+        // Into the folder shown here: what arrived is chosen, under the name it got.
+        if (report.Arrived is { Count: > 0 } arrived && PathResolver.Comparer.Equals(Path.TrimEndingDirectorySeparator(target), Path.TrimEndingDirectorySeparator(_state.Directory)))
+            ShowArrived(arrived);
+        return report;
     }
 
     private nint Owner => _window?.Handle ?? IntPtr.Zero;
@@ -1449,6 +1667,30 @@ public sealed partial class FolderPane : UserControl, IDisposable
         Show(report);
     }
 
+    /// <summary>Asks a name, makes that folder beside the chosen items and moves them into it, as one step for Ctrl+Z.</summary>
+    private async Task PutIntoNewFolderAsync()
+    {
+        var paths = Selected.Select(vm => vm.FullPath).ToList();
+        if (paths.Count == 0 || _window is null || InThisPc())
+            return;
+        // Found items may be in several folders: said before a name is asked.
+        if (paths.Select(p => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(p))).Distinct(PathResolver.Comparer).Count() > 1)
+        {
+            ReportError(Tr("The chosen items are in different folders. A new folder can take only items of one folder."));
+            return;
+        }
+
+        var suggested = Tr("New folder");
+        var name = await Dialogs.AskTextAsync(_window, Tr("Put {0} into a new folder", UndoHistory.Items(paths.Count)), suggested, suggested.Length, Tr("Create"));
+        if (name is null)
+            return;
+
+        ErrorBar.IsVisible = false;
+        var report = await _host.Files.MoveIntoNewFolderAsync(paths, name, Owner);
+        await RefreshAsync();
+        Show(report);
+    }
+
     private async Task CreateFolderAsync()
     {
         var report = await _host.Files.CreateFolderAsync(_state.Directory);
@@ -1491,8 +1733,25 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         var target = _host.PaneFor(targetId);
         var directory = _coordinator.FindWindow(targetId)!.Directory;
-        await TransferAsync(paths, directory, move && !InThisPc(), Tr(" to {0} ({1})", number, PathResolver.NameOf(directory)));
-        target.ShowArrived(paths.Select(p => Path.Combine(directory, Path.GetFileName(Path.TrimEndingDirectorySeparator(p)))).ToList());
+        // What Windows reports it made, under the name it gave: nothing when it skipped or was stopped.
+        if (await TransferAsync(paths, directory, move && !InThisPc(), Tr(" to {0} ({1})", number, PathResolver.NameOf(directory))) is { Arrived: { Count: > 0 } arrived })
+            target.ShowArrived(arrived);
+    }
+
+    /// <summary>Chooses one file of this folder and shows it, once the list has it, as for a file given at the start.</summary>
+    internal async void ShowFile(string path)
+    {
+        try
+        {
+            await RefreshAsync();
+            // The path as it was typed may differ from the one on disk in capitals.
+            if (_visibleItems.FirstOrDefault(vm => PathResolver.Comparer.Equals(vm.FullPath, path)) is { } item)
+                Select(item.FullPath);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            // The folder is shown all the same.
+        }
     }
 
     /// <summary>Selects what was just sent here, once the list has it.</summary>

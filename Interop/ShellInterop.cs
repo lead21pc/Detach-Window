@@ -27,6 +27,23 @@ public static class ShellInterop
 
     private static readonly Guid IidShellItemImageFactory = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
 
+    private const uint CF_HDROP = 15;
+
+    /// <summary>Whether the clipboard holds files, asked without opening it, so a menu can be built at once.</summary>
+    public static bool ClipboardHasFiles() => IsClipboardFormatAvailable(CF_HDROP);
+
+    /// <summary>Whether the clipboard holds text or a picture, asked the same way.</summary>
+    public static bool ClipboardHasTextOrPicture() =>
+        IsClipboardFormatAvailable(13) || IsClipboardFormatAvailable(8) || IsClipboardFormatAvailable(17) || IsClipboardFormatAvailable(2) ||
+        IsClipboardFormatAvailable(RegisterClipboardFormatW("PNG"));
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterClipboardFormatW(string format);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsClipboardFormatAvailable(uint format);
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEOPSTRUCT
     {

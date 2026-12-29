@@ -11,5 +11,6 @@
     <Compile Include="..\..\Interop\StartupShortcutService.cs" Link="Interop\StartupShortcutService.cs" />
     <Compile Include="..\..\Interop\RecycleBin.cs" Link="Interop\RecycleBin.cs" />
     <Compile Include="..\..\Interop\ItemUsers.cs" Link="Interop\ItemUsers.cs" />
+    <Compile Include="..\..\Interop\WinMerge.cs" Link="Interop\WinMerge.cs" />
   </ItemGroup>
 </Project>

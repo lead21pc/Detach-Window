@@ -33,6 +33,20 @@ internal static partial class Input
         Thread.Sleep(150);
     });
 
+    /// <summary>Turns the mouse wheel there, towards the user (down) for a positive number of notches.</summary>
+    public static Task WheelAsync(PixelPoint at, int notches) => Task.Run(() =>
+    {
+        Move(at, false);
+        Thread.Sleep(120);
+        for (var i = 0; i < Math.Abs(notches); i++)
+        {
+            mouse_event(0x0800, 0, 0, notches > 0 ? -120 : 120, 0);
+            Thread.Sleep(60);
+        }
+
+        Thread.Sleep(150);
+    });
+
     public static Task HoverAsync(PixelPoint at) => Task.Run(() =>
     {
         Move(at, false);
@@ -128,6 +142,7 @@ internal static partial class Input
         Key.T => new("t", 0x54, 17),
         Key.C => new("c", 0x43, 8),
         Key.F => new("f", 0x46, 3),
+        Key.G => new("g", 0x47, 5),
         Key.D => new("d", 0x44, 2),
         Key.N => new("n", 0x4E, 45),
         Key.V => new("v", 0x56, 9),
@@ -257,6 +272,20 @@ internal static partial class Input
 
     [LibraryImport("user32.dll")]
     private static partial int GetSystemMetrics(int index);
+
+    /// <summary>Closes the first window of the class, as its close button does; false while there is none.</summary>
+    public static bool CloseWindowOfClass(string className)
+    {
+        var window = FindWindowW(className, null);
+        return window != IntPtr.Zero && PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial IntPtr FindWindowW(string? className, string? title);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     private const string Graphics = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
 

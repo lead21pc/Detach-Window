@@ -3,7 +3,9 @@ namespace FoldCall.Core;
 public enum PaneViewMode
 {
     Details,
-    Icons
+    Icons,
+    /// <summary>Small icons and names only, down one column and on to the next, as the List view of Explorer.</summary>
+    List
 }
 
 public enum SortField

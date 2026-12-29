@@ -61,18 +61,19 @@ public static class BatchRename
     }
 
     /// <summary>
-    /// The names by a pattern such as HD##: one number for each file in the order given, from 1. There are as many digits
-    /// as #, at least; a number that needs more gets them, as HD100. Null when the pattern cannot number.
+    /// The names by a pattern such as HD##: one number for each file in the order given, from <paramref name="start"/>.
+    /// There are as many digits as #, at least; a number that needs more gets them, as HD100. Null when the pattern cannot
+    /// number or the start is below 0.
     /// </summary>
-    public static IReadOnlyList<string>? Numbered(IReadOnlyList<string> names, string pattern)
+    public static IReadOnlyList<string>? Numbered(IReadOnlyList<string> names, string pattern, int start = 1)
     {
-        if (PatternProblem(pattern) is not null)
+        if (PatternProblem(pattern) is not null || start < 0)
             return null;
-        var start = pattern.IndexOf('#');
-        var digits = pattern.LastIndexOf('#') - start + 1;
-        var (before, after) = (pattern[..start], pattern[(start + digits)..]);
+        var first = pattern.IndexOf('#');
+        var digits = pattern.LastIndexOf('#') - first + 1;
+        var (before, after) = (pattern[..first], pattern[(first + digits)..]);
         return names
-            .Select((name, i) => before + (i + 1).ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0') + after + Split(name).Extension)
+            .Select((name, i) => before + ((long)start + i).ToString(CultureInfo.InvariantCulture).PadLeft(digits, '0') + after + Split(name).Extension)
             .ToList();
     }
 
