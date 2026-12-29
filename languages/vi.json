@@ -454,6 +454,9 @@
     "Paste into the chosen folder": "Dán vào thư mục đang chọn",
     "Paste into '{0}'": "Dán vào '{0}'",
     "Choose one folder to paste into.": "Hãy chọn đúng một thư mục để dán vào.",
-    "There are no files on the clipboard.": "Bộ nhớ tạm không có tệp nào."
+    "There are no files on the clipboard.": "Bộ nhớ tạm không có tệp nào.",
+    "Compare '{0}' with '{1}' of pane {2} in WinMerge": "So '{0}' với '{1}' của ô {2} bằng WinMerge",
+    "Compare the contents with pane {0} ({1}) in WinMerge": "So nội dung với ô {0} ({1}) bằng WinMerge",
+    "WinMerge did not start": "WinMerge không khởi động được"
   }
 }

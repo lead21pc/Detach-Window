@@ -1773,6 +1773,18 @@ internal static class Tests
         await Input.PressAsync(Key.D, Command | KeyModifiers.Shift);
         await WaitAsync(() => StatusOf(group).Contains("0 only here, 1 only there, 1 with another size or date", StringComparison.Ordinal), $"the changed file, not '{StatusOf(group)}'");
         Check(StatusOf(group).Contains("Not alike: 03.pdf.", StringComparison.Ordinal) && Selected(left).Count == 0, StatusOf(group));
+
+        // WinMerge is offered for the contents only where it is installed; FoldCall never compares contents itself.
+        await ClickRowAsync(left, "01.pdf");
+        await ClickRowAsync(right, "01.pdf");
+        await Input.RightClickAsync(await RowAsync(right, "01.pdf"));
+        await WaitAsync(() => MenuOf(group).Any(m => m.StartsWith("Compare with pane 1", StringComparison.Ordinal)), $"the menu of a pane in a group, not {string.Join(", ", MenuOf(group))}");
+        var offered = MenuOf(group).Where(m => m.Contains("WinMerge", StringComparison.Ordinal)).ToList();
+        if (WinMerge.Find() is null)
+            Check(offered.Count == 0, $"WinMerge is offered although it is not installed: {string.Join(", ", offered)}");
+        else
+            Check(offered is ["Compare '01.pdf' with '01.pdf' of pane 1 in WinMerge"], $"WinMerge is offered as {string.Join(", ", offered)}");
+        await Input.PressAsync(Key.Escape);
     }
 
     private static async Task ZoomPane(Session app)

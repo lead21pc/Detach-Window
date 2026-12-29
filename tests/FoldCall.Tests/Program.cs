@@ -39,6 +39,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A copy or move tells what arrived whole or in part, what was skipped, stopped or failed, and the name it got", TestTransferReportAsync),
     ("Chosen items go into a new folder in one step, which Ctrl+Z takes back without losing what came into the folder", TestMoveIntoNewFolderAsync),
     ("A file given at the start opens the folder it is in, to be chosen there; a folder opens as it is", Sync(TestStartupPlace)),
+    ("WinMerge is found only where it really is, and gets the two paths, with all below them for folders", Sync(TestWinMerge)),
     ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
@@ -3091,6 +3092,25 @@ static void TestStartupPlace()
         AssertEqual((PathResolver.ThisPc, (string?)null), StartupArgs.Place(PathResolver.ThisPc), "This PC opens as it is");
         var parsed = StartupArgs.Parse(["--tray", $"\"{file}\""]);
         AssertEqual(file, parsed.TargetDirectory, "A file given with quotes, as Everything passes it, reaches the place as it is");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void TestWinMerge()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-winmerge-").FullName;
+    try
+    {
+        var program = Path.Combine(root, "WinMerge", "WinMergeU.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "");
+        AssertEqual(null, WinMerge.Locate([null, "", "WinMergeU.exe", Path.Combine(root, "gone", "WinMergeU.exe")]), "Not there, not registered or not a full path: none");
+        AssertEqual(program, WinMerge.Locate([null, $"\"{program}\"", Path.Combine(root, "other.exe")]), "A registered path in quotes is found");
+        AssertEqual("/u|/r|C:\\a b|D:\\c", string.Join("|", WinMerge.Arguments("C:\\a b", "D:\\c", folders: true)), "Folders, with what is below them");
+        AssertEqual("/u|C:\\a.txt|D:\\a.txt", string.Join("|", WinMerge.Arguments("C:\\a.txt", "D:\\a.txt", folders: false)), "Two files");
     }
     finally
     {

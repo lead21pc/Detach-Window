@@ -1179,6 +1179,22 @@ public sealed partial class FolderPane : UserControl, IDisposable
             var compareKey = others.Count == 1 ? KeyText(KeyTable.Compare) : null;
             foreach (var (number, folder) in others)
                 Add(Tr("Compare with pane {0} ({1})", number, PathResolver.NameOf(folder)), compareKey, Now(() => CompareWith(number)));
+            // What is inside, by a program made for it, only where the user has it.
+            if (OperatingSystem.IsWindows() && !InThisPc() && others.Count > 0 && WinMerge.Find() is { } winMerge)
+            {
+                foreach (var (number, folder) in others.Where(o => !PathResolver.IsThisPc(o.Folder)))
+                {
+                    var (left, right, files) = ContentsPair(number, folder);
+                    var text = files
+                        ? Tr("Compare '{0}' with '{1}' of pane {2} in WinMerge", PathResolver.NameOf(left), PathResolver.NameOf(right), number)
+                        : Tr("Compare the contents with pane {0} ({1}) in WinMerge", number, PathResolver.NameOf(folder));
+                    Add(text, null, Now(() =>
+                    {
+                        if (WinMerge.Start(winMerge, left, right, folders: !files) is { } problem)
+                            ReportError(problem, Tr("WinMerge did not start"));
+                    }));
+                }
+            }
             Add(_zoomed ? Tr("Show all panes") : Tr("Fill the window with this pane"), KeyText(KeyTable.Zoom), Now(ToggleZoom));
             if (_host.PartnerSlot(WindowId) is { } partner)
             {
@@ -1220,6 +1236,19 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     /// <summary>The first key the user has for this, as the menu shows it.</summary>
     private string? KeyText(string action) => _host.Keys.KeysOf(action) is [var key, ..] ? key.ToString() : null;
+
+    /// <summary>
+    /// What WinMerge compares with pane <paramref name="number"/>: the one file chosen on each side, or else the two open
+    /// folders.
+    /// </summary>
+    private (string Left, string Right, bool Files) ContentsPair(int number, string folder)
+    {
+        var group = _state.GroupId is { } id ? _coordinator.FindGroup(id) : null;
+        var other = group is not null && number <= group.MemberIds.Count ? _host.PaneFor(group.MemberIds[number - 1]) : null;
+        return Selected is [{ IsDirectory: false } mine] && other?.Selected is [{ IsDirectory: false } theirs]
+            ? (mine.FullPath, theirs.FullPath, true)
+            : (_state.Directory, folder, false);
+    }
 
     // The panes of a group together
 
