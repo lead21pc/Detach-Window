@@ -41,7 +41,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly Button _backButton = Icons.Button("BackButton", Tr("Back"), Icons.Back);
     private readonly Button _forwardButton = Icons.Button("ForwardButton", Tr("Forward"), Icons.Forward);
     private readonly Button _upButton = Icons.Button("UpButton", Tr("Up"), Icons.Up);
-    private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details and icons"), Icons.Details);
+    private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details, icons and list"), Icons.Details);
     private readonly Button _detachButton = Icons.Button("DetachPaneButton", Tr("Detach: this folder returns to its place"), Icons.Detach);
     private readonly Button _closeButton = Icons.Button("ClosePaneButton", Tr("Close this folder"), Icons.Close);
     private readonly Button _subfoldersButton = Icons.Button("SubfoldersButton", Tr("Search subfolders too"), Icons.Subfolders);
@@ -78,8 +78,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _history = new PaneHistory(_state.Directory);
 
         BuildTools();
-        foreach (var list in new[] { DetailsListView, IconsListView })
+        foreach (var list in new[] { DetailsListView, IconsListView, ListListView })
             SetUpList(list);
+        // The list scrolls sideways only, so the wheel turns it that way, as in Explorer.
+        ListListView.AddHandler(PointerWheelChangedEvent, OnListWheel, RoutingStrategies.Tunnel);
         foreach (var header in ((DockPanel)DetailsHeader.Child!).Children.OfType<Button>())
             header.Click += (_, _) => SortBy((SortField)header.Tag!);
 
@@ -131,7 +133,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     public IReadOnlyList<FileEntryViewModel> VisibleItems => _visibleItems;
 
-    private ListBox ActiveList => _state.ViewMode == PaneViewMode.Icons ? IconsListView : DetailsListView;
+    private ListBox ActiveList => _state.ViewMode switch
+    {
+        PaneViewMode.Icons => IconsListView,
+        PaneViewMode.List => ListListView,
+        _ => DetailsListView,
+    };
 
     private List<FileEntryViewModel> Selected => ActiveList.SelectedItems!.OfType<FileEntryViewModel>().ToList();
 
@@ -773,19 +780,44 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     // View
 
+    private void OnListWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (e.Delta.Y == 0 || ListListView.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is not { } scroller)
+            return;
+        // A column for each notch.
+        var column = ListListView.ItemsPanelRoot is VirtualizingWrapPanel panel ? panel.TileSize.Width : 240;
+        scroller.Offset = new Vector(Math.Clamp(scroller.Offset.X - e.Delta.Y * column, 0, Math.Max(0, scroller.Extent.Width - scroller.Viewport.Width)), scroller.Offset.Y);
+        e.Handled = true;
+    }
+
     private void ApplyViewMode()
     {
-        var details = _state.ViewMode == PaneViewMode.Details;
-        DetailsHeader.IsVisible = DetailsListView.IsVisible = details;
-        IconsListView.IsVisible = !details;
-        ((Avalonia.Controls.Shapes.Path)_viewButton.Content!).Data = details ? Icons.Tiles : Icons.Details;
+        var mode = _state.ViewMode;
+        DetailsHeader.IsVisible = DetailsListView.IsVisible = mode == PaneViewMode.Details;
+        IconsListView.IsVisible = mode == PaneViewMode.Icons;
+        ListListView.IsVisible = mode == PaneViewMode.List;
+        // The button shows what a click brings.
+        ((Avalonia.Controls.Shapes.Path)_viewButton.Content!).Data = NextView(mode) switch
+        {
+            PaneViewMode.Icons => Icons.Tiles,
+            PaneViewMode.List => Icons.List,
+            _ => Icons.Details,
+        };
     }
+
+    /// <summary>Details, then icons, then list, and again details.</summary>
+    private static PaneViewMode NextView(PaneViewMode mode) => mode switch
+    {
+        PaneViewMode.Details => PaneViewMode.Icons,
+        PaneViewMode.Icons => PaneViewMode.List,
+        _ => PaneViewMode.Details,
+    };
 
     private void ToggleView()
     {
         var selected = Selected;
         ActiveList.SelectedItems!.Clear();
-        _state.ViewMode = _state.ViewMode == PaneViewMode.Details ? PaneViewMode.Icons : PaneViewMode.Details;
+        _state.ViewMode = NextView(_state.ViewMode);
         ApplyViewMode();
         foreach (var vm in selected)
             ActiveList.SelectedItems!.Add(vm);

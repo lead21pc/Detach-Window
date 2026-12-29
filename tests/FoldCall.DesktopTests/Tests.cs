@@ -52,7 +52,7 @@ internal static class Tests
         ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
-        ("The tile view creates only the tiles on screen", TilesAreVirtual),
+        ("The tile view and the list view create only what is on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
         ("A preset copes with deleted folders and with folders bound elsewhere", PresetAfterChanges),
@@ -843,7 +843,37 @@ internal static class Tests
         Check(list.GetRealizedContainers().Count() < 60, "Scrolling left tiles behind.");
         File.Delete(Path.Combine(dir, "3999.txt"));
         await WaitAsync(() => window.Pane.VisibleItems.Count == 3999, "the list to follow a deletion");
+
+        // The list: down a column and on to the next, sideways, and also only what is on screen.
         await ClickAsync(window.Pane, "ViewToggleButton");
+        await SettleAsync();
+        await app.ScreenshotAsync("list");
+        list = List(window.Pane);
+        Check(list.Name == "ListListView", $"The second click showed {list.Name}.");
+        var rows = list.GetRealizedContainers().Count();
+        Check(rows is > 5 and < 400, $"{rows} lines were created.");
+        await ClickRowAsync(window.Pane, "0000.txt");
+        await Input.PressAsync(Key.Down);
+        Check(Selected(window.Pane) is ["0001.txt"], $"Down selected {string.Join(", ", Selected(window.Pane))}.");
+        await Input.PressAsync(Key.Right);
+        var beside = Selected(window.Pane).Single();
+        Check(string.CompareOrdinal(beside, "0002.txt") > 0, $"Right selected {beside}.");
+        var first = list.ContainerFromItem(window.Pane.VisibleItems[0])!;
+        var second = list.ContainerFromItem(window.Pane.VisibleItems[1])!;
+        Check(second.Bounds.Y > first.Bounds.Y && Math.Abs(second.Bounds.X - first.Bounds.X) < 1, "The second file is not below the first.");
+        var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+        var before = scroller.Offset.X;
+        await Input.WheelAsync(CenterOf(list), 3);
+        await SettleAsync();
+        Check(scroller.Offset.X > before, $"The wheel did not scroll the list sideways ({before} -> {scroller.Offset.X}).");
+        await Input.PressAsync(Key.End);
+        await WaitAsync(() => Selected(window.Pane) is ["3998.txt"], "the last file");
+        await SettleAsync();
+        Check(list.ContainerFromItem(window.Pane.VisibleItems[^1]) is { } end && end.PointToScreen(new Point(end.Bounds.Width, 0)).X <= window.PointToScreen(new Point(window.ClientSize.Width, 0)).X + 1, "The last file is not on screen.");
+        Check(list.GetRealizedContainers().Count() < 400, "Scrolling left lines behind.");
+
+        await ClickAsync(window.Pane, "ViewToggleButton");
+        Check(List(window.Pane).Name == "DetailsListView", "The third click did not go back to the details.");
     }
 
     private static async Task DragSplitter(Session app)

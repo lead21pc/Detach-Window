@@ -33,6 +33,20 @@ internal static partial class Input
         Thread.Sleep(150);
     });
 
+    /// <summary>Turns the mouse wheel there, towards the user (down) for a positive number of notches.</summary>
+    public static Task WheelAsync(PixelPoint at, int notches) => Task.Run(() =>
+    {
+        Move(at, false);
+        Thread.Sleep(120);
+        for (var i = 0; i < Math.Abs(notches); i++)
+        {
+            mouse_event(0x0800, 0, 0, notches > 0 ? -120 : 120, 0);
+            Thread.Sleep(60);
+        }
+
+        Thread.Sleep(150);
+    });
+
     public static Task HoverAsync(PixelPoint at) => Task.Run(() =>
     {
         Move(at, false);

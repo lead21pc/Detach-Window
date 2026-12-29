@@ -53,7 +53,7 @@ internal sealed class Session(WindowHost host, string root, string? screenshots)
     public static List<string> Names(FolderPane pane) => pane.VisibleItems.Select(i => i.Name).ToList();
 
     public static ListBox List(FolderPane pane) =>
-        pane.Find<ListBox>("DetailsListView") is { IsVisible: true } details ? details : pane.Find<ListBox>("IconsListView")!;
+        new[] { "DetailsListView", "IconsListView", "ListListView" }.Select(pane.Find<ListBox>).FirstOrDefault(l => l is { IsVisible: true }) ?? pane.Find<ListBox>("DetailsListView")!;
 
     public static List<string> Selected(FolderPane pane) => List(pane).SelectedItems!.OfType<FileEntryViewModel>().Select(i => i.Name).ToList();
 
