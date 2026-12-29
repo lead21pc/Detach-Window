@@ -23,6 +23,8 @@ public static class Icons
     /// <summary>Two columns of short lines, as the List view of Explorer.</summary>
     public static readonly Geometry List = Geometry.Parse("M5,7 H10 M5,12 H10 M5,17 H10 M14,7 H19 M14,12 H19 M14,17 H19");
     public static readonly Geometry Tiles = Geometry.Parse("M6,6 H10.5 V10.5 H6 Z M13.5,6 H18 V10.5 H13.5 Z M6,13.5 H10.5 V18 H6 Z M13.5,13.5 H18 V18 H13.5 Z");
+    /// <summary>A stem with branches, for the panel that goes to another folder.</summary>
+    public static readonly Geometry Jump = Geometry.Parse("M7,5 V19 M7,9 H13 M7,15 H13 M16,9 H18 M16,15 H18");
     public static readonly Geometry Subfolders = Geometry.Parse("M4,5 V17 H8 M4,10 H8 M14.5,8 A4,4 0 1 0 14.51,8 M17.4,14.4 L20.5,17.5");
     public static readonly Geometry Delete = Geometry.Parse("M6,8 H18 M10,8 V6 H14 V8 M8,8 L8.6,18 H15.4 L16,8");
 

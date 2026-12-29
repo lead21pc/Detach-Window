@@ -9,7 +9,7 @@ FoldCall is a single-user, local desktop utility for managing independent app-ow
 It is not:
 - a SaaS product
 - a multi-user product
-- a shell replacement or a competitor to established file managers (no tabs, tree, deep search, preview, sync)
+- a shell replacement or a competitor to established file managers (no tabs, permanent folder tree, search index, preview, sync; a temporary tree opened on demand to go somewhere is allowed, see the panel for going to another folder)
 - a shell extension framework or plugin ecosystem (Windows' own right-click menu is shown as it is, never extended)
 - a cloud sync tool
 
@@ -103,6 +103,7 @@ C#, Avalonia 12, `.NET 10 LTS`. The app is made for Windows; it also builds and 
 - Two panes of a group may go together (`Core/PaneLink.cs`, `WindowHost.Link`). The folders open when they were linked are the anchors and never move: when the user takes one pane to `anchor\way`, the other goes to `its anchor\way` if that folder is there, else it stays and the missing path is told in the status, never as an error. Back and Forward go along by where the leading pane arrived, not by the other pane's history. Only what the user did leads (`NavigateAsync(byUser)`), so the panes never send each other back and forth. A link is never saved and ends when the panes are no longer in one group.
 - A pane may fill its group window for a while (`GroupWindow.Zoom`). Only the view changes: the shape, the sizes and the other panes stay, and any change of the group shows all panes again. It is never saved.
 - The status adds up the size of the chosen files (`FileOperationService.DescribeSelection`) from what the list already knows; chosen folders are named apart and never gone through.
+- The panel for going to another folder (`desktop/UI/JumpPanel.cs`, `Core/FolderTree.cs`, `KeyTable.Jump`, Ctrl+G and the button beside Up) is a popup over the list of the pane that opened it, tied to that pane, never a permanent tree or a part of the layout: it changes no shape, place or `DetachedBounds` and nothing of it is saved. *Go to an open pane* only brings that pane's window forward with the keyboard in it (`WindowHost.GoToPane`), never navigating the pane that opened the panel. *Visited in this pane* is that pane's own history, each folder once. *Browse other folders...* alone shows the tree, from the folder above the current one; a branch is read off the UI thread only when it is opened, a branch that cannot be read says why with *Try again*. Only choosing a folder's name navigates, by `NavigateAsync(byUser)` as the address bar does, so a linked pane follows by its anchors; the panel closes once the pane is there, or with Escape or a click outside.
 - `PathResolver.ThisPc` lists the drives. It is above every drive on Windows, and nothing can be pasted or dropped there.
 
 ## Generated files

@@ -41,6 +41,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly Button _backButton = Icons.Button("BackButton", Tr("Back"), Icons.Back);
     private readonly Button _forwardButton = Icons.Button("ForwardButton", Tr("Forward"), Icons.Forward);
     private readonly Button _upButton = Icons.Button("UpButton", Tr("Up"), Icons.Up);
+    private readonly Button _jumpButton = Icons.Button("JumpButton", Tr("Go to another folder"), Icons.Jump);
+    private JumpPanel? _jump;
     private readonly Button _viewButton = Icons.Button("ViewToggleButton", Tr("Switch between details, icons and list"), Icons.Details);
     private readonly Button _detachButton = Icons.Button("DetachPaneButton", Tr("Detach: this folder returns to its place"), Icons.Detach);
     private readonly Button _closeButton = Icons.Button("ClosePaneButton", Tr("Close this folder"), Icons.Close);
@@ -152,7 +154,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _viewButton.Click += (_, _) => ToggleView();
         _detachButton.Click += (_, _) => _host.DetachMember(WindowId);
         _closeButton.Click += (_, _) => _host.ClosePane(WindowId);
-        NavTools.Children.AddRange([_backButton, _forwardButton, _upButton]);
+        _jumpButton.Click += (_, _) => ToggleJump();
+        NavTools.Children.AddRange([_backButton, _forwardButton, _upButton, _jumpButton]);
         PaneTools.Children.AddRange([_viewButton, _detachButton, _closeButton]);
         _subfoldersButton.Click += (_, _) => ToggleSubfolders();
         SubfoldersSlot.Children.Add(_subfoldersButton);
@@ -272,6 +275,59 @@ public sealed partial class FolderPane : UserControl, IDisposable
         }
 
         menu.ShowAt(back ? _backButton : _forwardButton);
+    }
+
+    /// <summary>
+    /// Opens the panel for going to another folder over this pane's list, or closes it. It belongs to this pane: going to
+    /// an open pane only brings that one forward, and only a folder chosen by name takes this pane anywhere.
+    /// </summary>
+    private void ToggleJump()
+    {
+        if (_jump is { IsOpen: true })
+        {
+            _jump.IsOpen = false;
+            return;
+        }
+
+        var host = (Panel)DetailsListView.Parent!;
+        var panel = new JumpPanel(
+            _state.Directory,
+            _coordinator.ShowHiddenFiles,
+            _host.OpenPanes(WindowId).Select(p => new JumpPanel.OpenPane(p.Id, p.Directory)).ToList(),
+            FolderTree.Visited(_history.Behind, _history.Ahead, _state.Directory),
+            _host.GoToPane,
+            async folder =>
+            {
+                await NavigateAsync(folder, HistoryStep.New);
+                return WorkspaceCoordinator.PathsEqual(_state.Directory, folder);
+            })
+        {
+            // Over the top left of this pane's own list.
+            PlacementTarget = host,
+            Placement = Avalonia.Controls.PlacementMode.AnchorAndGravity,
+            PlacementAnchor = Avalonia.Controls.Primitives.PopupPositioning.PopupAnchor.TopLeft,
+            PlacementGravity = Avalonia.Controls.Primitives.PopupPositioning.PopupGravity.BottomRight,
+            HorizontalOffset = 6,
+            VerticalOffset = 6,
+        };
+        panel.Closed += (_, _) =>
+        {
+            host.Children.Remove(panel);
+            if (_jump == panel)
+                _jump = null;
+            if (!_disposed && _window?.IsActive == true)
+                FocusList();
+        };
+        host.Children.Add(panel);
+        _jump = panel;
+        panel.IsOpen = true;
+    }
+
+    /// <summary>Puts the keyboard in the list, on the chosen row if there is one.</summary>
+    internal void FocusList()
+    {
+        var list = ActiveList;
+        (Selected is [var first, ..] && list.ContainerFromItem(first) is { } row ? row : (Control)list).Focus();
     }
 
     /// <summary>One level up, with the folder just left chosen and in view, as in Explorer.</summary>
@@ -952,6 +1008,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             KeyTable.Back => Now(GoBack),
             KeyTable.Forward => Now(GoForward),
             KeyTable.Up => Now(GoUp),
+            KeyTable.Jump => Now(ToggleJump),
             KeyTable.Compare => Now(Compare),
             KeyTable.Zoom => Now(ToggleZoom),
             KeyTable.Link => Now(ToggleLink),

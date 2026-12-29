@@ -52,6 +52,7 @@ internal static class Tests
         ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("Files of one name sent to a pane where the name is taken are chosen under the names Windows gave them", SendRenamedToPane),
+        ("The panel to go elsewhere brings an open pane forward, opens branches without moving, and takes the pane only where a name is chosen", JumpPanel),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view and the list view create only what is on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
@@ -859,6 +860,82 @@ internal static class Tests
         await WaitAsync(() => Selected(right).Order(StringComparer.Ordinal).SequenceEqual(made), $"the copies {string.Join(", ", made)} to be chosen");
         Check(!Selected(right).Contains("same.txt"), "The file that was there was chosen as if it had just come.");
         Check(File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "The file that was there was changed.");
+    }
+
+    private static async Task JumpPanel(Session app)
+    {
+        // Three panes, the first two going together; the third has a file chosen.
+        var root = Tree(app, "jump", "Hoa don/2026/a.txt", "Ban giao/x.txt", "Ban giao/y.txt", "Khach/2026/b.txt", "Khach/Khac/c.txt");
+        var (bills, handed, clients) = (Path.Combine(root, "Hoa don"), Path.Combine(root, "Ban giao"), Path.Combine(root, "Khach"));
+        var group = await app.GatherAsync(PaneLayout.Columns(3), bills, clients, handed);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (first, second, third) = (panes.Single(p => DirectoryOf(p) == bills), panes.Single(p => DirectoryOf(p) == clients), panes.Single(p => DirectoryOf(p) == handed));
+        Check(app.Host.Link(first.WindowId, second.WindowId), "The first two panes could not go together.");
+        await group.ActivateAsync();
+        await ClickRowAsync(third, "y.txt");
+        string Where() => $"{DirectoryOf(first)} | {DirectoryOf(second)} | {DirectoryOf(third)}";
+        var places = Where();
+
+        Popup Panel() => first.GetVisualDescendants().OfType<Popup>().FirstOrDefault(p => p.Name == "JumpPanel" && p.IsOpen) ?? throw new TestFailure("The panel is not open.");
+        async Task OpenPanel()
+        {
+            await ClickRowAsync(first, "2026");
+            await Input.PressAsync(Key.G, Command);
+            await WaitAsync(() => first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "the panel");
+            await SettleAsync();
+        }
+
+        Control Line(string text) => Panel().Child!.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Text == text && t.IsEffectivelyVisible)
+            ?? throw new TestFailure($"There is no line '{text}' in the panel: {string.Join(", ", Panel().Child!.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text))}");
+        ListBox TreeList() => Panel().Child!.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "JumpTree");
+        Control TreeLine(string text) => TreeList().GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Text == text && t.IsEffectivelyVisible)
+            ?? throw new TestFailure($"There is no folder '{text}' in the tree: {string.Join(", ", TreeList().GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text))}");
+        bool InTree(string text) => TreeList().GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
+
+        // An open pane: that pane comes forward with the keyboard in it, and nothing moves.
+        await OpenPanel();
+        Line("Go to an open pane");
+        await Input.ClickAsync(CenterOf(Line("Ban giao")));
+        await WaitAsync(() => third.IsKeyboardFocusWithin, "the keyboard in the third pane");
+        Check(Selected(third) is ["y.txt"], $"The chosen file in the third pane is {string.Join(", ", Selected(third))}.");
+        Check(Where() == places, $"Something moved: {Where()}");
+        Check(!first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "The panel stayed open.");
+
+        // The tree only on request; opening a branch only looks.
+        await OpenPanel();
+        Check(!Panel().Child!.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "JumpTree").IsVisible, "The tree shows before it was asked for.");
+        await Input.ClickAsync(CenterOf(Line("Browse other folders...")));
+        await WaitAsync(() => InTree("Khach"), "the folders beside, in the tree");
+        Button Expander(string name) => TreeLine(name).GetVisualAncestors().OfType<DockPanel>().First().Children.OfType<Button>().Single(b => b.Name == "ExpandButton");
+        await Input.ClickAsync(CenterOf(Expander("Khach")));
+        await WaitAsync(() => InTree("Khac"), "the branch to open");
+        Check(Where() == places, $"Opening a branch moved a pane: {Where()}");
+        await Input.ClickAsync(CenterOf(Expander("Khach")));
+        await WaitAsync(() => !InTree("Khac"), "the branch to close");
+        await Input.ClickAsync(CenterOf(Expander("Hoa don")));
+        await WaitAsync(() => InTree("2026"), "the branch of Hoa don");
+        await app.ScreenshotAsync("jump");
+        Check(Where() == places, $"Opening a branch moved a pane: {Where()}");
+
+        // A name: this pane goes there and the pane going with it follows; the panel closes.
+        await Input.ClickAsync(CenterOf(TreeLine("2026")));
+        await WaitAsync(() => DirectoryOf(first) == Path.Combine(bills, "2026"), $"the first pane in its 2026, not {Where()}");
+        await WaitAsync(() => DirectoryOf(second) == Path.Combine(clients, "2026"), $"the linked pane in its 2026, not {Where()}");
+        Check(DirectoryOf(third) == handed, $"The third pane moved: {Where()}");
+        await WaitAsync(() => !first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "the panel to close after arriving");
+
+        // Visited in this pane, and Escape leaves everything as it is.
+        await ClickRowAsync(first, "a.txt");
+        await Input.PressAsync(Key.G, Command);
+        await WaitAsync(() => first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "the panel");
+        await SettleAsync();
+        Line("Visited in this pane");
+        Line("Hoa don");
+        places = Where();
+        await Input.PressAsync(Key.Escape);
+        await WaitAsync(() => !first.GetVisualDescendants().OfType<Popup>().Any(p => p.Name == "JumpPanel" && p.IsOpen), "Escape to close the panel");
+        Check(Where() == places, $"Escape moved a pane: {Where()}");
     }
 
     private static async Task ReopenClosed(Session app)

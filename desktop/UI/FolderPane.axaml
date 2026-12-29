@@ -7,7 +7,7 @@
     <Style Selector="ui|FolderPane.narrow :is(Control).wide">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
-    <Style Selector="ui|FolderPane.sliver Button#ForwardButton, ui|FolderPane.sliver Button#UpButton, ui|FolderPane.sliver Button#ViewToggleButton">
+    <Style Selector="ui|FolderPane.sliver Button#ForwardButton, ui|FolderPane.sliver Button#UpButton, ui|FolderPane.sliver Button#JumpButton, ui|FolderPane.sliver Button#ViewToggleButton">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
     <Style Selector="ui|FolderPane.tiny :is(Control).medium">

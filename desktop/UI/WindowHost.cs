@@ -645,6 +645,31 @@ public sealed class WindowHost
         return true;
     }
 
+    /// <summary>The panes in open windows other than this one, in the order of the workspace, with their folders.</summary>
+    public IReadOnlyList<FolderWindowState> OpenPanes(Guid except) =>
+        _coordinator.Windows.Where(w => w.Id != except && _windows.ContainsKey(w.GroupId ?? w.Id) && _panes.ContainsKey(w.Id)).ToList();
+
+    /// <summary>
+    /// Brings the window that holds this pane forward and puts the keyboard in the pane. Nothing moves and nothing navigates:
+    /// a group that shows one pane filled shows all of them again, as any change of the group does.
+    /// </summary>
+    public void GoToPane(Guid windowId)
+    {
+        if (_coordinator.FindWindow(windowId) is not { } state || !_panes.TryGetValue(windowId, out var pane) ||
+            !_windows.TryGetValue(state.GroupId ?? state.Id, out var window))
+            return;
+        if (window is GroupWindow { Zoomed: { } zoomed } group && zoomed != windowId)
+            group.Zoom(zoomed);
+        if (window.WindowState == Avalonia.Controls.WindowState.Minimized)
+            window.WindowState = Avalonia.Controls.WindowState.Normal;
+        if (OperatingSystem.IsWindows() && !VirtualDesktops.IsOnCurrent(window.Handle))
+            BringToUsersDesktop(window);
+        window.Activate();
+        if (OperatingSystem.IsWindows())
+            ShellInterop.BringWindowToFront(window.Handle);
+        Avalonia.Threading.Dispatcher.UIThread.Post(pane.FocusList, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     public FolderPane PaneFor(Guid windowId)
     {
         if (!_panes.TryGetValue(windowId, out var pane))

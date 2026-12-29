@@ -420,6 +420,15 @@
     "Looking...": "Đang tìm...",
     "No program was found in this check.": "Không tìm thấy chương trình nào trong lần kiểm tra này.",
     "Programs of another user, or running as administrator, cannot be seen. FoldCall only looks; closing them is up to you.": "Không thấy được chương trình của người dùng khác hoặc đang chạy bằng quyền quản trị. FoldCall chỉ xem; việc đóng chúng là của bạn.",
-    "and {0} more": "và {0} mục nữa"
+    "and {0} more": "và {0} mục nữa",
+    "Go to another folder": "Đi tới thư mục khác",
+    "Go to an open pane": "Chuyển tới ô đang mở",
+    "Visited in this pane": "Đã ghé trong ô này",
+    "Browse other folders...": "Duyệt thư mục khác…",
+    "Up to {0}": "Lên {0}",
+    "Open this branch": "Mở nhánh này",
+    "Close this branch": "Đóng nhánh này",
+    "Try again": "Thử lại",
+    "This folder cannot be read.": "Không đọc được thư mục này."
   }
 }

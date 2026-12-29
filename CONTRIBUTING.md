@@ -10,7 +10,7 @@ FoldCall is a small, local, single-user utility for Windows: folder windows of i
 
 It is not a file manager to live in, and it will not grow into one. Please do not propose, or send code for:
 
-- tabs, a folder tree, a preview pane, or a search index of the whole computer;
+- tabs, a folder tree that stays beside the list, a preview pane, or a search index of the whole computer;
 - reaching into Explorer or other programs, or controlling their windows;
 - shell extensions, plugins, cloud sync, accounts or telemetry;
 - changes to the Windows Registry.

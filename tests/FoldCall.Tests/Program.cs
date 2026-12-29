@@ -91,7 +91,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders)),
     ("Copied names are one line each, in the order given, with the way below the open folder for found items", Sync(TestCopiedNames)),
     ("The collection copies its files in one step, keeps what did not arrive with why, and copies only that again", TestFileCollectionAsync),
-    ("Names with numbers are in the order of the numbers, the same at every reading", Sync(TestNameOrder))
+    ("Names with numbers are in the order of the numbers, the same at every reading", Sync(TestNameOrder)),
+    ("The panel to go elsewhere lists visited folders once, and the folders of a branch only when asked", Sync(TestFolderTree))
 };
 
 var passed = 0;
@@ -2883,6 +2884,39 @@ static Task TestBatchRenameNamesUsersAsync() => WithBatch(async (root, shell, fi
     AssertEqual("a.txt=a,b.txt=b,e.txt=d", Contents(root), "The pair stays as it was, d is renamed");
     AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
 });
+
+static void TestFolderTree()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-tree-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("Ho so", "Khach 10"), P("Ho so", "Khach 2"), P("Ho so", "Khach A"), P("Ho so", ".an") })
+            Directory.CreateDirectory(dir);
+        File.WriteAllText(P("Ho so", "not a folder.txt"), "");
+        new DirectoryInfo(P("Ho so", ".an")).Attributes |= FileAttributes.Hidden;
+
+        // Visited: the nearest behind first, then ahead, each once, without where the pane is now.
+        var visited = FolderTree.Visited([P("Ho so"), P("Ho so", "Khach A"), P("Ho so")], [P("Ho so", "Khach 2"), P("Ho so", "Khach A")], P("Ho so", "Khach A"));
+        AssertEqual($"{P("Ho so")}|{P("Ho so", "Khach 2")}", string.Join("|", visited), "Each folder once, nearest first, not the one it is in");
+        AssertEqual(FolderTree.VisitedShown, FolderTree.Visited(Enumerable.Range(0, 40).Select(i => P($"f{i}")), [], root).Count, "Only so many are listed");
+
+        AssertEqual(P("Ho so"), FolderTree.RootFor(P("Ho so", "Khach A")), "The tree starts above, so the folders beside show at once");
+        var (folders, error) = FolderTree.Subfolders(P("Ho so"), showHidden: false);
+        AssertEqual(null, error, "A folder that is there is read");
+        AssertEqual("Khach 2|Khach 10|Khach A", string.Join("|", folders.Select(PathResolver.NameOf)), "Folders only, by the order of names, hidden ones left out");
+        AssertTrue(FolderTree.Subfolders(P("Ho so"), showHidden: true).Folders.Any(f => PathResolver.NameOf(f) == ".an"), "Hidden ones when they are shown");
+        var missing = FolderTree.Subfolders(P("gone"), showHidden: false);
+        AssertTrue(missing.Folders.Count == 0 && missing.Error is { Length: > 0 }, "A folder that cannot be read says why: " + missing.Error);
+        if (OperatingSystem.IsWindows())
+            AssertTrue(FolderTree.Subfolders(PathResolver.ThisPc, showHidden: false).Folders.Count > 0, "This PC lists its drives");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
 
 static void TestNameOrder()
 {
