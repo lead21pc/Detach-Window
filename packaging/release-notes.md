@@ -1,16 +1,17 @@
-**FoldCall v0.8.1.** Fixes for the Save dialog of other programs, your saved settings, renaming one item and the Vietnamese texts.
+**FoldCall v0.9.0.** Back and Forward that keep up with you, a list of where you have been, and names to paste.
+
+## New
+
+- **The list of Back and Forward.** Right click on Back or Forward: the folders that way are listed, the nearest first, and a click goes straight to one. Two folders of the same name show their whole path.
+- **Copy Name.** In the right-click menu, under *Copy Path*: the names of the chosen items, one a line, in the order the list shows them, ready to paste into a mail or a table. For items found in the subfolders it is *Copy Relative Path*, such as `Client A\Invoice.pdf`, so two files of one name stay apart.
 
 ## Fixed
 
-- **A Save dialog sent to a folder that is gone.** The key of a preset, or its button on the strip under the dialog, made the Save As dialog of another program save a file named after that folder in the folder above it, and close. Now the dialog stays as it was, with the name you typed, and the strip says that the folder is not there any more.
-- **Settings that could not be read at the start.** When another program held `state.json` while FoldCall started, your windows, presets and keys did not load, and the next save wrote the empty settings over them. Now the file is kept as it is, nothing is saved over it, and FoldCall asks you to start it again.
-- **`F2` and `Enter` without a change** no longer add a step that the next `Ctrl+Z` takes back without doing anything.
-- **Names that Windows would change.** Renaming one item to a name that ends in a dot or a space, or to a name that Windows keeps for itself such as `CON`, is refused with the reason, as the batch rename already did.
-- **Vietnamese.** *New Folder* and *Go to Folder...* in the right-click menu, *New Folder Window* in the tray menu, the type of a file and the kinds of drives are now translated.
+- **Back pressed quickly.** Pressing Back, or Forward, a second time before the first folder had opened went back only one folder, and a linked pane could stay behind. Now every press counts, and the linked pane goes to the right folder.
 
 ## Good to know
 
-- A name with a space at its end is now refused instead of being cut. Spaces at the start of a name are still dropped.
+- Each pane keeps its own Back and Forward, as before. A folder in the history that is gone is left out when you go to it, and the pane stays where it is.
 
 ## Install
 
