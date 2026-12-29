@@ -489,7 +489,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         if (error is not null)
             return FileReport.Failed(error);
 
-        History.Push(new CreatedStep([path], Tr("New file '{0}'", name)));
+        History.Push(new CreatedStep([path], await Task.Run(() => UndoHistory.Marks([path])), Tr("New file '{0}'", name)));
         return new FileReport(Tr("Created '{0}'.", name), Select: path);
     }
 
@@ -523,7 +523,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             return FileReport.Failed(error ?? Tr("Could not create folder."));
 
         var name = PathResolver.NameOf(created);
-        History.Push(new CreatedStep([created], Tr("New folder '{0}'", name)));
+        History.Push(new CreatedStep([created], await Task.Run(() => UndoHistory.Marks([created])), Tr("New folder '{0}'", name)));
         return new FileReport(Tr("Created '{0}'.", name), Select: created);
     }
 
@@ -560,8 +560,17 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         switch (step)
         {
             case CreatedStep created:
-                var existing = await Task.Run(() => created.Paths.Where(Path.Exists).ToList());
-                return existing.Count == 0 ? null : await shell.TrashAsync(existing, owner);
+                // Only what is still as the step made it goes to the bin; what was added, changed or replaced since stays.
+                var (whole, files, folders, kept) = await Task.Run(() => UndoHistory.Unchanged(created));
+                var unmade = new List<string>();
+                var bin = whole.Concat(files).ToList();
+                if (bin.Count > 0 && await shell.TrashAsync(bin, owner) is { } trashError)
+                    unmade.Add(trashError);
+                else
+                    await Task.Run(() => folders.ForEach(f => RemoveIfEmpty(f)));
+                if (kept > 0)
+                    unmade.Add(Tr("Kept: {0}, as added, changed or replaced after this step, or not readable.", UndoHistory.Items(kept)));
+                return unmade.Count == 0 ? null : FileOperationService.SummarizeErrors(unmade);
 
             case MovedStep moved:
                 var back = await Task.Run(() => moved.Items.Where(i => Path.Exists(i.To) && !Path.Exists(i.From)).ToList());

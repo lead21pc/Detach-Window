@@ -470,6 +470,7 @@
     "Ctrl+Z cannot take this back.": "Ctrl+Z không lấy lại được việc này.",
     "Ctrl+Z can take back {0} of the {1} item(s).": "Ctrl+Z chỉ lấy lại được {0} trong {1} mục.",
     "'{0}' went into the folder of that name there.": "'{0}' được gộp vào thư mục cùng tên đã có ở đó.",
-    "{0} folder(s) went into the folders of their names there.": "{0} thư mục được gộp vào các thư mục cùng tên đã có ở đó."
+    "{0} folder(s) went into the folders of their names there.": "{0} thư mục được gộp vào các thư mục cùng tên đã có ở đó.",
+    "Kept: {0}, as added, changed or replaced after this step, or not readable.": "Giữ lại {0} vì đã được thêm, sửa hoặc thay sau bước này, hoặc không đọc được."
   }
 }

@@ -38,6 +38,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Ctrl+Z takes back only what the copy or move did, not what another program put there meanwhile", TestUndoTakesOnlyWhatItDid),
     ("A copy or move tells what arrived whole or in part, what was skipped, stopped or failed, and the name it got", TestTransferReportAsync),
     ("Chosen items go into a new folder in one step, which Ctrl+Z takes back without losing what came into the folder", TestMoveIntoNewFolderAsync),
+    ("Ctrl+Z of a copy, a new folder or a new file takes only what is still as it was made, and keeps what came, changed or was replaced later", TestUndoKeepsWhatChangedLaterAsync),
     ("A file given at the start opens the folder it is in, to be chosen there; a folder opens as it is", Sync(TestStartupPlace)),
     ("WinMerge is found only where it really is, and gets the two paths, with all below them for folders", Sync(TestWinMerge)),
     ("Text or a picture saved as a file gets a free name, never replaces an item, and Ctrl+Z takes it back", TestCreateFileAsync),
@@ -3102,6 +3103,85 @@ static async Task TestMoveIntoNewFolderAsync()
     {
         if (Directory.Exists(root))
             Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestUndoKeepsWhatChangedLaterAsync()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-undo-later-").FullName;
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("from", "A", "sub"), P("to"), P("bin") })
+            Directory.CreateDirectory(dir);
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        foreach (var file in new[] { P("from", "A", "a.txt"), P("from", "A", "c.txt"), P("from", "A", "sub", "b.txt"), P("from", "f.txt") })
+        {
+            File.WriteAllText(file, Path.GetFileName(file));
+            File.SetLastWriteTimeUtc(file, old);
+        }
+
+        var files = new FileActions(new UndoHistory(), new TestShell(P("bin")));
+        string Bin() => string.Join("|", Directory.EnumerateFileSystemEntries(P("bin")).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        void EmptyBin()
+        {
+            Directory.Delete(P("bin"), recursive: true);
+            Directory.CreateDirectory(P("bin"));
+        }
+
+        // Nothing changed since the copy: the folder goes whole.
+        await files.TransferAsync([P("from", "A")], P("to"), move: false, "", 0);
+        var report = await files.UndoAsync(0);
+        AssertEqual(null, report.Error, "A copy as it was made is taken back: " + report.Error);
+        AssertTrue(!Directory.Exists(P("to", "A")) && Bin() == "A", "whole, into the bin");
+        EmptyBin();
+
+        // Another program adds a file, changes one and puts another in the place of a third: those stay, the rest goes.
+        await files.TransferAsync([P("from", "A")], P("to"), move: false, "", 0);
+        File.WriteAllText(P("to", "A", "later.txt"), "came later");
+        File.AppendAllText(P("to", "A", "sub", "b.txt"), " and changed");
+        File.Delete(P("to", "A", "c.txt"));
+        File.WriteAllText(P("to", "A", "c.txt"), "another file in its place");
+        File.SetLastWriteTimeUtc(P("to", "A", "c.txt"), old);
+        report = await files.UndoAsync(0);
+        AssertEqual("Kept: 3 items, as added, changed or replaced after this step, or not readable.", report.Error, "What stays is told");
+        AssertEqual("came later", File.ReadAllText(P("to", "A", "later.txt")), "What came later stays");
+        AssertEqual("b.txt and changed", File.ReadAllText(P("to", "A", "sub", "b.txt")), "What was changed stays");
+        AssertEqual("another file in its place", File.ReadAllText(P("to", "A", "c.txt")), "What was put in the place of a copy stays");
+        AssertTrue(!File.Exists(P("to", "A", "a.txt")) && Bin() == "a.txt", "Only the file still as it was copied went to the bin: " + Bin());
+        Directory.Delete(P("to", "A"), recursive: true);
+        EmptyBin();
+
+        // A copied file written to since stays.
+        await files.TransferAsync([P("from", "f.txt")], P("to"), move: false, "", 0);
+        File.AppendAllText(P("to", "f.txt"), " edited");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error?.StartsWith("Kept: 1 item", StringComparison.Ordinal) == true, "A changed copy is kept: " + report.Error);
+        AssertEqual("f.txt edited", File.ReadAllText(P("to", "f.txt")), "with what was written");
+        AssertEqual("", Bin(), "and nothing went to the bin");
+        File.Delete(P("to", "f.txt"));
+
+        // A new folder goes only while it is empty.
+        var made = (await files.CreateFolderAsync(P("to")))!.Select!;
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error is null && !Directory.Exists(made), "An empty new folder is taken back");
+        EmptyBin();
+        made = (await files.CreateFolderAsync(P("to")))!.Select!;
+        File.WriteAllText(Path.Combine(made, "saved.txt"), "saved by another program");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error?.StartsWith("Kept: 1 item", StringComparison.Ordinal) == true, "A new folder with something in it is kept: " + report.Error);
+        AssertEqual("saved by another program", File.ReadAllText(Path.Combine(made, "saved.txt")), "with what is in it");
+        AssertEqual("", Bin(), "and nothing went to the bin");
+
+        // A new file changed since stays.
+        await files.CreateFileAsync(P("to"), "note.txt", "first"u8.ToArray());
+        File.AppendAllText(P("to", "note.txt"), " and more");
+        report = await files.UndoAsync(0);
+        AssertTrue(report.Error is not null && File.ReadAllText(P("to", "note.txt")) == "first and more", "A new file written to since is kept");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
     }
 }
 
