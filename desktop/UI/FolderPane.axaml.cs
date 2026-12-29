@@ -1144,6 +1144,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!InThisPc())
         {
             Add(Tr("Paste"), $"{command}+V", PasteAsync);
+            if (!OperatingSystem.IsWindows() || ShellInterop.ClipboardHasTextOrPicture())
+                Add(Tr("Paste as a file..."), null, PasteAsFileAsync);
             // Into the one folder chosen, without opening it; Ctrl+V still pastes into the folder shown here.
             if (selected is [{ IsDirectory: true } folder] && (!OperatingSystem.IsWindows() || ShellInterop.ClipboardHasFiles()))
                 Add(Tr("Paste into '{0}'", folder.Name), KeyText(KeyTable.PasteInto), PasteIntoAsync);
@@ -1505,6 +1507,53 @@ public sealed partial class FolderPane : UserControl, IDisposable
         var (paths, cut) = await FileTransfer.PasteAsync(TopLevel.GetTopLevel(this)!);
         if (paths.Count > 0)
             await TransferAsync(paths, target, cut, string.Empty);
+    }
+
+    /// <summary>
+    /// Saves the text or the picture on the clipboard as a new file here, after asking its name: text as it is in UTF-8,
+    /// a picture as PNG. Text wins when the clipboard has both, as a copy from a table does. Ctrl+V is not changed.
+    /// </summary>
+    private async Task PasteAsFileAsync()
+    {
+        if (_window is null || InThisPc())
+            return;
+
+        byte[] content;
+        string stem, extension, title;
+        using (var data = await TopLevel.GetTopLevel(this)!.Clipboard!.TryGetDataAsync())
+        {
+            if (data is not null && await data.TryGetTextAsync() is { Length: > 0 } text)
+            {
+                (content, stem, extension, title) = (new System.Text.UTF8Encoding(false).GetBytes(text), Tr("Pasted text"), ".txt", Tr("Save the text as a file"));
+            }
+            else if (data is not null && await data.TryGetBitmapAsync() is { } picture)
+            {
+                using (picture)
+                {
+                    using var png = new MemoryStream();
+                    picture.Save(png);
+                    content = png.ToArray();
+                }
+
+                (stem, extension, title) = (Tr("Pasted picture"), ".png", Tr("Save the picture as a file"));
+            }
+            else
+            {
+                ReportStatus(Tr("There is no text or picture on the clipboard."));
+                return;
+            }
+        }
+
+        var folder = _state.Directory;
+        var suggested = await Task.Run(() => FileActions.FreeName(folder, stem, extension));
+        var name = await Dialogs.AskTextAsync(_window, title, suggested, suggested.Length - extension.Length, Tr("Save"));
+        if (name is null)
+            return;
+
+        ErrorBar.IsVisible = false;
+        var report = await _host.Files.CreateFileAsync(folder, FileActions.FileName(name, extension, only: extension == ".png"), content);
+        await RefreshAsync();
+        Show(report);
     }
 
     /// <summary>Pastes into the one folder chosen in the list, which stays closed; the folder shown here is not the target.</summary>

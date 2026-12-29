@@ -40,6 +40,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Chosen items go into a new folder in one step, which Ctrl+Z takes back without losing what came into the folder", TestMoveIntoNewFolderAsync),
     ("A file given at the start opens the folder it is in, to be chosen there; a folder opens as it is", Sync(TestStartupPlace)),
     ("WinMerge is found only where it really is, and gets the two paths, with all below them for folders", Sync(TestWinMerge)),
+    ("Text or a picture saved as a file gets a free name, never replaces an item, and Ctrl+Z takes it back", TestCreateFileAsync),
     ("A save that fails is told once, and again when saving works", Sync(TestStateSaver)),
     ("The address is steps from the top, and This PC is above a drive on Windows", Sync(TestAddressSteps)),
     ("A file named portable next to the app keeps the data beside it", Sync(TestPortable)),
@@ -3111,6 +3112,45 @@ static void TestWinMerge()
         AssertEqual(program, WinMerge.Locate([null, $"\"{program}\"", Path.Combine(root, "other.exe")]), "A registered path in quotes is found");
         AssertEqual("/u|/r|C:\\a b|D:\\c", string.Join("|", WinMerge.Arguments("C:\\a b", "D:\\c", folders: true)), "Folders, with what is below them");
         AssertEqual("/u|C:\\a.txt|D:\\a.txt", string.Join("|", WinMerge.Arguments("C:\\a.txt", "D:\\a.txt", folders: false)), "Two files");
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static async Task TestCreateFileAsync()
+{
+    var root = Directory.CreateTempSubdirectory("foldcall-newfile-").FullName;
+    try
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(root, "bin")).FullName;
+        var here = Directory.CreateDirectory(Path.Combine(root, "here")).FullName;
+        var files = new FileActions(new UndoHistory(), new TestShell(bin));
+
+        AssertEqual("Pasted text.txt", FileActions.FreeName(here, "Pasted text", ".txt"), "A free name as it is");
+        File.WriteAllText(Path.Combine(here, "Pasted text.txt"), "was there");
+        AssertEqual("Pasted text (2).txt", FileActions.FreeName(here, "Pasted text", ".txt"), "A taken one gets a number");
+        AssertEqual("Notes.txt", FileActions.FileName(" Notes ", ".txt", only: false), "Text without an extension gets .txt");
+        AssertEqual("Notes.md", FileActions.FileName("Notes.md", ".txt", only: false), "Text may keep another extension");
+        AssertEqual("Shot.jpg.png", FileActions.FileName("Shot.jpg", ".png", only: true), "A picture is PNG, whatever was typed");
+        AssertEqual("Shot.PNG", FileActions.FileName("Shot.PNG", ".png", only: true), "in any capitals");
+
+        var report = await files.CreateFileAsync(here, "Pasted text.txt", "new"u8.ToArray());
+        AssertEqual("An item named 'Pasted text.txt' already exists.", report.Error, "A taken name is refused");
+        AssertEqual("was there", File.ReadAllText(Path.Combine(here, "Pasted text.txt")), "and the file there is not touched");
+        report = await files.CreateFileAsync(here, "Bad.", "x"u8.ToArray());
+        AssertEqual("A name cannot end in a dot or a space.", report.Error, "A name Windows would change is refused");
+        AssertEqual(0, files.History.Count, "Nothing to take back yet");
+
+        report = await files.CreateFileAsync(here, "Ghi chú.txt", "Xin chào\r\n"u8.ToArray());
+        var made = Path.Combine(here, "Ghi chú.txt");
+        AssertEqual(made, report.Select, "The new file is chosen");
+        AssertEqual("Xin chào\r\n", File.ReadAllText(made), "The text as it was, in UTF-8");
+        AssertEqual("New file 'Ghi chú.txt'", files.History.Latest?.Description, "One step for Ctrl+Z");
+        await files.UndoAsync(0);
+        AssertTrue(!File.Exists(made), "Ctrl+Z takes the new file away");
+        AssertTrue(File.Exists(Path.Combine(here, "Pasted text.txt")), "and nothing else");
     }
     finally
     {

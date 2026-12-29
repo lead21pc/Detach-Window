@@ -78,7 +78,8 @@ internal static class Tests
         ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists),
         ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames),
         ("Chosen files go into a new folder named in the menu, and one Ctrl+Z brings them back", IntoNewFolder),
-        ("Paste into the chosen folder puts the files there and leaves the open folder as it is; Ctrl+V still pastes here", PasteIntoFolder)
+        ("Paste into the chosen folder puts the files there and leaves the open folder as it is; Ctrl+V still pastes here", PasteIntoFolder),
+        ("Text and a picture on the clipboard are saved as new files under the name given, and Ctrl+Z takes one back", PasteAsFile)
     ];
 
     private static void Check(bool condition, string message)
@@ -2118,6 +2119,54 @@ internal static class Tests
         await Input.PressAsync(Key.V, Command);
         await WaitAsync(() => Names(pane).Count == 3, $"the copy here, not {string.Join(", ", Names(pane))}");
         Check(Directory.GetFiles(Path.Combine(root, "box")).Length == 1, "Ctrl+V pasted into the chosen folder.");
+    }
+
+    private static async Task PasteAsFile(Session app)
+    {
+        var root = app.Folder("pasteasfile", "Pasted text.txt");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane) is ["Pasted text.txt"], "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        async Task SaveAsync(string expectedName)
+        {
+            await Input.RightClickAsync(CenterOf(List(pane)));
+            await WaitAsync(() => MenuOf(window).Contains("Paste as a file..."), $"the entry in the menu, not {string.Join(", ", MenuOf(window))}");
+            await ChooseAsync(window, "Paste as a file");
+            await WaitAsync(() => window.OwnedWindows.Count == 1, "the question for the name");
+            await SettleAsync();
+            var suggested = window.OwnedWindows[0].GetVisualDescendants().OfType<TextBox>().Single().Text;
+            Check(suggested == expectedName, $"The name suggested is '{suggested}', not '{expectedName}'.");
+            await Input.PressAsync(Key.Enter);
+            await WaitAsync(() => File.Exists(Path.Combine(root, expectedName)), $"'{expectedName}' to be saved");
+        }
+
+        // Text, as a program puts it there; the name that is taken is not suggested and the file there stays.
+        await window.Clipboard!.SetTextAsync("Dòng một\r\nDòng hai");
+        await SaveAsync("Pasted text (2).txt");
+        Check(File.ReadAllText(Path.Combine(root, "Pasted text (2).txt")) == "Dòng một\r\nDòng hai", "The text was not saved as it was.");
+        Check(File.ReadAllText(Path.Combine(root, "Pasted text.txt")) == "Pasted text.txt", "The file that was there changed.");
+
+        // A picture, as a screenshot puts it there: a bitmap of Windows, saved as PNG.
+        if (OperatingSystem.IsWindows())
+        {
+            using (var put = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                "-NoProfile -STA -Command \"Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = New-Object System.Drawing.Bitmap 40,30; " +
+                "$g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::OrangeRed); [System.Windows.Forms.Clipboard]::SetImage($b)\"")
+                { UseShellExecute = false, CreateNoWindow = true })!)
+                await put.WaitForExitAsync();
+            await SaveAsync("Pasted picture.png");
+            var png = await File.ReadAllBytesAsync(Path.Combine(root, "Pasted picture.png"));
+            Check(png.Length > 8 && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G', "The picture was not saved as PNG.");
+            using var saved = new Avalonia.Media.Imaging.Bitmap(Path.Combine(root, "Pasted picture.png"));
+            Check(saved.PixelSize.Width == 40 && saved.PixelSize.Height == 30, $"The picture is {saved.PixelSize}, not 40x30.");
+        }
+
+        await ClickRowAsync(pane, "Pasted text.txt");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => !File.Exists(Path.Combine(root, OperatingSystem.IsWindows() ? "Pasted picture.png" : "Pasted text (2).txt")), "Ctrl+Z to take the latest new file away");
     }
 
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>

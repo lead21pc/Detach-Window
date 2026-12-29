@@ -399,6 +399,85 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         return null;
     }
 
+    /// <summary>
+    /// Writes <paramref name="content"/> to a new file <paramref name="name"/> in <paramref name="folder"/>, as one step
+    /// for Ctrl+Z. A name that is taken, also one taken just now, is refused and nothing is replaced.
+    /// </summary>
+    public async Task<FileReport> CreateFileAsync(string folder, string name, byte[] content)
+    {
+        if (PathResolver.IsThisPc(folder))
+            return FileReport.Failed(Tr("Open a drive first, then paste or drop there."));
+        name = name.Trim();
+        if (name.Length == 0)
+            return FileReport.Failed(Tr("The file needs a name."));
+        if (BatchRename.NameProblem(name) is { } problem)
+            return FileReport.Failed(problem);
+
+        var path = Path.Combine(folder, name);
+        var error = await Task.Run(() =>
+        {
+            FileStream stream;
+            try
+            {
+                // Made only if no item has the name, at the moment it is made.
+                stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) when (Path.Exists(path))
+            {
+                return Tr("An item named '{0}' already exists.", name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return ex.Message;
+            }
+
+            try
+            {
+                using (stream)
+                    stream.Write(content);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // What was begun here is ours to take away again.
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
+                {
+                }
+
+                return ex.Message;
+            }
+        });
+        if (error is not null)
+            return FileReport.Failed(error);
+
+        History.Push(new CreatedStep([path], Tr("New file '{0}'", name)));
+        return new FileReport(Tr("Created '{0}'.", name), Select: path);
+    }
+
+    /// <summary>
+    /// The name to save under: as typed, with <paramref name="extension"/> added when it has none, or when
+    /// <paramref name="only"/> is set and it has another, as a picture is saved as PNG only.
+    /// </summary>
+    public static string FileName(string typed, string extension, bool only)
+    {
+        var name = typed.Trim();
+        var has = Path.GetExtension(name);
+        return has.Length == 0 || (only && !string.Equals(has, extension, StringComparison.OrdinalIgnoreCase)) ? name + extension : name;
+    }
+
+    /// <summary>A name in <paramref name="folder"/> that nothing has: the stem, then with (2), (3) and on.</summary>
+    public static string FreeName(string folder, string stem, string extension)
+    {
+        var name = stem + extension;
+        for (var i = 2; Path.Exists(Path.Combine(folder, name)); i++)
+            name = $"{stem} ({i}){extension}";
+        return name;
+    }
+
     public async Task<FileReport?> CreateFolderAsync(string parent)
     {
         if (PathResolver.IsThisPc(parent))

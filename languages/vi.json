@@ -457,6 +457,15 @@
     "There are no files on the clipboard.": "Bộ nhớ tạm không có tệp nào.",
     "Compare '{0}' with '{1}' of pane {2} in WinMerge": "So '{0}' với '{1}' của ô {2} bằng WinMerge",
     "Compare the contents with pane {0} ({1}) in WinMerge": "So nội dung với ô {0} ({1}) bằng WinMerge",
-    "WinMerge did not start": "WinMerge không khởi động được"
+    "WinMerge did not start": "WinMerge không khởi động được",
+    "The file needs a name.": "Tệp cần có tên.",
+    "New file '{0}'": "Tệp mới '{0}'",
+    "Paste as a file...": "Dán thành tệp…",
+    "Pasted text": "Văn bản đã dán",
+    "Pasted picture": "Ảnh đã dán",
+    "Save the text as a file": "Lưu văn bản thành tệp",
+    "Save the picture as a file": "Lưu ảnh thành tệp",
+    "There is no text or picture on the clipboard.": "Bộ nhớ tạm không có văn bản hay ảnh nào.",
+    "Save": "Lưu"
   }
 }
