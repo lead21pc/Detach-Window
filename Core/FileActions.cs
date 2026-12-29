@@ -86,6 +86,46 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             : FileReport.Failed(FileOperationService.SummarizeErrors(errors), Tr("{0}, with {1} problem(s)", summary, errors.Count));
     }
 
+    /// <summary>
+    /// Copies the files of the collection into <paramref name="target"/>, as one step for Ctrl+Z, and tells for each file
+    /// where it arrived or why it did not. A file that is no longer there is not given to the system at all.
+    /// </summary>
+    public async Task<(FileReport Report, IReadOnlyList<CollectedOutcome> Outcomes)> CopyCollectedAsync(IReadOnlyList<string> files, string target, nint owner)
+    {
+        if (PathResolver.IsThisPc(target))
+            return (FileReport.Failed(Tr("Open a drive first, then paste or drop there.")), []);
+
+        var outcomes = new Dictionary<string, CollectedOutcome>(PathResolver.Comparer);
+        var present = await Task.Run(() => files.Distinct(PathResolver.Comparer).ToLookup(File.Exists));
+        foreach (var gone in present[false])
+            outcomes[gone] = new CollectedOutcome(gone, null, MissedReason.Gone);
+
+        var wanted = present[true].ToList();
+        var errors = new List<string>();
+        if (wanted.Count > 0)
+        {
+            var before = await Task.Run(() => UndoHistory.NamesIn(target));
+            var (transferred, problems, missed) = await shell.TransferAsync(wanted, target, move: false, owner);
+            errors.AddRange(problems);
+            History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false)));
+            foreach (var item in transferred)
+                outcomes.TryAdd(item.From, new CollectedOutcome(item.From, item.To));
+            foreach (var item in missed)
+                outcomes.TryAdd(item.From, new CollectedOutcome(item.From, null, item.Reason, item.Code));
+            // What the system said nothing about.
+            foreach (var file in wanted.Where(f => !outcomes.ContainsKey(f)))
+                outcomes[file] = new CollectedOutcome(file, null, File.Exists(file) ? MissedReason.Failed : MissedReason.Gone);
+        }
+
+        var list = files.Distinct(PathResolver.Comparer).Select(f => outcomes[f]).ToList();
+        var arrived = list.Count(o => o.Arrived);
+        var summary = Tr("Copied {0} of {1} file(s) into '{2}'", arrived, list.Count, PathResolver.NameOf(target));
+        var report = arrived == list.Count && errors.Count == 0
+            ? new FileReport($"{summary}.")
+            : FileReport.Failed(FileOperationService.SummarizeErrors(errors.Count > 0 ? errors : list.Where(o => !o.Arrived).Select(o => $"{PathResolver.NameOf(o.From)}: {o.Problem}").ToList()), summary);
+        return (report, list);
+    }
+
     public async Task<FileReport> RenameAsync(string path, string newName)
     {
         // The name as it was typed, before the spaces at its start are dropped: one that Windows would give another name

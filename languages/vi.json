@@ -393,6 +393,12 @@
     "Whole drive": "Cả một ổ đĩa",
     "Copy everything on {0} into '{1}'?": "Chép toàn bộ ổ {0} vào thư mục '{1}'?",
     "Move everything on {0} into '{1}'?": "Chuyển toàn bộ ổ {0} vào thư mục '{1}'?",
-    "Move": "Chuyển"
+    "Move": "Chuyển",
+    "It is no longer there.": "Tệp không còn ở đó.",
+    "You skipped it.": "Bạn đã bỏ qua tệp này.",
+    "The copy was stopped before it.": "Việc chép đã dừng trước khi tới tệp này.",
+    "It could not be copied.": "Không chép được tệp này.",
+    "It could not be copied (0x{0:X8}).": "Không chép được tệp này (0x{0:X8}).",
+    "Copied {0} of {1} file(s) into '{2}'": "Đã chép {0} trên {1} tệp vào '{2}'"
   }
 }

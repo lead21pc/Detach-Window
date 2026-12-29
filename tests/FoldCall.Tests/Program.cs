@@ -89,7 +89,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Type and drive names speak the language in use", Sync(TestTypeAndDriveNamesAreTranslated)),
     ("Two quick presses of Back go back two folders, and a folder chosen in the list of Back is reached at once", Sync(TestHistoryStepsAtOnce)),
     ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders)),
-    ("Copied names are one line each, in the order given, with the way below the open folder for found items", Sync(TestCopiedNames))
+    ("Copied names are one line each, in the order given, with the way below the open folder for found items", Sync(TestCopiedNames)),
+    ("The collection copies its files in one step, keeps what did not arrive with why, and copies only that again", TestFileCollectionAsync)
 };
 
 var passed = 0;
@@ -2868,6 +2869,87 @@ static Task TestBatchRenameNamesUsersAsync() => WithBatch(async (root, shell, fi
     AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
 });
 
+static async Task TestFileCollectionAsync()
+{
+    var root = Path.Combine(Path.GetTempPath(), "foldcall-collection-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        string P(params string[] parts) => Path.Combine([root, .. parts]);
+        foreach (var dir in new[] { P("one"), P("found", "A"), P("found", "B"), P("compared"), P("to"), P("bin") })
+            Directory.CreateDirectory(dir);
+        var contract = P("one", "Contract.pdf");
+        var (invoiceA, invoiceB) = (P("found", "A", "Invoice.pdf"), P("found", "B", "Invoice.pdf"));
+        var minutes = P("compared", "Minutes.txt");
+        foreach (var file in new[] { contract, invoiceA, invoiceB, minutes })
+            File.WriteAllText(file, file);
+        var to = P("to");
+        File.WriteAllText(P("to", "Kept.txt"), "was there");
+
+        var collection = new FileCollection();
+        var changes = 0;
+        collection.Changed += () => changes++;
+        AssertEqual(2, collection.Add([contract, invoiceA]), "Two files from two places");
+        AssertEqual(1, collection.Add([invoiceA, invoiceB]), "A file that is in it already is not added again");
+        AssertEqual(1, collection.Add([minutes]), "A file found by comparing");
+        AssertEqual(4, collection.Count, "Four lines are four files");
+        AssertEqual(3, changes, "Told each time it changed");
+        AssertTrue(collection.Remove(minutes) && File.Exists(minutes), "Taking a line out leaves the file where it is");
+        collection.Add([minutes]);
+        AssertEqual($"{contract}|{invoiceA}|{invoiceB}|{minutes}", string.Join("|", collection.Files.Select(f => f.Path)), "In the order they were added");
+
+        var shell = new TestShell(P("bin"));
+        var files = new FileActions(new UndoHistory(), shell);
+        File.Delete(minutes);
+        shell.Skip.Add(invoiceB);
+        var (report, outcomes) = await files.CopyCollectedAsync(collection.Files.Select(f => f.Path).ToList(), to, 0);
+        AssertEqual("Copied 2 of 4 file(s) into 'to'", report.Message, "The status counts what arrived");
+        AssertTrue(report.Error is not null, "and says that not all of it did");
+        AssertEqual(4, outcomes.Count, "One outcome for each file");
+        AssertEqual(P("to", "Contract.pdf"), outcomes[0].To, "Where the contract arrived");
+        AssertEqual(P("to", "Invoice.pdf"), outcomes[1].To, "Where the first invoice arrived");
+        AssertEqual(MissedReason.Skipped, outcomes[2].Reason, "The skipped invoice is told as skipped");
+        AssertEqual(MissedReason.Gone, outcomes[3].Reason, "The deleted file is told as no longer there");
+        AssertEqual("was there", File.ReadAllText(P("to", "Kept.txt")), "Nothing in the target was touched");
+
+        collection.Settle(outcomes);
+        AssertEqual($"{invoiceB}|{minutes}", string.Join("|", collection.Files.Select(f => f.Path)), "What arrived leaves, what did not stays");
+        AssertEqual("You skipped it.", collection.Files[0].Problem, "with why");
+        AssertEqual("It is no longer there.", collection.Files[1].Problem, "for each");
+        AssertTrue(File.Exists(contract) && File.Exists(invoiceA), "The files themselves stay where they were");
+
+        AssertEqual("Copy of 2 items", files.History.Latest?.Description, "The copy is one step for Ctrl+Z");
+        await files.UndoAsync(0);
+        AssertEqual("Kept.txt", string.Join("|", Directory.GetFiles(to).Select(Path.GetFileName).Order()), "Ctrl+Z takes back exactly the two copies");
+
+        // Copying again tries only what is left; the name of the invoice that arrived first is taken, and nothing is replaced.
+        File.Copy(invoiceA, P("to", "Invoice.pdf"));
+        File.WriteAllText(minutes, "back");
+        shell.Skip.Clear();
+        (report, outcomes) = await files.CopyCollectedAsync(collection.Files.Select(f => f.Path).ToList(), to, 0);
+        AssertEqual(null, report.Error, "The rest arrives");
+        AssertEqual(2, outcomes.Count, "Only what was left is copied");
+        AssertTrue(outcomes[0].To is { } second && !PathResolver.Comparer.Equals(second, P("to", "Invoice.pdf")), "The second invoice keeps the first: " + outcomes[0].To);
+        AssertEqual(invoiceA, File.ReadAllText(P("to", "Invoice.pdf")), "The first invoice is not replaced");
+        collection.Settle(outcomes);
+        AssertEqual(0, collection.Count, "Nothing is left in the collection");
+        AssertTrue(!File.Exists(P("to", "Contract - Copy.pdf")), "The contract was not copied twice");
+
+        // Two files of one name in one copy both arrive, under different names.
+        Directory.Delete(to, recursive: true);
+        Directory.CreateDirectory(to);
+        (_, outcomes) = await files.CopyCollectedAsync([invoiceA, invoiceB], to, 0);
+        AssertTrue(outcomes.All(o => o.Arrived) && !PathResolver.Comparer.Equals(outcomes[0].To, outcomes[1].To), "Each invoice has its own file");
+
+        (report, _) = await files.CopyCollectedAsync([contract], PathResolver.ThisPc, 0);
+        AssertTrue(report.Error is not null, "Nothing goes into This PC");
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+            Directory.Delete(root, recursive: true);
+    }
+}
+
 sealed class TestShell(string bin) : IFileShell
 {
     /// <summary>What WhoUsesAsync answers, and how often it was asked.</summary>
@@ -2899,6 +2981,9 @@ sealed class TestShell(string bin) : IFileShell
     /// <summary>A name that Windows gives the copy instead, as with "Keep both".</summary>
     public string? RenameTo { get; set; }
 
+    /// <summary>Sources the user skips when Windows asks about them: not copied, and told as skipped.</summary>
+    public HashSet<string> Skip { get; } = new(PathResolver.Comparer);
+
     public bool CanRestore => false;
 
     public async Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner)
@@ -2908,6 +2993,12 @@ sealed class TestShell(string bin) : IFileShell
         {
             File.Copy(sources[0], Path.Combine(target, name));
             return ([new TransferredItem(sources[0], Path.Combine(target, name))], [], []);
+        }
+
+        if (Skip.Count > 0)
+        {
+            var (done, errors, _) = await _plain.TransferAsync(sources.Where(s => !Skip.Contains(s)).ToList(), target, move, owner);
+            return (done, errors, sources.Where(Skip.Contains).Select(s => new MissedItem(s, MissedReason.Skipped, 0x00270005)).ToList());
         }
 
         return await _plain.TransferAsync(sources, target, move, owner);
