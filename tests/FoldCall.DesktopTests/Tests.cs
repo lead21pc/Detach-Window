@@ -3,6 +3,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -1649,6 +1650,15 @@ internal static class Tests
         await Input.PressAsync(Key.Right, KeyModifiers.Alt);
         await WaitAsync(() => DirectoryOf(left) == Month(originals, 3) && DirectoryOf(right) == Month(submitted, 3), $"forward in month 3, not {Where()}");
 
+        // Back twice before month 2 is read: the left lands in month 1, and the right goes along to its own month 1.
+        PressTwiceAtOnce(Find<Button>(left, "BackButton"));
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 1) && DirectoryOf(right) == Month(submitted, 1), $"both in month 1 after two quick presses of Back, not {Where()}");
+        await SettleAsync();
+        Check(DirectoryOf(left) == Month(originals, 1) && DirectoryOf(right) == Month(submitted, 1), $"A late arrival moved a pane: {Where()}");
+        await Input.PressAsync(Key.Right, KeyModifiers.Alt);
+        await Input.PressAsync(Key.Right, KeyModifiers.Alt);
+        await WaitAsync(() => DirectoryOf(left) == Month(originals, 3) && DirectoryOf(right) == Month(submitted, 3), $"forward in month 3 again, not {Where()}");
+
         // Up to the anchors together; above them the right stays at its own.
         await Input.PressAsync(Key.Back);
         await WaitAsync(() => DirectoryOf(left) == originals && DirectoryOf(right) == submitted, $"both at their anchors, not {Where()}");
@@ -1729,6 +1739,13 @@ internal static class Tests
         await Input.PressAsync(Key.Back);
         await WaitAsync(() => DirectoryOf(first) == a && DirectoryOf(third) == c, $"both back after zooming, not {Where()}");
         Check(DirectoryOf(second) == b, $"Pane 2 moved: {Where()}");
+    }
+
+    /// <summary>Two presses in one go, so the second comes before the folder of the first has been read.</summary>
+    private static void PressTwiceAtOnce(Button button)
+    {
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>

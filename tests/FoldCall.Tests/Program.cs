@@ -86,7 +86,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver)),
     ("A rename that keeps the name adds no Ctrl+Z step; one of capitals alone does", TestRenameKeepingTheNameAddsNoStepAsync),
     ("A rename refuses a name that Windows would change or keeps for itself, and changes nothing", TestRenameRefusesNamesWindowsWouldChangeAsync),
-    ("Type and drive names speak the language in use", Sync(TestTypeAndDriveNamesAreTranslated))
+    ("Type and drive names speak the language in use", Sync(TestTypeAndDriveNamesAreTranslated)),
+    ("Two quick presses of Back go back two folders, and a folder chosen in the list of Back is reached at once", Sync(TestHistoryStepsAtOnce)),
+    ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders))
 };
 
 var passed = 0;
@@ -975,6 +977,69 @@ static void TestTypeAndDriveNamesAreTranslated()
         AssertEqual("PDF File", FileOperationService.ToEntry(new FileInfo(pdf)).TypeLabel, "English again");
     });
 }
+
+static void TestHistoryStepsAtOnce()
+{
+    var (a, b, c, d) = (Rooted("A"), Rooted("A", "B"), Rooted("A", "B", "C"), Rooted("A", "B", "C", "D"));
+    var history = new PaneHistory(a);
+    AssertTrue(!history.CanGoBack && !history.CanGoForward, "A new pane has nowhere to go back or forward");
+    history.Reached(b, stepped: false);
+    history.Reached(c, stepped: false);
+    history.Reached(c, stepped: false);
+    AssertTrue(history.Behind.SequenceEqual([b, a]), "Back lists the nearest first, and the same folder again adds nothing: " + string.Join(", ", history.Behind));
+
+    // Back twice, the second press while the first folder is still being read: only the last one arrives.
+    AssertEqual(b, history.Step(-1), "The first press goes to B");
+    AssertEqual(a, history.Step(-1), "The second goes one further, to A");
+    AssertEqual(null, history.Step(-1), "There is nothing before A");
+    history.Reached(a, stepped: true);
+    AssertTrue(!history.CanGoBack, "At A there is no Back");
+    AssertTrue(history.Ahead.SequenceEqual([b, c]), "Forward has B, then C: " + string.Join(", ", history.Ahead));
+
+    // Straight to C from the list of Forward, and on to D: a new folder ends what Forward had.
+    AssertEqual(c, history.Step(2), "The second folder of Forward is C");
+    history.Reached(c, stepped: true);
+    AssertTrue(history.Behind.SequenceEqual([b, a]) && !history.CanGoForward, "From C, Back has B and A, and Forward is empty");
+    history.Reached(d, stepped: false);
+    AssertEqual(a, history.Step(-3), "The third folder of Back is A");
+    history.Reached(a, stepped: true);
+    AssertTrue(history.Ahead.SequenceEqual([b, c, d]), "The folders between are in Forward, as Explorer has them: " + string.Join(", ", history.Ahead));
+
+    // Forward pressed twice, then another folder opened before C was read: C was never reached, so E comes after A.
+    history.Step(1);
+    history.Step(1);
+    history.Reached(Rooted("E"), stepped: false);
+    AssertTrue(history.Behind.SequenceEqual([a]) && !history.CanGoForward, "E comes after A, where the pane was: " + string.Join(", ", history.Behind));
+}
+
+static void TestHistoryDropsGoneFolders()
+{
+    var (a, b, c) = (Rooted("A"), Rooted("B"), Rooted("C"));
+    var history = new PaneHistory(a);
+    history.Reached(b, stepped: false);
+    history.Reached(c, stepped: false);
+
+    AssertEqual(b, history.Step(-1), "Back goes to B");
+    history.NotThere(stepped: true);
+    AssertTrue(history.Behind.SequenceEqual([a]), "B is left out, and the pane is still at C: " + string.Join(", ", history.Behind));
+    AssertTrue(!history.CanGoForward, "and C is not in Forward, as the pane never left it");
+
+    // Two presses, and the folder of the second is gone: the pane stays at C, with B kept.
+    history = new PaneHistory(a);
+    history.Reached(b, stepped: false);
+    history.Reached(c, stepped: false);
+    history.Step(-1);
+    history.Step(-1);
+    history.NotThere(stepped: true);
+    AssertTrue(history.Behind.SequenceEqual([b]) && !history.CanGoForward, "Only A is left out: " + string.Join(", ", history.Behind));
+
+    // A new folder that is not there leaves the place where it was, even after a press of Back that it overtook.
+    history.Step(-1);
+    history.NotThere(stepped: false);
+    AssertTrue(history.Behind.SequenceEqual([b]) && !history.CanGoForward, "The pane is still at C with B behind it: " + string.Join(", ", history.Behind));
+}
+
+static string Rooted(params string[] parts) => Path.Combine([Path.GetPathRoot(Path.GetTempPath())!, .. parts]);
 
 static WorkspacePersistedState StateWithOnePreset()
 {

@@ -32,8 +32,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private readonly WindowHost _host;
     private readonly FolderWindowState _state;
     private readonly FolderWatcher _watcher = new();
-    private readonly Stack<string> _backStack = new();
-    private readonly Stack<string> _forwardStack = new();
+    private readonly PaneHistory _history;
     private readonly ObservableCollection<FileEntryViewModel> _visibleItems = new();
 
     private readonly Button _backButton = Icons.Button("BackButton", Tr("Back"), Icons.Back);
@@ -73,6 +72,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         _coordinator = coordinator;
         _host = host;
         _state = coordinator.FindWindow(windowId) ?? throw new ArgumentException("Unknown folder window.", nameof(windowId));
+        _history = new PaneHistory(_state.Directory);
 
         BuildTools();
         foreach (var list in new[] { DetailsListView, IconsListView })
@@ -219,16 +219,20 @@ public sealed partial class FolderPane : UserControl, IDisposable
         Forward
     }
 
-    private void GoBack()
-    {
-        if (_backStack.TryPeek(out var previous))
-            NavigateTo(previous, HistoryStep.Back);
-    }
+    private void GoBack() => GoBy(-1);
 
-    private void GoForward()
+    private void GoForward() => GoBy(1);
+
+    /// <summary>
+    /// Goes <paramref name="by"/> folders back or forward in the history. The place in it moves now, so a second press
+    /// while the first folder is still being read goes one further.
+    /// </summary>
+    private void GoBy(int by)
     {
-        if (_forwardStack.TryPeek(out var next))
-            NavigateTo(next, HistoryStep.Forward);
+        if (_history.Step(by) is not { } folder)
+            return;
+        UpdateNavButtons();
+        NavigateTo(folder, by < 0 ? HistoryStep.Back : HistoryStep.Forward);
     }
 
     private void GoUp()
@@ -266,18 +270,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (!exists)
         {
             // Drop the dead entry, otherwise Back and Forward would stay stuck on it.
-            if (step == HistoryStep.Back)
-                _backStack.TryPop(out _);
-            else if (step == HistoryStep.Forward)
-                _forwardStack.TryPop(out _);
-
+            _history.NotThere(stepped: step != HistoryStep.New);
             UpdateNavButtons();
             ShowAddress();
             ReportError(Tr("Directory not found: {0}", normalized));
             return;
         }
 
-        RecordHistory(_state.Directory, normalized, step);
+        _history.Reached(normalized, stepped: step != HistoryStep.New);
         ErrorBar.IsVisible = false;
         var hadFocus = ActiveList.IsKeyboardFocusWithin || AddressBox.IsKeyboardFocusWithin;
         _coordinator.NavigateWindow(WindowId, normalized);
@@ -312,33 +312,10 @@ public sealed partial class FolderPane : UserControl, IDisposable
         return null;
     }
 
-    private void RecordHistory(string current, string next, HistoryStep step)
-    {
-        switch (step)
-        {
-            case HistoryStep.Back:
-                _backStack.TryPop(out _);
-                _forwardStack.Push(current);
-                break;
-
-            case HistoryStep.Forward:
-                _forwardStack.TryPop(out _);
-                _backStack.Push(current);
-                break;
-
-            default:
-                if (WorkspaceCoordinator.PathsEqual(current, next))
-                    return;
-                _backStack.Push(current);
-                _forwardStack.Clear();
-                break;
-        }
-    }
-
     private void UpdateNavButtons()
     {
-        _backButton.IsEnabled = _backStack.Count > 0;
-        _forwardButton.IsEnabled = _forwardStack.Count > 0;
+        _backButton.IsEnabled = _history.CanGoBack;
+        _forwardButton.IsEnabled = _history.CanGoForward;
         _upButton.IsEnabled = PathResolver.ParentOf(_state.Directory) is not null;
     }
 
