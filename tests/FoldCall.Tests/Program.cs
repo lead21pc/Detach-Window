@@ -83,7 +83,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A swap that fails half way is put back whole, the rest is renamed, and one Ctrl+Z takes the batch back", TestBatchRenameSwapFailsWholeAsync),
     ("Ctrl+Z of a batch leaves a file that took an old name alone and tells it", TestBatchRenameUndoLeavesNewFilesAsync),
     ("A batch rename refused because a file is in use names the program and renames the rest", TestBatchRenameNamesUsersAsync),
-    ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver))
+    ("WorkspaceStorage never saves over a state file it could not read, and loads it once it can", Sync(TestUnreadStateIsNeverSavedOver)),
+    ("A rename that keeps the name adds no Ctrl+Z step; one of capitals alone does", TestRenameKeepingTheNameAddsNoStepAsync)
 };
 
 var passed = 0;
@@ -881,6 +882,36 @@ static void TestUnreadStateIsNeverSavedOver() => WithTempDirectory(root =>
     AssertTrue(again.Presets[0].Items.Single().Directories.SequenceEqual([@"C:\Keep one", @"C:\Keep two"]), "with its folders");
     AssertTrue(new StateSaver(() => again, path).Save(), "Once read, it is saved as usual");
     AssertEqual(1, WorkspaceStorage.Load(path).Presets!.Count, "and still holds the preset");
+});
+
+static Task TestRenameKeepingTheNameAddsNoStepAsync() => WithBatch(async (root, _, files) =>
+{
+    var (a, b) = (Path.Combine(root, "a.txt"), Path.Combine(root, "b.txt"));
+    File.WriteAllText(a, "a");
+    File.WriteAllText(b, "b");
+    string[] Names() => Directory.GetFiles(root).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;
+
+    var report = await files.RenameAsync(a, "a2.txt");
+    AssertTrue(report.Error is null, "A real rename: " + report.Error);
+    // F2 on b, then Enter without a change.
+    report = await files.RenameAsync(b, "b.txt");
+    AssertTrue(report.Error is null, "Keeping the name is no error: " + report.Error);
+    AssertEqual(b, report.Select, "The item stays selected");
+    AssertEqual(1, files.History.Count, "Keeping the name adds no step");
+    report = await files.UndoAsync(0);
+    AssertTrue(report.Error is null, "Undone: " + report.Error);
+    AssertTrue(Names().SequenceEqual(["a.txt", "b.txt"]), "One Ctrl+Z takes the real rename back: " + string.Join(", ", Names()));
+    AssertEqual(0, files.History.Count, "Nothing more to undo");
+
+    // Capitals alone are a change, and Ctrl+Z takes them back.
+    var abc = Path.Combine(root, "abc.txt");
+    File.WriteAllText(abc, "abc");
+    report = await files.RenameAsync(abc, "ABC.txt");
+    AssertTrue(report.Error is null, "Capitals: " + report.Error);
+    AssertTrue(Names().Contains("ABC.txt") && !Names().Contains("abc.txt"), "The capitals changed");
+    AssertEqual(1, files.History.Count, "A change of capitals is a step");
+    await files.UndoAsync(0);
+    AssertTrue(Names().Contains("abc.txt") && !Names().Contains("ABC.txt"), "and is taken back: " + string.Join(", ", Names()));
 });
 
 static WorkspacePersistedState StateWithOnePreset()

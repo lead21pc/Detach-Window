@@ -91,6 +91,10 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             return FileReport.Failed(await WithUsersAsync(error ?? Tr("Rename failed."), path, inUse));
 
         var name = PathResolver.NameOf(path);
+        // F2 and Enter without a change: nothing happened, so there is nothing for Ctrl+Z to take back.
+        if (string.Equals(renamed, path, StringComparison.Ordinal))
+            return new FileReport(Tr("'{0}' keeps its name.", name), Select: renamed);
+
         History.Push(new RenamedStep(path, renamed, Tr("Rename of '{0}'", name)));
         return new FileReport(Tr("Renamed '{0}' to '{1}'.", name, PathResolver.NameOf(renamed)), Select: renamed);
     }
