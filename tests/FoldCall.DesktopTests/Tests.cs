@@ -51,6 +51,7 @@ internal static class Tests
         ("A key changed in the settings works at once, and a taken key is refused", KeyTableChanges),
         ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
+        ("Files of one name sent to a pane where the name is taken are chosen under the names Windows gave them", SendRenamedToPane),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view and the list view create only what is on screen", TilesAreVirtual),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
@@ -832,6 +833,32 @@ internal static class Tests
         await ClickRowAsync(left, "one.txt");
         await Input.PressAsync(Key.D3, KeyModifiers.Alt);
         await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "StatusText" && (t.Text ?? "").Contains("no pane 3", StringComparison.Ordinal)), "the answer that there is no pane 3");
+    }
+
+    private static async Task SendRenamedToPane(Session app)
+    {
+        // Two files of one name, found in two subfolders, into a pane that has that name already: Windows gives both copies
+        // a new name without asking, and those are what the target chooses, never the file that was there.
+        var from = Tree(app, "renamed/from", "A/same.txt", "B/same.txt");
+        var to = app.Folder("renamed/to");
+        File.WriteAllText(Path.Combine(to, "same.txt"), "was there");
+        var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
+        await SettleAsync();
+        var panes = group.GetVisualDescendants().OfType<FolderPane>().ToList();
+        var (left, right) = (panes.Single(p => DirectoryOf(p) == from), panes.Single(p => DirectoryOf(p) == to));
+
+        await SearchAsync(left, "same");
+        await Input.PressAsync(Key.F, Command | KeyModifiers.Shift);
+        await WaitAsync(() => Names(left) is ["same.txt", "same.txt"], "the two files found");
+        await ClickRowAsync(left, "same.txt");
+        await Input.PressAsync(Key.A, Command);
+        await WaitAsync(() => Selected(left).Count == 2, "both found files to be chosen");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => Directory.GetFiles(to).Length == 3, "two copies beside the file that was there", timeoutMs: 15000);
+        var made = Directory.GetFiles(to).Select(Path.GetFileName).Where(n => n != "same.txt").Order(StringComparer.Ordinal).ToList();
+        await WaitAsync(() => Selected(right).Order(StringComparer.Ordinal).SequenceEqual(made), $"the copies {string.Join(", ", made)} to be chosen");
+        Check(!Selected(right).Contains("same.txt"), "The file that was there was chosen as if it had just come.");
+        Check(File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "The file that was there was changed.");
     }
 
     private static async Task ReopenClosed(Session app)
