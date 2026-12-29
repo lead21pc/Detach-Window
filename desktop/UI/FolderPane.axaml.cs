@@ -427,7 +427,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
                 .Where(d => d.Name.StartsWith(start, StringComparison.OrdinalIgnoreCase) && (showHidden || !d.Attributes.HasFlag(FileAttributes.Hidden)))
                 .Select(d => d.FullName)
                 .Where(path => !PathResolver.Comparer.Equals(path, full))
-                .Order(StringComparer.CurrentCultureIgnoreCase)
+                .Order(NameOrder.Instance)
                 .Take(12)
                 .ToList();
         }

@@ -90,7 +90,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Two quick presses of Back go back two folders, and a folder chosen in the list of Back is reached at once", Sync(TestHistoryStepsAtOnce)),
     ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders)),
     ("Copied names are one line each, in the order given, with the way below the open folder for found items", Sync(TestCopiedNames)),
-    ("The collection copies its files in one step, keeps what did not arrive with why, and copies only that again", TestFileCollectionAsync)
+    ("The collection copies its files in one step, keeps what did not arrive with why, and copies only that again", TestFileCollectionAsync),
+    ("Names with numbers are in the order of the numbers, the same at every reading", Sync(TestNameOrder))
 };
 
 var passed = 0;
@@ -2879,6 +2880,33 @@ static Task TestBatchRenameNamesUsersAsync() => WithBatch(async (root, shell, fi
     AssertEqual("a.txt=a,b.txt=b,e.txt=d", Contents(root), "The pair stays as it was, d is renamed");
     AssertTrue(!Directory.EnumerateFiles(root, ".rename_*").Any(), "No temporary name is left");
 });
+
+static void TestNameOrder()
+{
+    var before = System.Globalization.CultureInfo.CurrentCulture;
+    try
+    {
+        foreach (var culture in new[] { "vi-VN", "en-US" })
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo(culture);
+            FileEntry File(string name) => new(Path.Combine("C:", name), name, IsDirectory: false, 0, DateTime.MinValue, "File", string.Empty);
+            string Sorted(bool ascending, params string[] names) =>
+                string.Join(" ", FileOperationService.FilterAndSort(names.Select(File), null, SortField.Name, ascending).Select(e => e.Name));
+
+            AssertEqual("scan1 scan2 Scan3 scan10", Sorted(true, "scan10", "Scan3", "scan1", "scan2"), $"By the value of the number ({culture})");
+            AssertEqual("scan10 Scan3 scan2 scan1", Sorted(false, "scan10", "Scan3", "scan1", "scan2"), $"And the other way round ({culture})");
+            AssertEqual("a1b2 a1b10 v1.9 v1.10", Sorted(true, "v1.10", "a1b10", "v1.9", "a1b2"), $"Every number in a name counts ({culture})");
+            AssertEqual("Ảnh 2 anh 3 ảnh 10", Sorted(true, "ảnh 10", "anh 3", "Ảnh 2"), $"Accents and capitals do not move a number ({culture})");
+            var once = Sorted(true, "scan1", "scan01", "scan001", "Scan1");
+            AssertEqual(once, Sorted(true, "Scan1", "scan001", "scan1", "scan01"), $"Names that read the same keep one order ({culture})");
+            AssertEqual("scan001 scan01 Scan1 scan1", once, $"which is by their characters ({culture})");
+        }
+    }
+    finally
+    {
+        System.Globalization.CultureInfo.CurrentCulture = before;
+    }
+}
 
 static async Task TestFileCollectionAsync()
 {

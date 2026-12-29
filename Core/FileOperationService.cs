@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using static FoldCall.Core.Texts;
 
 namespace FoldCall.Core;
@@ -127,17 +128,17 @@ public static class FileOperationService
         IOrderedEnumerable<FileEntry> ordered = query.OrderByDescending(e => e.IsDirectory);
         ordered = (sortField, ascending) switch
         {
-            (SortField.Name, true) => ordered.ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Name, false) => ordered.ThenByDescending(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.ModifiedUtc, true) => ordered.ThenBy(e => e.ModifiedUtc).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.ModifiedUtc, false) => ordered.ThenByDescending(e => e.ModifiedUtc).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Type, true) => ordered.ThenBy(e => e.TypeLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Type, false) => ordered.ThenByDescending(e => e.TypeLabel, StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Size, true) => ordered.ThenBy(e => e.SizeBytes).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Size, false) => ordered.ThenByDescending(e => e.SizeBytes).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Folder, true) => ordered.ThenBy(e => e.Within ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            (SortField.Folder, false) => ordered.ThenByDescending(e => e.Within ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase),
-            _ => ordered.ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
+            (SortField.Name, true) => ordered.ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Name, false) => ordered.ThenByDescending(e => e.Name, NameOrder.Instance),
+            (SortField.ModifiedUtc, true) => ordered.ThenBy(e => e.ModifiedUtc).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.ModifiedUtc, false) => ordered.ThenByDescending(e => e.ModifiedUtc).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Type, true) => ordered.ThenBy(e => e.TypeLabel, NameOrder.Instance).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Type, false) => ordered.ThenByDescending(e => e.TypeLabel, NameOrder.Instance).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Size, true) => ordered.ThenBy(e => e.SizeBytes).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Size, false) => ordered.ThenByDescending(e => e.SizeBytes).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Folder, true) => ordered.ThenBy(e => e.Within ?? "", NameOrder.Instance).ThenBy(e => e.Name, NameOrder.Instance),
+            (SortField.Folder, false) => ordered.ThenByDescending(e => e.Within ?? "", NameOrder.Instance).ThenBy(e => e.Name, NameOrder.Instance),
+            _ => ordered.ThenBy(e => e.Name, NameOrder.Instance)
         };
 
         return ordered.ToList();
