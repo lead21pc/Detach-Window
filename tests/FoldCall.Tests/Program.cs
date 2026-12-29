@@ -1494,6 +1494,13 @@ static void TestUndoHistory() => WithTempDirectory(root =>
 
     AssertTrue(UndoHistory.ForTransfer(UndoHistory.NamesIn(to), Arrived(sources, to), move: false) is null, "Nothing changed, nothing to undo");
 
+    // A folder that went into one of its name that was there is never taken back, whatever the names before say.
+    var merged = new TransferredItem(sources[1], Path.Combine(to, "a.txt"), Merged: true);
+    AssertTrue(UndoHistory.ForTransfer(new HashSet<string>(PathResolver.Comparer), [merged], move: false) is null, "A merged folder is not new");
+    // A target that could not be read before tells nothing about what was there: nothing is taken back.
+    AssertTrue(UndoHistory.ForTransfer(null, [new TransferredItem(sources[1], Path.Combine(to, "a.txt"))], move: false) is null, "Unknown names before, no step");
+    AssertTrue(UndoHistory.TryNamesIn(Path.Combine(root, "not there")) is null, "A folder that cannot be read gives no names, not an empty list");
+
     var history = new UndoHistory();
     for (var i = 0; i < UndoHistory.Limit + 5; i++)
         history.Push(new RenamedStep($"{i}", $"{i}!", $"Rename {i}"));
@@ -2989,6 +2996,25 @@ static async Task TestTransferReportAsync()
         shell.Partly.Clear();
         shell.Miss.Clear();
 
+        // A folder that goes into one of its name that was there arrived, is chosen there, and Ctrl+Z says it cannot take it.
+        Directory.CreateDirectory(P("to", "Big"));
+        File.WriteAllText(P("to", "Big", "old.txt"), "was there");
+        shell.Merge.Add(big);
+        var latest = files.History.Latest;
+        report = await files.TransferAsync([big], P("to"), move: false, "", 0);
+        AssertEqual("Copied 1 item(s). 'Big' went into the folder of that name there. Ctrl+Z cannot take this back.", report.Message, "A merge is no failure, and Ctrl+Z is not taken for it");
+        AssertEqual(null, report.Error, "and has no problem");
+        AssertEqual(P("to", "Big"), string.Join("|", report.Arrived ?? []), "The folder is chosen");
+        AssertTrue(ReferenceEquals(latest, files.History.Latest), "No step: Ctrl+Z would take the old folder too");
+        // Merged and new together: Ctrl+Z holds only the new one, and says so.
+        report = await files.TransferAsync([big, a], P("to"), move: false, "", 0);
+        AssertTrue(report.Message.EndsWith("Ctrl+Z can take back 1 of the 2 item(s).", StringComparison.Ordinal), "Only part is taken back: " + report.Message);
+        await files.UndoAsync(0);
+        AssertEqual("was there", File.ReadAllText(P("to", "Big", "old.txt")), "What was in the folder is never touched");
+        AssertTrue(File.Exists(P("to", "Big", "inside.txt")), "nor what went into it");
+        shell.Merge.Clear();
+        Directory.Delete(P("to", "Big"), recursive: true);
+
         // A source that failed, one that is gone, and a folder refused before the copy are told apart.
         shell.Miss[b] = MissedReason.Failed;
         File.Delete(c);
@@ -3293,6 +3319,21 @@ sealed class TestShell(string bin) : IFileShell
     {
         Meanwhile?.Invoke(target);
         KeptBoth = keepBoth;
+        if (Merge.Count > 0)
+        {
+            var merged = new List<TransferredItem>();
+            foreach (var source in sources.Where(Merge.Contains))
+            {
+                var into = Path.Combine(target, Path.GetFileName(source));
+                foreach (var file in Directory.EnumerateFiles(source))
+                    File.Copy(file, Path.Combine(into, Path.GetFileName(file)), overwrite: true);
+                merged.Add(new TransferredItem(source, into, Merged: true));
+            }
+
+            var (rest, problems, _) = await _plain.TransferAsync(sources.Where(s => !Merge.Contains(s)).ToList(), target, move, owner);
+            return ([.. merged, .. rest], problems, []);
+        }
+
         if (RenameTo is { } name)
         {
             File.Copy(sources[0], Path.Combine(target, name));
@@ -3310,6 +3351,9 @@ sealed class TestShell(string bin) : IFileShell
 
         return await _plain.TransferAsync(sources, target, move, owner);
     }
+
+    /// <summary>Folders that go into a folder of their name that is there, as Windows merges them: told as merged.</summary>
+    public HashSet<string> Merge { get; } = new(PathResolver.Comparer);
 
     /// <summary>Folders that arrive only in part, as when the work is stopped inside them: copied, and told as missed too.</summary>
     public Dictionary<string, MissedReason> Partly { get; } = new(PathResolver.Comparer);

@@ -52,6 +52,8 @@ internal static class Tests
         ("In Vietnamese the windows, the settings and the key table speak it, and nothing is left in English", Vietnamese),
         ("Alt and a pane's number move the selection there, with Shift they copy it", SendToPane),
         ("Files of one name sent to a pane where the name is taken are chosen under the names Windows gave them", SendRenamedToPane),
+        ("Files of one name moved to a pane where the name is taken are chosen under the names Windows gave them, and Ctrl+Z takes each home", MoveRenamedToPane),
+        ("Windows' own copy and move tell a merged folder, the names Windows gave and a source that is gone, and Ctrl+Z takes back exactly that", WindowsFileWork),
         ("A folder whose copy is stopped inside it is told as there in part, not as copied", StoppedInsideFolder),
         ("The panel to go elsewhere brings an open pane forward, opens branches without moving, and takes the pane only where a name is chosen", JumpPanel),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
@@ -840,12 +842,16 @@ internal static class Tests
         await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "StatusText" && (t.Text ?? "").Contains("no pane 3", StringComparison.Ordinal)), "the answer that there is no pane 3");
     }
 
-    private static async Task SendRenamedToPane(Session app)
+    private static Task SendRenamedToPane(Session app) => SendRenamedToPane(app, move: false);
+
+    private static Task MoveRenamedToPane(Session app) => SendRenamedToPane(app, move: true);
+
+    private static async Task SendRenamedToPane(Session app, bool move)
     {
         // Two files of one name, found in two subfolders, into a pane that has that name already: Windows gives both copies
         // a new name without asking, and those are what the target chooses, never the file that was there.
-        var from = Tree(app, "renamed/from", "A/same.txt", "B/same.txt");
-        var to = app.Folder("renamed/to");
+        var from = Tree(app, move ? "renamed-move/from" : "renamed/from", "A/same.txt", "B/same.txt");
+        var to = app.Folder(move ? "renamed-move/to" : "renamed/to");
         File.WriteAllText(Path.Combine(to, "same.txt"), "was there");
         var group = await app.GatherAsync(PaneLayout.Columns(2), from, to);
         await SettleAsync();
@@ -858,12 +864,55 @@ internal static class Tests
         await ClickRowAsync(left, "same.txt");
         await Input.PressAsync(Key.A, Command);
         await WaitAsync(() => Selected(left).Count == 2, "both found files to be chosen");
-        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await Input.PressAsync(Key.D2, move ? KeyModifiers.Alt : KeyModifiers.Alt | KeyModifiers.Shift);
         await WaitAsync(() => Directory.GetFiles(to).Length == 3, "two copies beside the file that was there", timeoutMs: 15000);
         var made = Directory.GetFiles(to).Select(Path.GetFileName).Where(n => n != "same.txt").Order(StringComparer.Ordinal).ToList();
         await WaitAsync(() => Selected(right).Order(StringComparer.Ordinal).SequenceEqual(made), $"the copies {string.Join(", ", made)} to be chosen");
         Check(!Selected(right).Contains("same.txt"), "The file that was there was chosen as if it had just come.");
         Check(File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "The file that was there was changed.");
+        if (!move)
+            return;
+
+        // Each file goes home with Ctrl+Z, under its own name, and the one that was there stays.
+        Check(!File.Exists(Path.Combine(from, "A", "same.txt")) && !File.Exists(Path.Combine(from, "B", "same.txt")), "The files were copied, not moved.");
+        await ClickRowAsync(right, "same.txt");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => File.Exists(Path.Combine(from, "A", "same.txt")) && File.Exists(Path.Combine(from, "B", "same.txt")), "both files to go home", timeoutMs: 15000);
+        Check(File.ReadAllText(Path.Combine(from, "A", "same.txt")) == "A/same.txt" && File.ReadAllText(Path.Combine(from, "B", "same.txt")) == "B/same.txt", "A file went home to the other folder.");
+        Check(Directory.GetFiles(to).Select(Path.GetFileName).SequenceEqual(["same.txt"]) && File.ReadAllText(Path.Combine(to, "same.txt")) == "was there", "Ctrl+Z touched the file that was there, or left a moved one behind.");
+    }
+
+    private static async Task WindowsFileWork(Session app)
+    {
+        // The file work of the app as a pane asks for it, through Windows' own file operation; none of these brings a question.
+        var root = Tree(app, "windows-file-work", "src/A/new.txt", "dst/A/old.txt", "x/same.txt", "y/same.txt", "dst/same.txt");
+        string P(string way) => Path.Combine(root, way.Replace('/', Path.DirectorySeparatorChar));
+        var files = app.Host.Files;
+        var before = files.History.Latest;
+
+        // A folder that goes into the folder of its name that is there.
+        var report = await files.TransferAsync([P("src/A")], P("dst"), move: false, "", 0);
+        Check(report.Error is null, $"A merge was told as a problem: {report.Error}");
+        Check(report.Message == "Copied 1 item(s). 'A' went into the folder of that name there. Ctrl+Z cannot take this back.", $"The merge was told as '{report.Message}'.");
+        Check(report.Arrived is [var folder] && folder == P("dst/A"), $"What arrived: {string.Join(", ", report.Arrived ?? [])}");
+        Check(File.Exists(P("dst/A/new.txt")) && File.ReadAllText(P("dst/A/old.txt")) == "dst/A/old.txt", "The folders were not merged.");
+        Check(ReferenceEquals(before, files.History.Latest), "Ctrl+Z got a step that would take the folder that was there.");
+
+        // Two files of one name moved into a folder that has it: Windows names both anew, and those names are told and kept.
+        report = await files.TransferAsync([P("x/same.txt"), P("y/same.txt")], P("dst"), move: true, "", 0);
+        Check(report.Message == "Moved 2 item(s). 2 item(s) got another name there, as theirs was taken.", $"The move was told as '{report.Message}'.");
+        var arrived = report.Arrived ?? [];
+        Check(arrived.Count == 2 && arrived.All(File.Exists) && !arrived.Contains(P("dst/same.txt")), $"What arrived: {string.Join(", ", arrived)}");
+        report = await files.UndoAsync(0);
+        Check(report.Error is null, $"Ctrl+Z: {report.Error}");
+        Check(File.ReadAllText(P("x/same.txt")) == "x/same.txt" && File.ReadAllText(P("y/same.txt")) == "y/same.txt", "A file did not go home, or went to the other folder.");
+        Check(Directory.GetFiles(P("dst")).Select(Path.GetFileName).SequenceEqual(["same.txt"]) && File.ReadAllText(P("dst/same.txt")) == "dst/same.txt", "Ctrl+Z touched the file that was there.");
+        Check(ReferenceEquals(before, files.History.Latest), "Ctrl+Z took more than the move.");
+
+        // A source that is gone is told once.
+        report = await files.TransferAsync([P("x/gone.txt"), P("x/same.txt")], P("src"), move: false, "", 0);
+        Check(report.Error == "gone.txt: It is no longer there.", $"A gone source was told as '{report.Error}'.");
+        await files.UndoAsync(0);
     }
 
     private static async Task StoppedInsideFolder(Session app)

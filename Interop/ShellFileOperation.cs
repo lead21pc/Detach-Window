@@ -66,8 +66,17 @@ public static class ShellFileOperation
             {
                 if (Item(source) is not { } item)
                 {
-                    errors.Add(Tr("Windows does not know '{0}'.", PathResolver.NameOf(source)));
-                    missed.Add(new MissedItem(source, Path.Exists(source) ? MissedReason.Failed : MissedReason.Gone));
+                    // One that is gone is told as gone by the report; only one that is there and still unknown is a problem of its own.
+                    if (Path.Exists(source))
+                    {
+                        errors.Add(Tr("Windows does not know '{0}'.", PathResolver.NameOf(source)));
+                        missed.Add(new MissedItem(source, MissedReason.Failed));
+                    }
+                    else
+                    {
+                        missed.Add(new MissedItem(source, MissedReason.Gone));
+                    }
+
                     continue;
                 }
 
@@ -88,7 +97,10 @@ public static class ShellFileOperation
             var result = operation.PerformOperations();
             operation.Unadvise(cookie);
             operation.GetAnyOperationsAborted(out var aborted);
-            if (aborted || result is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED)
+            TraceLog.Line($"file operation finished: 0x{result:X8}, aborted {aborted}, stopped {sink.Stopped}");
+            // Windows counts a skip as aborted too; only a stop, by the user or of the whole work, stops what is left.
+            var stopped = sink.Stopped || result is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED;
+            if (stopped)
                 errors.Add(Tr("Stopped before everything was done."));
             else if (result < 0)
                 // Windows has already shown its own message for most problems.
@@ -97,9 +109,9 @@ public static class ShellFileOperation
             missed.AddRange(sink.Missed.Values);
             if (move)
             {
-                // Windows does not report every move. A source that is gone, with its name new in the target, went
-                // there; taking a move back only moves it home, so this can never put anything in the bin.
-                foreach (var source in sources.Where(s => !done.Any(d => PathResolver.Comparer.Equals(d.From, s))))
+                // Windows may say nothing of a move. Only then, a source that is gone, with its name in the target, is
+                // taken to have gone there; what Windows did report, under the name it gave, is never guessed over.
+                foreach (var source in sources.Where(s => !sink.Reported.Contains(s) && !done.Any(d => PathResolver.Comparer.Equals(d.From, s))))
                 {
                     var to = Path.Combine(target, PathResolver.NameOf(source));
                     if (!Path.Exists(source) && Path.Exists(to))
@@ -110,7 +122,7 @@ public static class ShellFileOperation
                 }
             }
 
-            if (aborted || result is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED)
+            if (stopped)
             {
                 // Windows reports a folder as made before it goes into it, so the folder it was in when the work was
                 // stopped has arrived only in part. It stays among what arrived, for Ctrl+Z, and is told as stopped too.
@@ -165,6 +177,12 @@ public static class ShellFileOperation
         /// <summary>The source Windows started on last: the one it was working on if the work was stopped.</summary>
         internal string? Current { get; private set; }
 
+        /// <summary>The sources Windows said something about, whatever it was.</summary>
+        internal HashSet<string> Reported { get; } = new(PathResolver.Comparer);
+
+        /// <summary>Whether the user stopped the work, or answered a question with Cancel; a skip does not stop it.</summary>
+        internal bool Stopped { get; private set; }
+
         private void Begin(IShellItem item)
         {
             if (PathOf(item) is { } from && _sources.Contains(from))
@@ -174,6 +192,8 @@ public static class ShellFileOperation
         private void Note(IShellItem item, IShellItem folder, string? newName, int hr, IShellItem? created)
         {
             TraceLog.Line($"file operation: {PathOf(item)} -> {PathOf(created)} ({PathOf(folder)}, {newName}) 0x{hr:X8}");
+            if (hr is COPYENGINE_E_USER_CANCELLED or ERROR_CANCELLED)
+                Stopped = true;
             if (PathOf(item) is not { } from)
                 return;
             // Items inside a folder that is copied are reported too. They count only for the folder that was asked for:
@@ -187,6 +207,7 @@ public static class ShellFileOperation
             // An item whose name is taken is reported once as pending, before Windows asks, and again with what the user chose.
             if (hr == COPYENGINE_S_PENDING)
                 return;
+            Reported.Add(from);
             if (hr < 0 || hr == COPYENGINE_S_USER_IGNORED)
             {
                 Missed[from] = new MissedItem(
@@ -198,15 +219,14 @@ public static class ShellFileOperation
                 return;
             }
 
-            // A folder merged into one that was there is not new: taking it back would take the old one too.
-            if (hr is COPYENGINE_S_DONT_PROCESS_CHILDREN or COPYENGINE_S_MERGE)
-                return;
             // Windows does not always hand over the item it made; then it is the folder and the name it was given.
+            // A move within one drive is reported as done whole (COPYENGINE_S_DONT_PROCESS_CHILDREN), with where it went.
             var to = PathOf(created) ?? (PathOf(folder) is { } there ? Path.Combine(there, newName is { Length: > 0 } ? newName : PathResolver.NameOf(from)) : null);
             if (to is null)
                 return;
             Missed.Remove(from);
-            Done.Add(new TransferredItem(from, to));
+            // A folder merged into one of its name that was there arrived, but is not new: Ctrl+Z must never take it.
+            Done.Add(new TransferredItem(from, to, Merged: hr == COPYENGINE_S_MERGE));
         }
 
         /// <summary>The source that an item inside a copied or moved folder belongs to.</summary>

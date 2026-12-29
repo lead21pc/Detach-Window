@@ -12,8 +12,11 @@ public sealed record MovedStep(IReadOnlyList<MovedItem> Items, string Descriptio
 
 public sealed record MovedItem(string From, string To);
 
-/// <summary>One item that a copy or move took to <paramref name="To"/>, as the operation itself reported it.</summary>
-public sealed record TransferredItem(string From, string To);
+/// <summary>
+/// One item that a copy or move took to <paramref name="To"/>, as the operation itself reported it. <paramref name="Merged"/>:
+/// a folder that went into a folder of its name that was there, which is not new and is never taken back.
+/// </summary>
+public sealed record TransferredItem(string From, string To, bool Merged = false);
 
 /// <summary>Why a source of a copy or move did not arrive, as far as the system tells it.</summary>
 public enum MissedReason
@@ -82,7 +85,10 @@ public sealed class UndoHistory
     }
 
     /// <summary>The names in a folder, taken before a copy or move so the change can be found afterwards.</summary>
-    public static HashSet<string> NamesIn(string directory)
+    public static HashSet<string> NamesIn(string directory) => TryNamesIn(directory) ?? new HashSet<string>(PathResolver.Comparer);
+
+    /// <summary>The names in a folder, or null when it cannot be read: then nothing is known about what was there.</summary>
+    public static HashSet<string>? TryNamesIn(string directory)
     {
         try
         {
@@ -90,19 +96,22 @@ public sealed class UndoHistory
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new HashSet<string>(PathResolver.Comparer);
+            return null;
         }
     }
 
     /// <summary>
     /// What a copy or move can take back: exactly the items the operation reported, never something another program put
     /// into the folder meanwhile. Items that replaced others, or folders merged into one that was there, are left out:
-    /// what was there before cannot be brought back. <paramref name="namesBefore"/> is the target folder before.
+    /// what was there before cannot be brought back. <paramref name="namesBefore"/> is the target folder before; null
+    /// when it could not be read, and then nothing is taken back, as nothing shows what was there already.
     /// </summary>
-    public static UndoStep? ForTransfer(IReadOnlySet<string> namesBefore, IReadOnlyList<TransferredItem> done, bool move)
+    public static UndoStep? ForTransfer(IReadOnlySet<string>? namesBefore, IReadOnlyList<TransferredItem> done, bool move)
     {
+        if (namesBefore is null)
+            return null;
         var mine = done
-            .Where(item => Path.Exists(item.To) && !namesBefore.Contains(PathResolver.NameOf(item.To)))
+            .Where(item => !item.Merged && Path.Exists(item.To) && !namesBefore.Contains(PathResolver.NameOf(item.To)))
             .DistinctBy(item => item.To, PathResolver.Comparer)
             .ToList();
         if (move)
