@@ -1327,6 +1327,18 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
+        // A drive taken from This PC by mistake would be copied whole; one that is meant to be still can be.
+        if (paths.Where(PathResolver.IsDriveRoot).Select(p => Path.TrimEndingDirectorySeparator(p)).ToList() is { Count: > 0 } drives &&
+            (_window is null ||
+             !await Dialogs.ConfirmAsync(
+                 _window,
+                 Tr("Whole drive"),
+                 Tr(move ? "Move everything on {0} into '{1}'?" : "Copy everything on {0} into '{1}'?", string.Join(", ", drives), PathResolver.NameOf(target)),
+                 Tr(move ? "Move" : "Copy"))))
+        {
+            return;
+        }
+
         ErrorBar.IsVisible = false;
         var report = await _host.Files.TransferAsync(paths, target, move, where, Owner);
         if (report.Error is null)

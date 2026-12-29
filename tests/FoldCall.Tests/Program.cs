@@ -1785,6 +1785,18 @@ static void TestPathResolver()
 
     if (OperatingSystem.IsWindows())
         AssertEqual(@"C:\", WorkspaceCoordinator.NormalizeDirectory("C:"), "NormalizeDirectory treats a bare drive as its root");
+
+    var drive = Path.GetPathRoot(here)!;
+    AssertTrue(PathResolver.IsDriveRoot(drive), "The root of a drive is one");
+    AssertTrue(!PathResolver.IsDriveRoot(here), "A folder on it is not");
+    AssertTrue(!PathResolver.IsDriveRoot(Path.Combine(drive, "Users")), "Nor one just below the root");
+    AssertTrue(!PathResolver.IsDriveRoot(PathResolver.ThisPc), "This PC is not a drive");
+    AssertTrue(!PathResolver.IsDriveRoot("docs"), "Nor is a relative path");
+    if (OperatingSystem.IsWindows())
+    {
+        AssertTrue(PathResolver.IsDriveRoot(@"D:\"), "D:\\ is a drive");
+        AssertTrue(!PathResolver.IsDriveRoot(@"D:\Photos\"), "A folder written with a backslash at its end is not");
+    }
 }
 
 static async Task TestCopyIntoLinkBackIntoSourceAsync()

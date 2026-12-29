@@ -389,6 +389,10 @@
     "Copy Name": "Chép tên",
     "Copy Relative Path": "Chép đường dẫn tương đối",
     "Copied {0} name(s).": "Đã chép {0} tên.",
-    "Copied {0} relative path(s).": "Đã chép {0} đường dẫn tương đối."
+    "Copied {0} relative path(s).": "Đã chép {0} đường dẫn tương đối.",
+    "Whole drive": "Cả một ổ đĩa",
+    "Copy everything on {0} into '{1}'?": "Chép toàn bộ ổ {0} vào thư mục '{1}'?",
+    "Move everything on {0} into '{1}'?": "Chuyển toàn bộ ổ {0} vào thư mục '{1}'?",
+    "Move": "Chuyển"
   }
 }
