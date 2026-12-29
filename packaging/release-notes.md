@@ -1,20 +1,31 @@
-**FoldCall v1.0.0-rc.1.** The first try of 1.0: gather files from many folders and copy them at once, and a question before a whole drive is copied.
+**FoldCall v1.0.0-rc.3.** The next try of 1.0, after v1.0.0-rc.1: everyday file work in fewer steps, a copy that tells what it left undone, a folder tree opened only when asked, and names with numbers in the order of the numbers.
 
 This is a pre-release. Please use it for a while and tell what goes wrong; 1.0.0 follows when nothing new of weight turns up.
 
 ## New
 
-- **Gather, then copy.** Choose files in any window and pick *Add to the collection* in the right-click menu: from several folders, from what a search in the subfolders found, or from what comparing two panes picked out. Then, in the folder you want them in, pick *Copy the collection here*. A look at the collection names that folder in full and each file with the folder it is in, and says that a file whose name is taken is copied under another name while the files already there stay as they are. After the copy each line shows where the file arrived, by the name Windows gave it. What arrived leaves the collection; a file that did not, because it is gone, the copy was stopped, or Windows refused it, stays with the reason, so copying again tries only what is missing. One `Ctrl+Z` takes back exactly the copies of that round.
-- **A whole drive asks first.** Dropping, pasting or sending a drive from This PC into a folder used to start copying the whole drive at once. Now FoldCall asks, naming the drive and the folder, and a drive you mean to copy still can be.
+- **Put into a new folder.** Choose items, pick *Put into a new folder...* in the right-click menu and give a name: FoldCall makes the folder beside them and moves them in. A name that is taken is refused before anything is made. One `Ctrl+Z` brings everything home and removes the folder if nothing else went into it.
+- **Paste into the chosen folder.** With one folder chosen and files copied, *Paste into 'folder'* puts them there without opening it. `Ctrl+V` still pastes into the folder you are in. It has no key, but you can give it one in **Settings → Change keys...**.
+- **Paste as a file.** *Paste as a file...* saves copied text as a `.txt` file, or a picture such as a screenshot as a `.png` file, in the folder you are in, under the name you give. Nothing is ever saved over another file, and `Ctrl+Z` takes it back.
+- **A copy tells what it left undone.** The status now counts what arrived, what was skipped, stopped or failed. A folder in which the copy was stopped, or a file was skipped, is no longer counted as copied: it is named with where it is, so you know it is not complete. A file that Windows gave another name because its own was taken is named with the new one, and what arrives in the folder you are in is chosen there.
+- **Shown from Everything.** Started with the path of a file, FoldCall opens its folder with the file chosen, also while it runs. The README shows how to make *Open Path* of Everything use FoldCall.
+- **What is inside, in WinMerge.** If WinMerge is installed, the menu of a pane in a group opens the two folders in it, or the two files when one is chosen on each side.
+- **Go to another folder.** `Ctrl+G`, or the button beside Up, opens a panel over the pane: *Go to an open pane*, *Visited in this pane*, or *Browse other folders...* with a tree from the folder above. It closes once you are there and changes nothing else.
+- **Who is using this?** In the right-click menu of one file or folder: the programs that hold it, with *Check again* once they let go. Nothing is ever closed.
+- **A list view** beside details and icons, as Explorer has it.
+- **Numbers in names count.** `scan2` now comes before `scan10`, in the list, in search results and in a batch rename.
+- **Rename many from any number.** The batch rename has *Start at*, so `HD##` can go on from `HD98`, or start at 0.
+- **Up chooses where you came from.** Going up chooses the folder you just left.
 
 ## Fixed
 
-- **The count after Windows' question.** When a name was taken and you chose *Skip* or closed Windows' question, the status still said one item was copied, and after *Replace* it said two. It now counts only what Windows copied. `Ctrl+Z` was never wrong about it.
+- **What Alt and a number choose.** After sending files to another pane, the target chose them by the names they had, so a file that was already there could be chosen as if it had just come. It now chooses only what Windows reported arriving, under the name it got.
 
 ## Good to know
 
-- The collection takes files only, never folders, and only copies, never moves. It is for one run of FoldCall: it is not saved, and copying text in the meantime does not touch it.
-- To have FoldCall ready after you sign in, switch on *Start in the tray when signing in* in **Settings → System**. It stays off until you do.
+- *Paste as a file...* saves text in UTF-8 and pictures only as PNG.
+- FoldCall keeps no index of its own and does not ask Everything for anything; Everything only starts FoldCall with a path.
+- WinMerge is never required. Without it the entry is not shown, and FoldCall's own comparison by name, size and date stays as it was.
 
 ## Install
 
@@ -26,23 +37,34 @@ FoldCall is made for Windows and tried out on Windows 10. A package for Linux is
 
 ## Tiếng Việt
 
-**FoldCall v1.0.0-rc.1.** Bản thử đầu tiên của 1.0: gom tệp từ nhiều thư mục rồi chép một lần, và câu hỏi trước khi chép cả một ổ đĩa.
+**FoldCall v1.0.0-rc.3.** Bản thử tiếp theo của 1.0, sau v1.0.0-rc.1: việc tệp hằng ngày gọn hơn, việc chép cho biết phần nào chưa xong, cây thư mục chỉ mở khi cần, và tên có số được xếp theo giá trị của số.
 
 Đây là bản thử trước khi phát hành. Bạn hãy dùng một thời gian và báo những gì không ổn; 1.0.0 sẽ ra khi không còn lỗi đáng kể nào mới.
 
 ### Mới
 
-- **Gom rồi chép.** Chọn tệp ở bất kỳ cửa sổ nào và chọn *Thêm vào danh sách gom* trong menu chuột phải: từ nhiều thư mục, từ kết quả tìm trong thư mục con, hay từ những gì phép đối chiếu hai ô đã chọn ra. Rồi ở thư mục muốn chép vào, chọn *Chép danh sách gom vào đây*. Hộp xem lại ghi đầy đủ thư mục đó, mỗi tệp kèm thư mục chứa nó, và nói rõ: tệp trùng tên sẽ được chép dưới tên khác, tệp có sẵn được giữ nguyên. Sau khi chép, mỗi dòng cho biết tệp đã tới đâu, theo đúng tên Windows đặt. Tệp đã chép rời khỏi danh sách gom; tệp chưa chép được, vì không còn ở đó, vì việc chép bị dừng hay vì Windows từ chối, vẫn ở lại kèm lý do, nên chép lại chỉ thử phần còn thiếu. Một lần `Ctrl+Z` lấy lại đúng các bản chép của lượt đó.
-- **Chép cả một ổ đĩa thì hỏi trước.** Thả, dán hay gửi một ổ đĩa từ This PC vào một thư mục trước đây sẽ chép ngay cả ổ. Giờ FoldCall hỏi trước, nêu tên ổ và thư mục; ổ bạn thật sự muốn chép thì vẫn chép được.
+- **Đưa vào thư mục mới.** Chọn các mục, chọn *Đưa vào thư mục mới…* trong menu chuột phải và đặt tên: FoldCall tạo thư mục ngay cạnh chúng rồi chuyển chúng vào. Tên đã có sẽ bị từ chối trước khi tạo gì. Một lần `Ctrl+Z` đưa mọi thứ về chỗ cũ và xoá thư mục nếu không có gì khác được đặt vào đó.
+- **Dán vào thư mục đang chọn.** Khi chọn một thư mục và đã chép tệp, *Dán vào 'thư mục'* đặt tệp vào đó mà không cần mở nó. `Ctrl+V` vẫn dán vào thư mục đang mở. Lệnh này không có phím sẵn, bạn có thể gán trong **Cài đặt → Đổi phím...**.
+- **Dán thành tệp.** *Dán thành tệp…* lưu văn bản đã chép thành tệp `.txt`, hoặc ảnh như ảnh chụp màn hình thành tệp `.png`, vào thư mục đang mở, với tên bạn đặt. Không bao giờ ghi đè tệp khác, và `Ctrl+Z` lấy lại được.
+- **Việc chép cho biết phần chưa xong.** Thanh trạng thái giờ đếm những gì đã tới, những gì bị bỏ qua, bị dừng hay không thành công. Thư mục mà việc chép bị dừng giữa chừng, hoặc có tệp bị bỏ qua, không còn bị tính là đã chép: FoldCall nêu tên và vị trí của nó để bạn biết nó chưa đủ. Tệp được Windows đặt tên khác vì tên cũ đã có sẽ được nêu bằng tên mới, và những gì tới thư mục đang mở sẽ được chọn sẵn.
+- **Mở từ Everything.** Khi được chạy với đường dẫn của một tệp, FoldCall mở thư mục chứa nó và chọn sẵn tệp đó, kể cả khi đang chạy. README hướng dẫn cách cho *Open Path* của Everything dùng FoldCall.
+- **So nội dung bằng WinMerge.** Nếu máy đã cài WinMerge, menu của một ô trong nhóm mở hai thư mục bằng WinMerge, hoặc hai tệp khi mỗi bên chọn một tệp.
+- **Đi tới thư mục khác.** `Ctrl+G`, hoặc nút cạnh nút Lên, mở một bảng trên ô: *Chuyển tới ô đang mở*, *Đã ghé trong ô này*, hoặc *Duyệt thư mục khác…* với cây thư mục từ thư mục cha. Bảng đóng lại khi bạn đã tới nơi và không thay đổi gì khác.
+- **Ai đang dùng mục này?** Trong menu chuột phải của một tệp hay thư mục: các chương trình đang giữ nó, kèm *Kiểm tra lại* khi chúng đã nhả ra. FoldCall không bao giờ tự đóng gì.
+- **Kiểu xem danh sách** bên cạnh chi tiết và biểu tượng, như Explorer.
+- **Số trong tên được tính theo giá trị.** `scan2` giờ đứng trước `scan10`, trong danh sách, kết quả tìm kiếm và khi đổi tên hàng loạt.
+- **Đổi tên hàng loạt từ số bất kỳ.** Hộp đổi tên hàng loạt có *Bắt đầu từ*, nên `HD##` có thể nối tiếp từ `HD98`, hoặc bắt đầu từ 0.
+- **Lên thì chọn thư mục vừa rời.** Khi đi lên, thư mục bạn vừa rời được chọn sẵn.
 
 ### Đã sửa
 
-- **Số đếm sau câu hỏi của Windows.** Khi trùng tên mà bạn chọn *Skip* hoặc đóng câu hỏi của Windows, thanh trạng thái vẫn ghi đã chép một mục, còn sau *Replace* thì ghi hai. Giờ chỉ đếm những gì Windows thật sự đã chép. `Ctrl+Z` thì chưa bao giờ sai ở chỗ này.
+- **Những gì Alt và số chọn.** Sau khi gửi tệp sang ô khác, ô đích chọn tệp theo tên chúng có ở nguồn, nên một tệp vốn đã có có thể bị chọn như thể vừa tới. Giờ ô đích chỉ chọn những gì Windows báo là đã tới, theo đúng tên được đặt.
 
 ### Cần biết
 
-- Danh sách gom chỉ nhận tệp, không nhận thư mục, và chỉ chép, không di chuyển. Nó chỉ sống trong một lần chạy FoldCall: không được lưu, và việc chép chữ trong lúc đó không làm mất nó.
-- Muốn FoldCall sẵn sàng ngay sau khi đăng nhập, hãy bật *Chạy sẵn trong khay khi đăng nhập* trong **Cài đặt → Hệ thống**. Tuỳ chọn này tắt cho tới khi bạn bật.
+- *Dán thành tệp…* lưu văn bản theo UTF-8 và ảnh chỉ ở dạng PNG.
+- FoldCall không tự lập chỉ mục và không hỏi Everything điều gì; Everything chỉ chạy FoldCall với một đường dẫn.
+- WinMerge không bắt buộc. Không có nó thì mục này không hiện, và phép đối chiếu theo tên, kích thước và ngày của FoldCall vẫn như cũ.
 
 ### Cách cài
 
