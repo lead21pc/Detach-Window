@@ -1396,7 +1396,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
             await TransferAsync(paths, target, cut, string.Empty);
     }
 
-    private async Task TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
+    /// <summary>Copies or moves, after asking about a whole drive; null when the user said no.</summary>
+    private async Task<FileReport?> TransferAsync(IReadOnlyList<string> paths, string target, bool move, string where)
     {
         // A drive taken from This PC by mistake would be copied whole; one that is meant to be still can be.
         if (paths.Where(PathResolver.IsDriveRoot).Select(p => Path.TrimEndingDirectorySeparator(p)).ToList() is { Count: > 0 } drives &&
@@ -1407,14 +1408,14 @@ public sealed partial class FolderPane : UserControl, IDisposable
                  Tr(move ? "Move everything on {0} into '{1}'?" : "Copy everything on {0} into '{1}'?", string.Join(", ", drives), PathResolver.NameOf(target)),
                  Tr(move ? "Move" : "Copy"))))
         {
-            return;
+            return null;
         }
 
         ErrorBar.IsVisible = false;
         var report = await _host.Files.TransferAsync(paths, target, move, where, Owner);
         if (report.Error is null)
             await RefreshAsync();
-        Show(report);
+        Show(report);        return report;
     }
 
     private nint Owner => _window?.Handle ?? IntPtr.Zero;
@@ -1523,8 +1524,9 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         var target = _host.PaneFor(targetId);
         var directory = _coordinator.FindWindow(targetId)!.Directory;
-        await TransferAsync(paths, directory, move && !InThisPc(), Tr(" to {0} ({1})", number, PathResolver.NameOf(directory)));
-        target.ShowArrived(paths.Select(p => Path.Combine(directory, Path.GetFileName(Path.TrimEndingDirectorySeparator(p)))).ToList());
+        // What Windows reports it made, under the name it gave: nothing when it skipped or was stopped.
+        if (await TransferAsync(paths, directory, move && !InThisPc(), Tr(" to {0} ({1})", number, PathResolver.NameOf(directory))) is { Arrived: { Count: > 0 } arrived })
+            target.ShowArrived(arrived);
     }
 
     /// <summary>Selects what was just sent here, once the list has it.</summary>

@@ -788,9 +788,22 @@ internal static class Tests
         await WaitAsync(() => File.Exists(Path.Combine(to, "one.txt")) && File.Exists(Path.Combine(from, "one.txt")), "the copy");
         await WaitAsync(() => Selected(right) is ["one.txt"], "the copy to be chosen where it arrived");
 
+        // The name is taken now: Windows asks, and nothing arrives when its question is closed. The file that was
+        // there is not chosen as if it had just come.
+        await ClickRowAsync(right, "one.txt");
+        right.Find<ListBox>("DetailsListView")!.SelectedItems!.Clear();
+        await ClickRowAsync(left, "one.txt");
+        await Input.PressAsync(Key.D2, KeyModifiers.Alt | KeyModifiers.Shift);
+        await WaitAsync(() => Input.CloseWindowOfClass("OperationStatusWindow"), "Windows' question about the taken name", timeoutMs: 15000);
+        await WaitAsync(() => group.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains("Copied 0 item(s)", StringComparison.Ordinal)),
+            "the copy to be told as nothing copied");
+        await SettleAsync();
+        Check(Selected(right).Count == 0, $"{string.Join(", ", Selected(right))} was chosen although nothing arrived.");
+
         await ClickRowAsync(left, "two.txt");
         await Input.PressAsync(Key.D2, KeyModifiers.Alt);
         await WaitAsync(() => File.Exists(Path.Combine(to, "two.txt")) && !File.Exists(Path.Combine(from, "two.txt")), "the move");
+        await WaitAsync(() => Selected(right) is ["two.txt"], "the moved file to be chosen where it arrived");
 
         await ClickRowAsync(left, "one.txt");
         await Input.PressAsync(Key.D3, KeyModifiers.Alt);

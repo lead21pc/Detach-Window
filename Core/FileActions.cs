@@ -40,8 +40,11 @@ public interface IFileShell
 /// <summary>A program that holds an item open, with what it holds: the item itself, or for a folder what is inside.</summary>
 public sealed record ItemUser(int ProcessId, string Program, IReadOnlyList<string> Paths);
 
-/// <summary>What a file action has to tell: a line for the status, the problems if any, and what to select after.</summary>
-public sealed record FileReport(string Message, string? Error = null, string? Select = null)
+/// <summary>
+/// What a file action has to tell: a line for the status, the problems if any, what to select after, and for a copy or
+/// move the items that arrived, where the system reported them, never where they were expected.
+/// </summary>
+public sealed record FileReport(string Message, string? Error = null, string? Select = null, IReadOnlyList<string>? Arrived = null)
 {
     public static FileReport Failed(string error, string title = "") => new(title, error);
 }
@@ -71,20 +74,20 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                 wanted.Add(source);
         }
 
-        var done = 0;
+        IReadOnlyList<string> arrived = [];
         if (wanted.Count > 0)
         {
             var before = await Task.Run(() => UndoHistory.NamesIn(target));
             var (transferred, problems, _) = await shell.TransferAsync(wanted, target, move, owner);
             errors.AddRange(problems);
             History.Push(await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move)));
-            done = transferred.Count;
+            arrived = transferred.Select(t => t.To).Distinct(PathResolver.Comparer).ToList();
         }
 
-        var summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", done, where);
+        var summary = Tr(move ? "Moved {0} item(s){1}" : "Copied {0} item(s){1}", arrived.Count, where);
         return errors.Count == 0
-            ? new FileReport($"{summary}.")
-            : FileReport.Failed(FileOperationService.SummarizeErrors(errors), Tr("{0}, with {1} problem(s)", summary, errors.Count));
+            ? new FileReport($"{summary}.", Arrived: arrived)
+            : new FileReport(Tr("{0}, with {1} problem(s)", summary, errors.Count), FileOperationService.SummarizeErrors(errors), Arrived: arrived);
     }
 
     /// <summary>

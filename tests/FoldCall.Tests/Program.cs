@@ -1515,6 +1515,7 @@ static async Task TestUndoTakesOnlyWhatItDid()
         shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "B.txt"), "not ours");
         var report = await files.TransferAsync([a], to, move: false, "", 0);
         AssertEqual(null, report.Error, "The copy worked");
+        AssertEqual(Path.Combine(to, "A.txt"), string.Join("|", report.Arrived ?? []), "What arrived is what the copy reported, not what another program made");
         shell.Meanwhile = null;
         AssertEqual("Copy of 1 item", files.History.Latest?.Description, "Only the copy is in the history");
         report = await files.UndoAsync(0);
@@ -1526,11 +1527,21 @@ static async Task TestUndoTakesOnlyWhatItDid()
         // Windows gave the copy another name, as with "Keep both": that one goes, the one that was there stays.
         File.WriteAllText(Path.Combine(to, "A.txt"), "old");
         shell.RenameTo = "A (2).txt";
-        await files.TransferAsync([a], to, move: false, "", 0);
+        report = await files.TransferAsync([a], to, move: false, "", 0);
+        AssertEqual(Path.Combine(to, "A (2).txt"), string.Join("|", report.Arrived ?? []), "What arrived is under the name it was given, not the one it had");
         shell.RenameTo = null;
         await files.UndoAsync(0);
         AssertTrue(!File.Exists(Path.Combine(to, "A (2).txt")), "The renamed copy is taken back");
         AssertEqual("old", File.ReadAllText(Path.Combine(to, "A.txt")), "The one that was there stays");
+
+        // Skipped: nothing arrived, so nothing is to be chosen in the target, and the file there is left alone.
+        shell.Miss[a] = MissedReason.Skipped;
+        var steps = files.History.Latest;
+        report = await files.TransferAsync([a], to, move: false, "", 0);
+        AssertEqual(0, report.Arrived?.Count ?? -1, "Nothing arrived");
+        AssertEqual("Copied 0 item(s).", report.Message, "and none is counted");
+        AssertTrue(ReferenceEquals(steps, files.History.Latest), "and Ctrl+Z gets no step");
+        shell.Miss.Clear();
 
         // A move goes back home, also when something else arrived meanwhile.
         shell.Meanwhile = target => File.WriteAllText(Path.Combine(target, "C.txt"), "not ours");

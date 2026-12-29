@@ -272,6 +272,20 @@ internal static partial class Input
     [LibraryImport("user32.dll")]
     private static partial int GetSystemMetrics(int index);
 
+    /// <summary>Closes the first window of the class, as its close button does; false while there is none.</summary>
+    public static bool CloseWindowOfClass(string className)
+    {
+        var window = FindWindowW(className, null);
+        return window != IntPtr.Zero && PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial IntPtr FindWindowW(string? className, string? title);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
     private const string Graphics = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
 
     private readonly record struct CGPoint(double X, double Y);
