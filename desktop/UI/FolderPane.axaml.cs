@@ -1051,6 +1051,12 @@ public sealed partial class FolderPane : UserControl, IDisposable
             if (!InThisPc())
                 Add(Tr(OperatingSystem.IsWindows() ? "Delete to Recycle Bin" : "Move to Trash"), "Del", DeleteSelectedAsync);
             Add(Tr("Copy Path"), null, CopyPathsAsync);
+            // It says what it will copy: the names, or for items found below, their way from the folder searched.
+            if (!InThisPc())
+            {
+                var relative = FileOperationService.NamesNeedFolders(selected.Select(vm => vm.Entry));
+                Add(Tr(relative ? "Copy Relative Path" : "Copy Name"), null, CopyNamesAsync);
+            }
         }
 
         if (_slot is not null)
@@ -1292,6 +1298,25 @@ public sealed partial class FolderPane : UserControl, IDisposable
         ReportStatus(Tr("Copied {0} path(s).", paths.Count));
     }
 
+    private async Task CopyNamesAsync()
+    {
+        var entries = InShownOrder(Selected).Select(vm => vm.Entry).ToList();
+        if (entries.Count == 0)
+            return;
+        await TopLevel.GetTopLevel(this)!.Clipboard!.SetTextAsync(FileOperationService.NamesText(entries));
+        var relative = FileOperationService.NamesNeedFolders(entries);
+        ReportStatus(Tr(relative ? "Copied {0} relative path(s)." : "Copied {0} name(s).", entries.Count));
+    }
+
+    /// <summary>The items in the order the list shows them, not in the order they were chosen.</summary>
+    private List<FileEntryViewModel> InShownOrder(IEnumerable<FileEntryViewModel> items)
+    {
+        var shown = new Dictionary<FileEntryViewModel, int>();
+        for (var i = 0; i < _visibleItems.Count; i++)
+            shown[_visibleItems[i]] = i;
+        return items.OrderBy(vm => shown.TryGetValue(vm, out var i) ? i : int.MaxValue).ToList();
+    }
+
     private async Task PasteAsync()
     {
         var target = _state.Directory;
@@ -1360,10 +1385,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             return;
         }
 
-        var shown = new Dictionary<FileEntryViewModel, int>();
-        for (var i = 0; i < _visibleItems.Count; i++)
-            shown[_visibleItems[i]] = i;
-        var files = selected.OrderBy(vm => shown.TryGetValue(vm, out var i) ? i : int.MaxValue).ToList();
+        var files = InShownOrder(selected);
         var paths = files.Select(vm => vm.FullPath).ToList();
         var where = files.Any(vm => vm.IsFound) ? files.Select(vm => Path.GetDirectoryName(vm.FullPath) ?? string.Empty).ToList() : null;
         var names = await BatchRenameDialog.AskAsync(window, paths, where);

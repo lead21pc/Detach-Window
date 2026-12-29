@@ -3,6 +3,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
@@ -71,7 +72,8 @@ internal static class Tests
         ("F11 lets one pane fill the window and shows all again, with the shape and the others as they were", ZoomPane),
         ("Linked panes go to the same month on both sides, stay put where one lacks it, and line up again, also on Back and Forward", LinkedPanes),
         ("In a group of three, compare and link ask which pane, and work with the one chosen, also while a pane fills the window", ThreePanes),
-        ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists)
+        ("Two quick presses of Back go back two folders, and a right click on Back or Forward lists the folders to go straight to", BackAndForwardLists),
+        ("Copy Name copies the names in the order shown, and the way below the open folder for found items", CopyNames)
     ];
 
     private static void Check(bool condition, string message)
@@ -1803,6 +1805,44 @@ internal static class Tests
         await Input.PressAsync(Key.Escape);
         await ClickAsync(pane, "ForwardButton");
         await WaitAsync(() => DirectoryOf(pane) == c, $"C again by Forward, not {DirectoryOf(pane)}");
+    }
+
+    private static async Task CopyNames(Session app)
+    {
+        var root = Tree(app, "names/Ho so", "b.txt", "a.txt", "c.txt", "Khach A/hoadon.pdf", "Khach B/hoadon.pdf");
+        var window = await app.OpenAsync(root, 60, 60, 760);
+        var pane = window.Pane;
+        await WaitAsync(() => Names(pane).Count == 5, "the folder");
+        await window.ActivateAsync();
+        await WaitAsync(() => window.IsActive, "the window");
+
+        // Chosen as c, then a: copied as the list shows them.
+        await ClickRowAsync(pane, "c.txt");
+        List(pane).SelectedItems!.Add(pane.VisibleItems.Single(i => i.Name == "a.txt"));
+        await SettleAsync();
+        await Input.RightClickAsync(await RowAsync(pane, "a.txt"));
+        await WaitAsync(() => MenuOf(window).Contains("Copy Name") && !MenuOf(window).Contains("Copy Relative Path"), $"Copy Name in the menu, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "Copy Name");
+        await WaitAsync(() => StatusOf(window).Contains("Copied 2 name(s).", StringComparison.Ordinal), $"the status, not '{StatusOf(window)}'");
+        var text = await window.Clipboard!.TryGetTextAsync();
+        Check(text == string.Join(Environment.NewLine, "a.txt", "c.txt"), $"The clipboard has '{text}'.");
+
+        // Found below: their way from the open folder, so the two of one name stay apart.
+        await SearchAsync(pane, "hoadon");
+        await ClickAsync(pane, "SubfoldersButton");
+        await WaitAsync(() => Names(pane).Count == 2, "the two found");
+        await window.ActivateAsync();
+        List(pane).SelectedItems!.Clear();
+        foreach (var item in pane.VisibleItems.ToList())
+            List(pane).SelectedItems!.Add(item);
+        await SettleAsync();
+        await Input.RightClickAsync(await RowAsync(pane, "hoadon.pdf"));
+        await WaitAsync(() => MenuOf(window).Contains("Copy Relative Path") && !MenuOf(window).Contains("Copy Name"), $"Copy Relative Path in the menu, not {string.Join(", ", MenuOf(window))}");
+        await ChooseAsync(window, "Copy Relative Path");
+        await WaitAsync(() => StatusOf(window).Contains("Copied 2 relative path(s).", StringComparison.Ordinal), $"the status, not '{StatusOf(window)}'");
+        text = await window.Clipboard!.TryGetTextAsync();
+        var lines = text?.Split(Environment.NewLine).Order(StringComparer.Ordinal).ToList() ?? [];
+        Check(lines.SequenceEqual([Path.Combine("Khach A", "hoadon.pdf"), Path.Combine("Khach B", "hoadon.pdf")]), $"The clipboard has '{text}'.");
     }
 
     /// <summary>Clicks the item of an open menu of this window whose text starts so.</summary>

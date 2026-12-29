@@ -385,6 +385,10 @@
     "New Folder": "Thư mục mới",
     "Go to Folder...": "Đến thư mục...",
     "New Folder Window": "Cửa sổ thư mục mới",
-    "Not there any more: {0}": "Không còn thư mục: {0}"
+    "Not there any more: {0}": "Không còn thư mục: {0}",
+    "Copy Name": "Chép tên",
+    "Copy Relative Path": "Chép đường dẫn tương đối",
+    "Copied {0} name(s).": "Đã chép {0} tên.",
+    "Copied {0} relative path(s).": "Đã chép {0} đường dẫn tương đối."
   }
 }

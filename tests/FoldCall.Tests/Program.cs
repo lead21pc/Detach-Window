@@ -88,7 +88,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A rename refuses a name that Windows would change or keeps for itself, and changes nothing", TestRenameRefusesNamesWindowsWouldChangeAsync),
     ("Type and drive names speak the language in use", Sync(TestTypeAndDriveNamesAreTranslated)),
     ("Two quick presses of Back go back two folders, and a folder chosen in the list of Back is reached at once", Sync(TestHistoryStepsAtOnce)),
-    ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders))
+    ("A folder of the history that is gone is left out, and the pane keeps its place", Sync(TestHistoryDropsGoneFolders)),
+    ("Copied names are one line each, in the order given, with the way below the open folder for found items", Sync(TestCopiedNames))
 };
 
 var passed = 0;
@@ -1037,6 +1038,23 @@ static void TestHistoryDropsGoneFolders()
     history.Step(-1);
     history.NotThere(stepped: false);
     AssertTrue(history.Behind.SequenceEqual([b]) && !history.CanGoForward, "The pane is still at C with B behind it: " + string.Join(", ", history.Behind));
+}
+
+static void TestCopiedNames()
+{
+    FileEntry Entry(string name, string? within, bool folder = false) =>
+        new(Rooted("Work", within ?? "", name), name, folder, 0, DateTime.MinValue, "", "", Within: within);
+
+    var plain = new[] { Entry("Phụ lục 02.pdf", null), Entry("Biên bản bàn giao.docx", null), Entry("Hồ sơ", null, folder: true) };
+    AssertTrue(!FileOperationService.NamesNeedFolders(plain), "Items of the open folder need only their names");
+    AssertEqual(string.Join(Environment.NewLine, "Phụ lục 02.pdf", "Biên bản bàn giao.docx", "Hồ sơ"), FileOperationService.NamesText(plain), "One name a line, folders too, in the order given");
+
+    var found = new[] { Entry("Hóa đơn.pdf", "Khách B"), Entry("Hóa đơn.pdf", "Khách A"), Entry("Ghi chú.txt", "") };
+    AssertTrue(FileOperationService.NamesNeedFolders(found), "Found items below need their way");
+    AssertEqual(string.Join(Environment.NewLine, Path.Combine("Khách B", "Hóa đơn.pdf"), Path.Combine("Khách A", "Hóa đơn.pdf"), "Ghi chú.txt"),
+        FileOperationService.NamesText(found), "Two files of one name are told apart, and one found in the open folder is only its name");
+    AssertTrue(!FileOperationService.NamesNeedFolders([found[2]]), "One found right in the open folder needs only its name");
+    AssertTrue(!FileOperationService.NamesText(found).Contains(Rooted("Work"), StringComparison.Ordinal), "Nothing of the path above the open folder is copied");
 }
 
 static string Rooted(params string[] parts) => Path.Combine([Path.GetPathRoot(Path.GetTempPath())!, .. parts]);

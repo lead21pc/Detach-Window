@@ -524,6 +524,16 @@ public static class FileOperationService
             : Tr(" | {0} selected, {1} in {2} file(s); folders not counted", selected.Count, total, files.Count);
     }
 
+    /// <summary>Whether some of these were found below the open folder, so that their names alone would not say where they are.</summary>
+    public static bool NamesNeedFolders(IEnumerable<FileEntry> entries) => entries.Any(e => !string.IsNullOrEmpty(e.Within));
+
+    /// <summary>
+    /// One line for each item, in the order given: its name, or for one found below the open folder its way from there,
+    /// such as <c>Client A\Invoice.pdf</c>. Nothing of the path above the open folder is in it.
+    /// </summary>
+    public static string NamesText(IEnumerable<FileEntry> entries) =>
+        string.Join(Environment.NewLine, entries.Select(e => string.IsNullOrEmpty(e.Within) ? e.Name : Path.Combine(e.Within, e.Name)));
+
     public static string FormatSize(long bytes)
     {
         if (bytes < 1024)
