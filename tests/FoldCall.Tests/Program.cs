@@ -854,8 +854,9 @@ static void WithTempDirectory(Action<string> body)
 static void TestUnreadStateIsNeverSavedOver() => WithTempDirectory(root =>
 {
     var path = Path.Combine(root, "state.json");
+    var (one, two) = (Path.Combine(root, "Keep one"), Path.Combine(root, "Keep two"));
     var c = new WorkspaceCoordinator();
-    var preset = c.SavePreset("Keep me", [Group(PaneLayout.Auto(2), @"C:\Keep one", @"C:\Keep two")]);
+    var preset = c.SavePreset("Keep me", [Group(PaneLayout.Auto(2), one, two)]);
     var key = new Shortcut(Shortcut.Control | Shortcut.Alt, 0x4B);
     preset.Key = key;
     WorkspaceStorage.Save(c.ToPersistedState(), path);
@@ -881,7 +882,7 @@ static void TestUnreadStateIsNeverSavedOver() => WithTempDirectory(root =>
     AssertEqual(1, again.Presets!.Count, "The preset is back");
     AssertEqual("Keep me", again.Presets[0].Name, "with its name");
     AssertEqual(key, again.Presets[0].Key, "with its key");
-    AssertTrue(again.Presets[0].Items.Single().Directories.SequenceEqual([@"C:\Keep one", @"C:\Keep two"]), "with its folders");
+    AssertTrue(again.Presets[0].Items.Single().Directories.SequenceEqual([one, two]), "with its folders");
     AssertTrue(new StateSaver(() => again, path).Save(), "Once read, it is saved as usual");
     AssertEqual(1, WorkspaceStorage.Load(path).Presets!.Count, "and still holds the preset");
 });
