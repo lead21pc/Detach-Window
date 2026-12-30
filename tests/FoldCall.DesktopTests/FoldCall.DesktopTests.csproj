@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\desktop\FoldCall.Desktop.csproj" />
+    <Compile Include="..\FoldCall.Tests\UndoSafety.cs" Link="UndoSafety.cs" />
   </ItemGroup>
 </Project>

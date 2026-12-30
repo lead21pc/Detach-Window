@@ -104,7 +104,7 @@ var tests = new (string Name, Func<Task> Run)[]
 var passed = 0;
 var failed = 0;
 
-foreach (var (name, run) in tests)
+foreach (var (name, run) in tests.Concat(UndoSafety.Cases))
 {
     try
     {
@@ -1588,7 +1588,7 @@ static async Task TestUndoTakesOnlyWhatItDid()
         AssertTrue(!Directory.Exists(made), "The new folder is taken back");
         report = await files.UndoAsync(0);
         AssertTrue(report.Error?.Contains("is gone", StringComparison.Ordinal) == true, "A rename of a deleted item cannot be taken back: " + report.Error);
-        AssertEqual("Nothing to undo.", (await files.UndoAsync(0)).Message, "And then there is nothing more");
+        AssertTrue((await files.UndoAsync(0)).Error is not null, "The failed rename remains pending for retry");
         report = await files.TransferAsync([a], PathResolver.ThisPcName, move: false, "", 0);
         AssertTrue(report.Error is not null, "Nothing is pasted into This PC");
     }
@@ -3078,7 +3078,7 @@ static async Task TestMoveIntoNewFolderAsync()
         await files.MoveIntoNewFolderAsync([a, b], "Trip", 0);
         File.WriteAllText(P("here", "Trip", "later.txt"), "not ours");
         report = await files.UndoAsync(0);
-        AssertEqual("'Trip' stays, as something is still in it.", report.Error, "The folder stays, and says why");
+        AssertEqual($"Kept folder '{P("here", "Trip")}': it is not empty, or its identity could not be verified.", report.Error, "The folder stays, and says why");
         AssertEqual("Trip|a.txt|b.txt|sub", Names(P("here")), "The files are home");
         AssertEqual("later.txt", Names(P("here", "Trip")), "What came later is kept");
         Directory.Delete(P("here", "Trip"), recursive: true);
@@ -3129,11 +3129,11 @@ static async Task TestUndoKeepsWhatChangedLaterAsync()
             Directory.CreateDirectory(P("bin"));
         }
 
-        // Nothing changed since the copy: the folder goes whole.
+        // Nothing changed since the copy: recycle the verified files individually and remove empty folders.
         await files.TransferAsync([P("from", "A")], P("to"), move: false, "", 0);
         var report = await files.UndoAsync(0);
         AssertEqual(null, report.Error, "A copy as it was made is taken back: " + report.Error);
-        AssertTrue(!Directory.Exists(P("to", "A")) && Bin() == "A", "whole, into the bin");
+        AssertTrue(!Directory.Exists(P("to", "A")) && Bin() == "a.txt|b.txt|c.txt", "Verified files go to the bin and empty folders are removed");
         EmptyBin();
 
         // Another program adds a file, changes one and puts another in the place of a third: those stay, the rest goes.
@@ -3358,6 +3358,7 @@ static async Task TestFileCollectionAsync()
 
 sealed class TestShell(string bin) : IFileShell
 {
+    public Func<string, string?>? CaptureIdentity => OperatingSystem.IsWindows() ? UndoIdentity.Capture : null;
     /// <summary>What WhoUsesAsync answers, and how often it was asked.</summary>
     public IReadOnlyList<ItemUser> Users { get; set; } = [];
     public int AskedWhoUses { get; private set; }

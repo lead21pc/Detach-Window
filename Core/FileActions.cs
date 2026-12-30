@@ -8,6 +8,11 @@ namespace FoldCall.Core;
 /// </summary>
 public interface IFileShell
 {
+    /// <summary>Platform item identity for undo. A failed capture returns null; no metadata fallback is allowed.</summary>
+    Func<string, string?>? CaptureIdentity => null;
+
+    /// <summary>Whether this shell can verify a return between these locations, without guessing across volumes.</summary>
+    bool CanVerifyMoveBack(MovedItem item) => true;
     /// <summary>
     /// Copies or moves into a folder; tells each item that arrived and where, as the operation saw it, and the sources it
     /// knows did not arrive, with why. A folder that arrived only in part is in both lists. A source in neither list is
@@ -57,6 +62,7 @@ public sealed record FileReport(string Message, string? Error = null, string? Se
 public sealed class FileActions(UndoHistory history, IFileShell shell)
 {
     public UndoHistory History { get; } = history;
+    private readonly SemaphoreSlim _undoGate = new(1, 1);
 
     public async Task<FileReport> TransferAsync(IReadOnlyList<string> sources, string target, bool move, string where, nint owner)
     {
@@ -84,7 +90,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             var before = await Task.Run(() => UndoHistory.TryNamesIn(target));
             (transferred, var problems, missed) = await shell.TransferAsync(wanted, target, move, owner);
             errors.AddRange(problems);
-            step = await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move));
+            step = await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move, shell.CaptureIdentity));
             History.Push(step);
         }
 
@@ -101,9 +107,9 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         var arrived = transferred.Select(t => t.To).Distinct(PathResolver.Comparer).Count();
         var held = step switch
         {
-            CreatedStep created => created.Paths.Count,
-            MovedStep moved => moved.Items.Count,
-            IntoNewFolderStep into => into.Items.Count,
+            CreatedStep created => created.Paths.Count(created.Made.ContainsKey),
+            MovedStep moved => moved.Items.Count(i => moved.Made.ContainsKey(i.To)),
+            IntoNewFolderStep into => into.Items.Count(i => into.Made.ContainsKey(i.To)),
             _ => 0,
         };
         if (arrived == 0 || held >= arrived)
@@ -214,7 +220,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             // Gathered from many places, files of one name are common: they all arrive, and nothing in the target is replaced.
             var (transferred, problems, missed) = await shell.TransferAsync(wanted, target, move: false, owner, keepBoth: true);
             errors.AddRange(problems);
-            var step = await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false));
+            var step = await Task.Run(() => UndoHistory.ForTransfer(before, transferred, move: false, shell.CaptureIdentity));
             History.Push(step);
             undo = UndoNote(transferred, step);
             // Arrived means the file that the system reported making is there.
@@ -275,10 +281,14 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             return FileReport.Failed(error);
 
         var (transferred, problems, missed) = await shell.TransferAsync(paths, folder, move: true, owner);
-        var step = await Task.Run(() => UndoHistory.ForTransfer(new HashSet<string>(PathResolver.Comparer), transferred, move: true));
+        var step = await Task.Run(() => UndoHistory.ForTransfer(new HashSet<string>(PathResolver.Comparer), transferred, move: true, shell.CaptureIdentity));
         UndoStep? into = null;
         if (step is MovedStep moved)
-            History.Push(into = new IntoNewFolderStep(folder, moved.Items, Tr("New folder '{0}' with {1}", name, UndoHistory.Items(moved.Items.Count))));
+            History.Push(into = new IntoNewFolderStep(folder, moved.Items, Tr("New folder '{0}' with {1}", name, UndoHistory.Items(moved.Items.Count)))
+            {
+                Made = moved.Made,
+                Container = await Task.Run(() => UndoHistory.Marks([folder], shell.CaptureIdentity, tree: false)),
+            });
         else
             await Task.Run(() => RemoveIfEmpty(folder));
 
@@ -299,7 +309,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             // Something came into it meanwhile, or it is held: it stays.
         }
 
-        return !Directory.Exists(folder);
+        return UndoHistory.IsVacant(folder);
     }
 
     public async Task<FileReport> RenameAsync(string path, string newName)
@@ -489,7 +499,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
         if (error is not null)
             return FileReport.Failed(error);
 
-        History.Push(new CreatedStep([path], await Task.Run(() => UndoHistory.Marks([path])), Tr("New file '{0}'", name)));
+        History.Push(new CreatedStep([path], await Task.Run(() => UndoHistory.Marks([path], shell.CaptureIdentity)), Tr("New file '{0}'", name)));
         return new FileReport(Tr("Created '{0}'.", name), Select: path);
     }
 
@@ -523,7 +533,7 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
             return FileReport.Failed(error ?? Tr("Could not create folder."));
 
         var name = PathResolver.NameOf(created);
-        History.Push(new CreatedStep([created], await Task.Run(() => UndoHistory.Marks([created])), Tr("New folder '{0}'", name)));
+        History.Push(new CreatedStep([created], await Task.Run(() => UndoHistory.Marks([created], shell.CaptureIdentity)), Tr("New folder '{0}'", name)));
         return new FileReport(Tr("Created '{0}'.", name), Select: created);
     }
 
@@ -546,50 +556,51 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
     /// <summary>Takes back the latest file work of the app, wherever it was done.</summary>
     public async Task<FileReport> UndoAsync(nint owner)
     {
-        if (!History.TryPop(out var step))
-            return new FileReport(Tr("Nothing to undo."));
-
-        var error = await UndoAsync(step, owner);
-        return error is null
-            ? new FileReport(Tr("Undone: {0}.", step.Description))
-            : FileReport.Failed(error, Tr("Could not undo all of it: {0}", step.Description));
+        if (!await _undoGate.WaitAsync(0))
+            return FileReport.Failed(Tr("An undo is already running."));
+        try
+        {
+            if (History.Latest is not { } step)
+                return new FileReport(Tr("Nothing to undo."));
+            UndoResult result;
+            try { result = await UndoStepAsync(step, owner); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+            {
+                result = Unknown(step, ex.Message);
+            }
+            History.Complete(step, result.Remaining);
+            return result.Error is null
+                ? new FileReport(Tr("Undone: {0}.", step.Description))
+                : FileReport.Failed(result.Error, Tr("Could not undo all of it: {0}", step.Description));
+        }
+        finally { _undoGate.Release(); }
     }
 
-    private async Task<string?> UndoAsync(UndoStep step, nint owner)
+    private sealed record UndoResult(string? Error, UndoStep? Remaining);
+
+    private static UndoResult Unknown(UndoStep step, string problem)
+    {
+        var message = Tr("The result of undo is uncertain. Kept its record and stopped here. This step will not be retried automatically; check the files manually.");
+        return new UndoResult(problem + "\n" + message, new UncertainStep(step, problem + "\n" + message));
+    }
+
+    private async Task<UndoResult> UndoStepAsync(UndoStep step, nint owner)
     {
         switch (step)
         {
+            case UncertainStep uncertain:
+                return new UndoResult(uncertain.Problem, uncertain);
             case CreatedStep created:
-                // Only what is still as the step made it goes to the bin; what was added, changed or replaced since stays.
-                var (whole, files, folders, kept) = await Task.Run(() => UndoHistory.Unchanged(created));
-                var unmade = new List<string>();
-                var bin = whole.Concat(files).ToList();
-                if (bin.Count > 0 && await shell.TrashAsync(bin, owner) is { } trashError)
-                    unmade.Add(trashError);
-                else
-                    await Task.Run(() => folders.ForEach(f => RemoveIfEmpty(f)));
-                if (kept > 0)
-                    unmade.Add(Tr("Kept: {0}, as added, changed or replaced after this step, or not readable.", UndoHistory.Items(kept)));
-                return unmade.Count == 0 ? null : FileOperationService.SummarizeErrors(unmade);
-
+                return await UndoCreatedAsync(created, owner);
             case MovedStep moved:
-                var back = await Task.Run(() => moved.Items.Where(i => Path.Exists(i.To) && !Path.Exists(i.From)).ToList());
-                var blocked = moved.Items.Count - back.Count;
-                var moveError = back.Count == 0 ? null : await shell.MoveBackAsync(back, owner);
-                return moveError ?? (blocked > 0 ? Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(blocked)) : null);
-
+                return await UndoMovedAsync(moved, moved.Items, moved.Made, owner);
             case IntoNewFolderStep into:
-                var home = await Task.Run(() => into.Items.Where(i => Path.Exists(i.To) && !Path.Exists(i.From)).ToList());
-                var stuck = into.Items.Count - home.Count;
-                var homeError = home.Count == 0 ? null : await shell.MoveBackAsync(home, owner);
-                var left = new List<string>();
-                if (homeError is not null)
-                    left.Add(homeError);
-                if (stuck > 0)
-                    left.Add(Tr("{0} could not go back: the item is gone, or something else is in its place.", UndoHistory.Items(stuck)));
-                if (!await Task.Run(() => RemoveIfEmpty(into.Folder)))
-                    left.Add(Tr("'{0}' stays, as something is still in it.", PathResolver.NameOf(into.Folder)));
-                return left.Count == 0 ? null : FileOperationService.SummarizeErrors(left);
+                var result = await UndoMovedAsync(into, into.Items, into.Made, owner);
+                if (result.Remaining is not null) return result;
+                if (await Task.Run(() => UndoHistory.Matches(into.Folder, into.Container, shell.CaptureIdentity, tree: false) && RemoveIfEmpty(into.Folder)))
+                    return result;
+                var folderError = Tr("Kept folder '{0}': it is not empty, or its identity could not be verified.", into.Folder);
+                return new UndoResult(folderError, into with { Items = [], Made = new Dictionary<string, ItemMark>() });
 
             case RenamedStep renamed:
                 var (renameError, renameInUse) = await Task.Run<(string? Error, bool InUse)>(() =>
@@ -600,20 +611,99 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
                         ? (null, false)
                         : (err ?? Tr("Rename failed."), held);
                 });
-                return renameError is null ? null : await WithUsersAsync(renameError, renamed.To, renameInUse);
+                return renameError is null ? new UndoResult(null, null)
+                    : new UndoResult(await WithUsersAsync(renameError, renamed.To, renameInUse), renamed);
 
             case RenamedManyStep many:
                 var outcome = await RenameGroupsAsync(BatchRename.Plan(many.Items.Select(i => new MovedItem(i.To, i.From)).ToList()),
                     (names, reason) => Tr("{0} could not go back: {1}", names, reason));
-                return outcome.Errors.Count == 0 ? null : FileOperationService.SummarizeErrors(outcome.Errors);
+                var pending = many.Items.Where(i => !string.Equals(outcome.Now[i.To], i.From, StringComparison.Ordinal))
+                    .Select(i => new MovedItem(i.From, outcome.Now[i.To])).ToList();
+                return new UndoResult(outcome.Errors.Count == 0 ? null : FileOperationService.SummarizeErrors(outcome.Errors),
+                    pending.Count == 0 ? null : many with { Items = pending });
 
             case DeletedStep deleted when shell.CanRestore:
                 var problems = await shell.RestoreAsync(deleted.Paths, deleted.AtUtc);
-                return problems.Count == 0 ? null : FileOperationService.SummarizeErrors(problems);
+                return problems.Count == 0 ? new UndoResult(null, null) : Unknown(deleted, FileOperationService.SummarizeErrors(problems));
 
             default:
-                return Tr("This cannot be taken back here.");
+                return new UndoResult(Tr("This cannot be taken back here."), step);
         }
+    }
+
+    private async Task<UndoResult> UndoCreatedAsync(CreatedStep step, nint owner)
+    {
+        var (whole, files, folders, kept) = await Task.Run(() => UndoHistory.Unchanged(step, shell.CaptureIdentity));
+        var made = step.Made.ToDictionary(p => p.Key, p => p.Value, PathResolver.Comparer);
+        CreatedStep Pending() => step with { Made = made, Paths = step.Paths.Where(p => !step.Made.ContainsKey(p) ||
+            made.ContainsKey(p) || made.Keys.Any(k => FileOperationService.IsSameOrDescendantDirectory(p, k))).ToList() };
+        var errors = new List<string>();
+        foreach (var path in whole.Concat(files))
+        {
+            // Check again immediately before each path-based Shell call, including the original parent directories.
+            if (!await Task.Run(() => UndoHistory.Matches(path, made, shell.CaptureIdentity) &&
+                made.Where(p => p.Value.IsFolder && FileOperationService.IsSameOrDescendantDirectory(p.Key, path))
+                    .All(p => UndoHistory.Matches(p.Key, made, shell.CaptureIdentity, tree: false)))) continue;
+            var error = await shell.TrashAsync([path], owner);
+            if (error is null && UndoHistory.IsVacant(path)) made.Remove(path);
+            else if (!await Task.Run(() => UndoHistory.Matches(path, made, shell.CaptureIdentity)))
+                return Unknown(Pending(), error ?? Tr("The item could not be verified after undo: {0}", path));
+            else if (error is not null) errors.Add(error);
+        }
+        foreach (var folder in folders)
+        {
+            if (await Task.Run(() => UndoHistory.Matches(folder, made, shell.CaptureIdentity, tree: false) &&
+                made.Where(p => p.Value.IsFolder && FileOperationService.IsSameOrDescendantDirectory(p.Key, folder))
+                    .All(p => UndoHistory.Matches(p.Key, made, shell.CaptureIdentity, tree: false)) && RemoveIfEmpty(folder)))
+                made.Remove(folder);
+        }
+        // Unverified captures and foreign children also keep this step at the top: Ctrl+Z never silently skips it.
+        var remaining = Pending();
+        if (remaining.Paths.Count > 0)
+            errors.Add(Tr("Kept: {0}, as added, changed or replaced after this step, or not readable.", UndoHistory.Items(Math.Max(kept, remaining.Paths.Count))));
+        return new UndoResult(errors.Count == 0 ? null : FileOperationService.SummarizeErrors(errors), errors.Count == 0 ? null : remaining);
+    }
+
+    private async Task<UndoResult> UndoMovedAsync(UndoStep step, IReadOnlyList<MovedItem> items,
+        IReadOnlyDictionary<string, ItemMark> made, nint owner)
+    {
+        var pending = items.ToList();
+        var errors = new List<string>();
+        UndoStep Pending() => step switch
+        {
+            MovedStep m => m with { Items = pending.ToList(), Made = PendingMarks() },
+            IntoNewFolderStep i => i with { Items = pending.ToList(), Made = PendingMarks() },
+            _ => step,
+        };
+        Dictionary<string, ItemMark> PendingMarks() => made.Where(p => pending.Any(i => PathResolver.Comparer.Equals(i.To, p.Key) ||
+            FileOperationService.IsSameOrDescendantDirectory(i.To, p.Key))).ToDictionary(p => p.Key, p => p.Value, PathResolver.Comparer);
+        foreach (var item in items)
+        {
+            if (!await Task.Run(() => shell.CanVerifyMoveBack(item)))
+            {
+                errors.Add(Tr("Cannot safely undo a move between these locations: {0} -> {1}. Kept the item.", item.To, item.From));
+                continue;
+            }
+            if (!await Task.Run(() => UndoHistory.IsVacant(item.From) && UndoHistory.Matches(item.To, made, shell.CaptureIdentity)))
+            {
+                errors.Add(Tr("Kept '{0}': its identity or contents could not be verified, or its original path is occupied.", item.To));
+                continue;
+            }
+            var error = await shell.MoveBackAsync([item], owner);
+            var atHome = made.Where(p => PathResolver.Comparer.Equals(item.To, p.Key) || FileOperationService.IsSameOrDescendantDirectory(item.To, p.Key))
+                .ToDictionary(p => PathResolver.Comparer.Equals(item.To, p.Key) ? item.From : Path.Combine(item.From, Path.GetRelativePath(item.To, p.Key)), p => p.Value, PathResolver.Comparer);
+            // SHFileOperation has no per-item receipt. A matching identity and contents at home verify a same-volume return;
+            // an ambiguous/partial cross-volume return is retained as a barrier, never inferred from existence alone.
+            if (await Task.Run(() => UndoHistory.Matches(item.From, atHome, shell.CaptureIdentity)))
+            {
+                pending.Remove(item);
+                if (error is not null) errors.Add(error);
+            }
+            else if (await Task.Run(() => UndoHistory.Matches(item.To, made, shell.CaptureIdentity)))
+                errors.Add(error ?? Tr("Kept '{0}': its identity or contents could not be verified, or its original path is occupied.", item.To));
+            else return Unknown(Pending(), error ?? Tr("The item could not be verified after undo: {0}", item.To));
+        }
+        return new UndoResult(errors.Count == 0 ? null : FileOperationService.SummarizeErrors(errors), pending.Count == 0 ? null : Pending());
     }
 
     /// <summary>
@@ -655,8 +745,10 @@ public sealed class FileActions(UndoHistory history, IFileShell shell)
 }
 
 /// <summary>File work with .NET alone: off Windows, and in tests. The bin is whatever <c>trash</c> does.</summary>
-public sealed class PlainFileShell(Func<IReadOnlyList<string>, string?> trash, Func<string, bool>? mayDeleteForGood = null) : IFileShell
+public sealed class PlainFileShell(Func<IReadOnlyList<string>, string?> trash, Func<string, bool>? mayDeleteForGood = null,
+    Func<string, string?>? identity = null) : IFileShell
 {
+    public Func<string, string?>? CaptureIdentity => identity;
     public bool CanRestore => false;
 
     /// <summary>A taken name always gives the copy a new name here, so <paramref name="keepBoth"/> changes nothing.</summary>

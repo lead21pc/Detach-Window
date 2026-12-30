@@ -43,6 +43,7 @@ internal static class Tests
         ("Copy, cut and paste with the keyboard", CopyCutPaste),
         ("A new folder is selected, and Delete moves it to the bin", CreateAndDelete),
         ("Ctrl+Z takes back a paste, a move, a new folder and a delete", UndoFileWork),
+        ("Ctrl+Z keeps a replaced move, reports it, and retries a blocked original", UndoKeepsReplacement),
         ("Typing the start of a name selects it", TypeToSelect),
         ("The address shows steps to click, and a click beside them lets you type", AddressSteps),
         ("Typing a path suggests folders, and Tab completes it", AddressSuggestions),
@@ -556,6 +557,31 @@ internal static class Tests
             var info = File.ReadAllText(Path.Combine(trash, "info", "New folder.trashinfo"));
             Check(info.Contains($"Path={dir}/New%20folder", StringComparison.Ordinal), $"The bin does not know where it came from: {info}");
         }
+    }
+
+    private static async Task UndoKeepsReplacement(Session app)
+    {
+        var from = app.Folder("undo-safe/from", "a", "b");
+        var to = app.Folder("undo-safe/to");
+        var window = await app.OpenAsync(to, 60, 60);
+        var a = Path.Combine(from, "a");
+        var b = Path.Combine(from, "b");
+        var report = await app.Host.Files.TransferAsync([a, b], to, move: true, "", 0);
+        Check(report.Error is null, "The test move failed: " + report.Error);
+        File.Delete(Path.Combine(to, "a"));
+        File.WriteAllText(Path.Combine(to, "a"), "FOREIGN");
+        File.WriteAllText(b, "blocker");
+        await WaitAsync(() => Names(window.Pane).Contains("b"), "the moved items to appear");
+        await ClickRowAsync(window.Pane, "b");
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => Find<UserControl>(window.Pane, "ErrorBar").IsVisible, "the refused undo to be reported");
+        Check(File.ReadAllText(Path.Combine(to, "a")) == "FOREIGN" && File.ReadAllText(b) == "blocker", "Undo touched a replacement or blocker.");
+        Check(app.Host.History.Latest is MovedStep { Items.Count: 2 }, "Refused items were lost from history.");
+        File.Delete(b);
+        await Input.PressAsync(Key.Z, Command);
+        await WaitAsync(() => File.Exists(b) && !File.Exists(Path.Combine(to, "b")), "only the unblocked original to go home");
+        Check(File.ReadAllText(b) == "b" && File.ReadAllText(Path.Combine(to, "a")) == "FOREIGN", "Retry touched the replacement.");
+        await WaitAsync(() => app.Host.History.Latest is MovedStep { Items.Count: 1 }, "only the refused replacement to remain pending");
     }
 
     private static async Task UndoFileWork(Session app)
