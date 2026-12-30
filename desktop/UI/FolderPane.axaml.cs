@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -69,6 +70,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
     private bool _reloadRequested;
     private int _navigationId;
     private bool _disposed;
+    private double _listColumnWidth = 240;
 
     public FolderPane(Guid windowId, WorkspaceCoordinator coordinator, WindowHost host)
     {
@@ -84,6 +86,8 @@ public sealed partial class FolderPane : UserControl, IDisposable
             SetUpList(list);
         // The list scrolls sideways only, so the wheel turns it that way, as in Explorer.
         ListListView.AddHandler(PointerWheelChangedEvent, OnListWheel, RoutingStrategies.Tunnel);
+        ListListView.SizeChanged += (_, _) => SizeListColumns();
+        Looks.Changed += MeasureListColumns;
         foreach (var header in ((DockPanel)DetailsHeader.Child!).Children.OfType<Button>())
             header.Click += (_, _) => SortBy((SortField)header.Tag!);
 
@@ -706,6 +710,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
             found ? _search.Found : _allEntries, found ? null : FilterBox.Text, _state.SortField, _state.SortAscending, _coordinator.ShowHiddenFiles);
         FolderHeader.IsVisible = found;
         UpdateVisibleItems(sorted);
+        MeasureListColumns();
         if (_visibleItems.Count > 0)
             EmptyText.IsVisible = false;
         else if (found)
@@ -844,6 +849,41 @@ public sealed partial class FolderPane : UserControl, IDisposable
 
     // View
 
+    /// <summary>Measure the full names, including extensions, without creating off-screen rows.</summary>
+    private void MeasureListColumns()
+    {
+        if (!ListListView.IsVisible || _disposed)
+            return;
+
+        var text = new TextBlock
+        {
+            FontSize = (double)this.FindResource("BaseFontSize")!,
+            FontFamily = (FontFamily)this.FindResource("NameFont")!
+        };
+        var width = 240d;
+        foreach (var item in _visibleItems)
+        {
+            text.Text = item.Name;
+            text.Measure(Size.Infinity);
+            // The icon and its gap, row padding, margin and border also need room.
+            width = Math.Max(width, Math.Ceiling(text.DesiredSize.Width) + 44);
+        }
+
+        _listColumnWidth = width;
+        SizeListColumns();
+    }
+
+    private void SizeListColumns()
+    {
+        if (!ListListView.IsVisible || _disposed || ListListView.ItemsPanelRoot is not VirtualizingWrapPanel panel)
+            return;
+
+        var available = ListListView.Bounds.Width - ListListView.BorderThickness.Left - ListListView.BorderThickness.Right
+            - ListListView.Padding.Left - ListListView.Padding.Right;
+        if (available > 0)
+            panel.TileSize = new Size(Math.Min(_listColumnWidth, available), panel.TileSize.Height);
+    }
+
     private void OnListWheel(object? sender, PointerWheelEventArgs e)
     {
         if (e.Delta.Y == 0 || ListListView.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is not { } scroller)
@@ -860,6 +900,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         DetailsHeader.IsVisible = DetailsListView.IsVisible = mode == PaneViewMode.Details;
         IconsListView.IsVisible = mode == PaneViewMode.Icons;
         ListListView.IsVisible = mode == PaneViewMode.List;
+        MeasureListColumns();
         // The button shows what a click brings.
         ((Avalonia.Controls.Shapes.Path)_viewButton.Content!).Data = NextView(mode) switch
         {
@@ -1917,6 +1958,7 @@ public sealed partial class FolderPane : UserControl, IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        Looks.Changed -= MeasureListColumns;
         _loadCts?.Cancel();
         _iconCts.Cancel();
         _watcher.Dispose();
