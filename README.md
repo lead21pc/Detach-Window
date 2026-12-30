@@ -24,7 +24,7 @@ Independent folder windows. Bring them together, save an arrangement, and call i
 
 Click **Bind**, then click the side of another folder window. Your folders become panes of one window. **Detach** returns each to its original size and position.
 
-<img src="docs/images/bind.gif" width="100%" alt="Four independent folder windows join into one group, then detach back to their original places.">
+<img src="docs/images/bind.gif" width="100%" alt="Two independent folder windows join into one group, then detach back to their original places.">
 
 ### Show it once. Keep it as a button.
 

@@ -283,45 +283,43 @@ internal sealed class Demo(Session app, string folder, string films)
 
     private async Task BindAsync()
     {
-        var export = await app.OpenAsync(Project("Export"), 690, 510, 470, 220);
-        var script = await app.OpenAsync(Project("Script"), 760, 50, 470, 230);
-        var music = await app.OpenAsync(Project("Music"), 650, 290, 500, 240);
-        var footage = await app.OpenAsync(Project("Footage"), 60, 110, 540, 420);
+        var music = await app.OpenAsync(Project("Music"), 650, 160, 550, 400);
+        var footage = await app.OpenAsync(Project("Footage"), 60, 120, 540, 420);
         app.Host.ShowTool("RecordButton", false);
         await ClickAsync(footage.Pane, "ViewToggleButton");
 
-        // Once off camera: .NET compiles this code when it first runs.
+        // Warm up off camera, then restore the exact independent window positions.
         app.Host.ToggleBind(footage.Id);
         app.Host.Pick(music);
         app.Host.CancelBind();
         await SettleAsync();
         app.Host.DetachGroup(app.Group!.Id);
         await SettleAsync();
-        (export, script, music, footage) = (WindowOf("Export"), WindowOf("Script"), WindowOf("Music"), WindowOf("Footage"));
-        await PlaceMouseAsync(new PixelPoint(420, 690));
+        (music, footage) = (WindowOf("Music"), WindowOf("Footage"));
+        var homes = new[] { footage.ReadBounds(), music.ReadBounds() };
+        await PlaceMouseAsync(new PixelPoint(620, 680));
 
-        using (Film("bind"))
+        using (var film = Film("bind"))
         {
-            await Task.Delay(700);
+            film.Say("Two folders, each in its own window", 2200);
+            await Task.Delay(2200);
+            film.Say("Click Bind, then choose a side", 3600);
             await PressAsync(footage, "BindButton");
-            await Task.Delay(500);
-            // Left of the music, above the script, left of the export.
-            foreach (var (other, side, left) in new[] { (music, new Point(100, 135), 2), (script, new Point(235, 75), 1), (export, new Point(95, 125), 0) })
-            {
-                await GlideAsync(other.PointToScreen(side));
-                await Task.Delay(450);
-                await Input.ClickAsync(_mouse);
-                await WaitAsync(() => app.Group is not null && app.Folders.Count() == left, "the folder to join");
-                await Task.Delay(500);
-            }
-
+            await GlideAsync(music.PointToScreen(new Point(90, 180)));
+            await Task.Delay(1200);
+            await Input.ClickAsync(_mouse);
+            await WaitAsync(() => app.Group is not null && !app.Folders.Any(), "both folders in one window");
             await Input.PressAsync(Key.Escape);
-            await Task.Delay(1200);
+            await GlideAsync(new PixelPoint(620, 740));
+            film.Say("One window. The folders stay together.", 3000);
+            await Task.Delay(3000);
+            film.Say("Detach: both return to their original places", 4000);
             await PressAsync(app.Group!, "DetachAllButton");
-            await WaitAsync(() => app.Folders.Count() == 4, "all folders to go back");
-            await Task.Delay(400);
-            await GlideAsync(new PixelPoint(420, 690));
-            await Task.Delay(1200);
+            await WaitAsync(() => app.Folders.Count() == 2, "both folders to go back");
+            if (WindowOf("Footage").ReadBounds() != homes[0] || WindowOf("Music").ReadBounds() != homes[1])
+                throw new InvalidOperationException("The binding demo did not restore the independent window bounds.");
+            await GlideAsync(new PixelPoint(620, 680));
+            await Task.Delay(3000);
         }
 
         app.Host.ShowTool("RecordButton", true);

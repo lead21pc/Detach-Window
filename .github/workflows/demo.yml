@@ -30,11 +30,12 @@ jobs:
       - name: Make the screen large enough for the films
         shell: pwsh
         run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          # Match the recording area: groups are centred on the screen by the real app.
+          Set-DisplayResolution -Width 1280 -Height 800 -Force
           Add-Type -AssemblyName System.Windows.Forms
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           "The screen is $($screen.Width)x$($screen.Height)."
-          if ($screen.Width -lt 1280 -or $screen.Height -lt 800) { throw 'The films need at least 1280x800.' }
+          if ($screen.Width -ne 1280 -or $screen.Height -ne 800) { throw 'The screen must match the 1280x800 recording area.' }
       - name: Film
         shell: pwsh
         run: ./docs/make-demo.ps1
