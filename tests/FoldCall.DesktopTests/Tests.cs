@@ -59,6 +59,7 @@ internal static class Tests
         ("The panel to go elsewhere brings an open pane forward, opens branches without moving, and takes the pane only where a name is chosen", JumpPanel),
         ("Ctrl+Shift+T opens the folder closed last, where it was", ReopenClosed),
         ("The tile view and the list view create only what is on screen", TilesAreVirtual),
+        ("List columns fit full names and extensions as the pane grows", ListNamesFit),
         ("The bar between panes can be dragged and is remembered", DragSplitter),
         ("What is done while recording becomes a preset that sends it home and calls it", RecordPreset),
         ("A preset copes with deleted folders and with folders bound elsewhere", PresetAfterChanges),
@@ -1057,6 +1058,70 @@ internal static class Tests
         var back = app.Folders.Single(w => DirectoryOf(w.Pane) == gone);
         await SettleAsync();
         Check(back.ReadBounds() == place, $"It came back at {back.ReadBounds()}, not at {place}.");
+    }
+
+    private static async Task ListNamesFit(Session app)
+    {
+        const string stem = "FTH_Anti_Drift_Actor_Reception_And_Worldbuilding_Integration_v1";
+        const string name = stem + ".md";
+        const string extended = stem + ".a_much_longer_file_extension";
+        var dir = app.Folder("list-names", name);
+        var window = await app.OpenAsync(dir, 60, 60, 520, 500);
+        var view = Find<Button>(window.Pane, "ViewToggleButton");
+        view.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await SettleAsync();
+        view.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await SettleAsync();
+        window.Width = 360;
+        await SettleAsync();
+        var list = List(window.Pane);
+        Check(list.Name == "ListListView", "The list view did not open.");
+        var panel = (VirtualizingWrapPanel)list.ItemsPanelRoot!;
+        TextBlock NameText(string file) => list.ContainerFromItem(window.Pane.VisibleItems.Single(i => i.Name == file))!
+            .GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("name"));
+        bool Collapsed(string file) => NameText(file).TextLayout.TextLines.Any(line => line.HasCollapsed);
+
+        var narrow = panel.TileSize.Width;
+        Check(Collapsed(name), "The long name should be trimmed in the narrow pane.");
+        window.Width = 1100;
+        await SettleAsync();
+        var wide = panel.TileSize.Width;
+        Check(wide > narrow && !Collapsed(name), "Widening the pane did not reveal the complete filename.");
+        Check(wide < list.Bounds.Width - 100, "A single column filled unused space instead of fitting its names.");
+
+        File.WriteAllText(Path.Combine(dir, extended), "");
+        await WaitAsync(() => window.Pane.VisibleItems.Count == 2, "the longer extension");
+        await SettleAsync();
+        Check(panel.TileSize.Width > wide && !Collapsed(extended), "The extension was not included in the column width.");
+        File.Delete(Path.Combine(dir, extended));
+        await WaitAsync(() => window.Pane.VisibleItems.Count == 1, "the long extension to disappear");
+        await SettleAsync();
+        Check(Math.Abs(panel.TileSize.Width - wide) < 1, "The column did not shrink after its longest name was removed.");
+
+        window.Width = 360;
+        await SettleAsync();
+        Check(panel.TileSize.Width <= list.Bounds.Width && Collapsed(name), "The column did not fit the narrowed pane.");
+
+        for (var i = 0; i < 4000; i++)
+            File.WriteAllText(Path.Combine(dir, $"a{i:D4}.txt"), "");
+        await WaitAsync(() => window.Pane.VisibleItems.Count == 4001, "the large list");
+        window.Width = 1100;
+        await SettleAsync();
+        Check(Math.Abs(panel.TileSize.Width - wide) < 1, "An off-screen long name was not included in the width.");
+        Check(list.GetRealizedContainers().Count() is > 5 and < 400, "The list created off-screen rows to measure their names.");
+
+        list.SelectedIndex = 0;
+        list.Focus();
+        void Press(Key key) => list.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key });
+        Press(Key.Down);
+        Check(list.SelectedIndex == 1, "Down no longer moves down the column.");
+        Press(Key.Right);
+        Check(list.SelectedIndex > 2, "Right no longer moves to the next column.");
+        Press(Key.End);
+        await SettleAsync();
+        Check(Selected(window.Pane) is [name] && !Collapsed(name), "End did not reveal the full name at the end of the list.");
+        var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+        Check(scroller.Offset.X > 0 && list.GetRealizedContainers().Count() < 400, "Scrolling did not keep the list virtualized.");
     }
 
     private static async Task TilesAreVirtual(Session app)

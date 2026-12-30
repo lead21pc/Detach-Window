@@ -25,7 +25,19 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel
         InvalidateMeasure();
     };
 
-    public Size TileSize { get; set; } = new(112, 124);
+    private Size _tileSize = new(112, 124);
+
+    public Size TileSize
+    {
+        get => _tileSize;
+        set
+        {
+            if (_tileSize == value)
+                return;
+            _tileSize = value;
+            InvalidateMeasure();
+        }
+    }
 
     /// <summary>Tiles go down a column and then on to the next one, scrolling sideways, as the List view of Explorer.</summary>
     public bool FillsColumns { get; set; }
