@@ -12,5 +12,6 @@
     <Compile Include="..\..\Interop\RecycleBin.cs" Link="Interop\RecycleBin.cs" />
     <Compile Include="..\..\Interop\ItemUsers.cs" Link="Interop\ItemUsers.cs" />
     <Compile Include="..\..\Interop\WinMerge.cs" Link="Interop\WinMerge.cs" />
+    <Compile Include="..\..\Interop\UndoIdentity.cs" Link="Interop\UndoIdentity.cs" />
   </ItemGroup>
 </Project>

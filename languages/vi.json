@@ -1,6 +1,12 @@
 {
   "Name": "Tiếng Việt",
   "Texts": {
+    "Kept folder '{0}': it is not empty, or its identity could not be verified.": "Đã giữ thư mục '{0}': thư mục chưa rỗng hoặc không xác minh được danh tính.",
+    "Cannot safely undo a move between these locations: {0} -> {1}. Kept the item.": "Không thể hoàn tác an toàn việc di chuyển giữa hai vị trí này: {0} -> {1}. Đã giữ nguyên mục.",
+    "An undo is already running.": "Một lần hoàn tác đang chạy.",
+    "The result of undo is uncertain. Kept its record and stopped here. This step will not be retried automatically; check the files manually.": "Chưa xác định được kết quả hoàn tác. Đã giữ bản ghi và dừng tại đây. Bước này sẽ không được tự động thử lại; hãy kiểm tra các tệp thủ công.",
+    "The item could not be verified after undo: {0}": "Không xác minh được mục sau khi hoàn tác: {0}",
+    "Kept '{0}': its identity or contents could not be verified, or its original path is occupied.": "Đã giữ '{0}': không xác minh được danh tính hoặc nội dung, hoặc đường dẫn ban đầu đã có mục khác.",
     "Directory not found: {0}": "Không tìm thấy thư mục: {0}",
     "File folder": "Thư mục",
     "File": "Tệp",
@@ -139,7 +145,6 @@
     "FoldCall is already running but could not be reached.": "FoldCall đang chạy nhưng không liên lạc được.",
     " If it was started as administrator, exit it from the system tray first, or start this one as administrator too.": " Nếu nó được mở bằng quyền quản trị, hãy thoát nó từ khay hệ thống trước, hoặc cũng mở bản này bằng quyền quản trị.",
     "{0}: a folder cannot go into itself.": "{0}: không thể đưa thư mục vào chính nó.",
-    "{0} could not go back: the item is gone, or something else is in its place.": "{0} không quay về được: mục đã mất, hoặc có thứ khác ở chỗ đó.",
     "This cannot be taken back here.": "Việc này không hoàn tác được ở đây.",
     "Global hotkeys are not available on a Wayland desktop yet.": "Phím tắt toàn cục chưa dùng được trên desktop Wayland.",
     "Global hotkeys are not available: {0}": "Phím tắt toàn cục không dùng được: {0}",
@@ -447,7 +452,6 @@
     "The chosen items are in different folders. A new folder can take only items of one folder.": "Các mục đã chọn nằm ở nhiều thư mục khác nhau. Thư mục mới chỉ nhận các mục của cùng một thư mục.",
     "The folder needs a name.": "Thư mục cần có tên.",
     "New folder '{0}' with {1}": "Thư mục mới '{0}' cùng {1}",
-    "'{0}' stays, as something is still in it.": "'{0}' vẫn được giữ lại vì bên trong vẫn còn mục khác.",
     "Put into a new folder...": "Đưa vào thư mục mới…",
     "Put {0} into a new folder": "Đưa {0} vào thư mục mới",
     "Create": "Tạo",

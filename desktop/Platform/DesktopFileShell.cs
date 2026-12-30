@@ -15,6 +15,9 @@ public static class DesktopFileShell
 
     private sealed class WindowsShell : IFileShell
     {
+        public Func<string, string?>? CaptureIdentity => OperatingSystem.IsWindows() ? UndoIdentity.Capture : null;
+        public bool CanVerifyMoveBack(MovedItem item) => OperatingSystem.IsWindows() &&
+            Path.GetDirectoryName(item.From) is { } parent && UndoIdentity.SameVolume(item.To, parent);
         public bool CanRestore => true;
 
         public Task<(IReadOnlyList<TransferredItem> Done, IReadOnlyList<string> Errors, IReadOnlyList<MissedItem> Missed)> TransferAsync(IReadOnlyList<string> sources, string target, bool move, nint owner, bool keepBoth = false) =>

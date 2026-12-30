@@ -9,10 +9,37 @@ using Avalonia.VisualTree;
 using FoldCall;
 using FoldCall.DesktopTests;
 using FoldCall.UI;
+using FoldCall.Platform;
 
 // Runs the real app inside this process and drives it with real mouse and keyboard input. Usage:
 //   dotnet run --project tests/FoldCall.DesktopTests -- [--only <text>] [--part <n>/<of>] [--screenshots <folder>] [--measure-drag] [--demo <folder> --films <folder>]
 // It uses a data folder of its own. Do not touch the computer until it finishes.
+
+// Real IFileOperation / SHFileOperation, synthetic temporary data, fake Recycle Bin. No UI input or real bin changes.
+if (args.Contains("--undo-safety"))
+{
+    if (!OperatingSystem.IsWindows()) return 2;
+    var errors = 0;
+    var cases = UndoSafety.CasesFor(DesktopFileShell.Create);
+    foreach (var (name, run) in cases)
+    {
+        try { await run(); Console.WriteLine($"[PASS] {name}"); }
+        catch (Exception ex) { errors++; Console.WriteLine($"[FAIL] {name}: {ex}"); }
+    }
+    var checkedCases = cases.Length;
+    try
+    {
+        if (await UndoSafety.CrossVolumeAsync(DesktopFileShell.Create))
+        {
+            checkedCases++;
+            Console.WriteLine("[PASS] Actual cross-volume file and directory moves are refused safely by undo");
+        }
+        else Console.WriteLine("[SKIP] No second verified local NTFS volume for cross-volume undo");
+    }
+    catch (Exception ex) { checkedCases++; errors++; Console.WriteLine($"[FAIL] Cross-volume undo: {ex}"); }
+    Console.WriteLine($"Windows undo: {checkedCases - errors} passed, {errors} failed. Fake bin only.");
+    return errors == 0 ? 0 : 1;
+}
 
 string? Option(string name)
 {
